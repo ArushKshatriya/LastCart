@@ -14,3 +14,5 @@ The preview uses a virtualized discovery grid and native animation. Verify the t
 Run the discovery workload from an authorized Mumbai/Thane runner with
 `LASTCART_STAGING_URL=https://your-staging-host k6 run tests/load/discovery.js`.
 The test exercises public endpoints with a ramp to 10 concurrent clients. Reservation race tests run separately against local SQLite. Run write workloads on isolated staging inventory with an approved traffic budget.
+
+CI also runs the same-worker HTTP smoke against Wrangler's local D1 binding. It checks the auth runtime, catalogue FTS, two shoppers contending for the final stock, and concurrent redemption of the same pickup credential.

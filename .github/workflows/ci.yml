@@ -28,6 +28,25 @@ jobs:
         env:
           WRANGLER_SEND_METRICS: 'false'
         run: npx wrangler deploy --dry-run --outdir /tmp/lastcart-worker
+      - name: Verify checkout through Wrangler and local D1
+        env:
+          LASTCART_WORKER_URL: http://127.0.0.1:8787
+          LASTCART_TEST_MERCHANT_KEY: local-ci-not-a-production-merchant-key
+          WRANGLER_SEND_METRICS: 'false'
+        run: |
+          cat > apps/api/.dev.vars <<'VARS'
+          MERCHANT_KEY=local-ci-not-a-production-merchant-key
+          MERCHANT_SHOP_ID=thane-bakehouse
+          PICKUP_SECRET=local-ci-not-a-production-pickup-secret
+          BETTER_AUTH_URL=http://127.0.0.1:8787
+          BETTER_AUTH_SECRET=local-ci-not-a-production-authentication-secret
+          RESEND_API_KEY=ci-verifies-startup-only
+          AUTH_EMAIL_FROM=ci@example.test
+          VARS
+          npm run start -w @lastcart/api -- --ip 127.0.0.1 --port 8787 > /tmp/lastcart-worker.log 2>&1 &
+          worker=$!
+          trap 'kill "$worker" 2>/dev/null || true' EXIT
+          node tests/worker-smoke.mjs || { cat /tmp/lastcart-worker.log; exit 1; }
       - name: Run integration and unit tests
         run: npm test
       - name: Check Expo dependencies
