@@ -1,3 +1,5 @@
+import { resetPage } from './account-page.js'
+import { pushToken, sendPendingPush } from './push.js'
 import { uploadImage, validImageKey } from './images.js'
 import { clientAddress, discoveryResponse, limit } from './platform.js'
 import { Hono } from 'hono'
@@ -52,6 +54,37 @@ app.onError((_error, c) => {
   return fail(c, 500, 'internal_error')
 })
 app.notFound(c => fail(c, 404, 'not_found'))
+let authModule
+async function authFor(env) {
+  if (!env.BETTER_AUTH_URL || !strongSecret(env.BETTER_AUTH_SECRET) || !env.RESEND_API_KEY || !env.AUTH_EMAIL_FROM) return null
+  authModule ??= import('./auth.js')
+  return (await authModule).makeAuth(env)
+}
+async function accountSession(c) {
+  if (!bearer(c)) return null
+  const auth = await authFor(c.env)
+  const account = await auth?.api.getSession({ headers: c.req.raw.headers })
+  if (!account?.user.emailVerified) return null
+  const userId = 'auth_' + account.user.id
+  await db(c).prepare('INSERT INTO users VALUES(?,?) ON CONFLICT(id) DO NOTHING').bind(userId, Date.now()).run()
+  return { id: userId, email: account.user.email }
+}
+app.on(['GET', 'POST'], '/api/auth/*', async c => {
+  const limited = await limit(c, 'AUTH_LIMIT', clientAddress(c))
+  if (limited) return limited
+  const auth = await authFor(c.env)
+  return auth ? auth.handler(c.req.raw) : fail(c, 503, 'accounts_not_configured')
+})
+app.get('/account/reset', c => {
+  c.header('Referrer-Policy', 'no-referrer')
+  c.header('Content-Security-Policy', "default-src 'none'; connect-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'")
+  return c.html(resetPage)
+})
+app.get('/v1/capabilities', c => c.json({
+  accounts: Boolean(c.env.BETTER_AUTH_URL && strongSecret(c.env.BETTER_AUTH_SECRET) && c.env.RESEND_API_KEY && c.env.AUTH_EMAIL_FROM),
+  push: c.env.ENABLE_PUSH === '1',
+}))
+
 app.get('/health', c => c.json({ ok: true }))
 app.get('/merchant', c => {
   c.header('Referrer-Policy', 'no-referrer')
@@ -81,14 +114,24 @@ app.post('/v1/sessions/guest', async c => {
 
 async function customer(c, next) {
   const token = hex.safeParse(bearer(c))
-  if (!token.success) return fail(c, 401, 'sign_in_required')
-  const session = await db(c).prepare('SELECT user_id FROM sessions WHERE token_hash=? AND expires_at>?')
+  const guest = token.success && await db(c).prepare('SELECT user_id FROM sessions WHERE token_hash=? AND expires_at>?')
     .bind(await digest(token.data), Date.now()).first()
-  if (!session) return fail(c, 401, 'session_expired')
-  if (!strongSecret(c.env.PICKUP_SECRET)) return fail(c, 503, 'pickup_not_configured')
-  c.set('user', session.user_id)
+  const account = guest ? null : await accountSession(c)
+  const userId = guest?.user_id ?? account?.id
+  if (!userId) return fail(c, 401, 'sign_in_required')
+  c.set('user', userId)
+  c.set('account', account)
   await next()
 }
+
+app.use('/v1/reservations', async (c, next) => {
+  if (!strongSecret(c.env.PICKUP_SECRET)) return fail(c, 503, 'pickup_not_configured')
+  await next()
+})
+app.use('/v1/reservations/*', async (c, next) => {
+  if (!strongSecret(c.env.PICKUP_SECRET)) return fail(c, 503, 'pickup_not_configured')
+  await next()
+})
 
 app.use('/v1/reservations', customer)
 app.use('/v1/reservations/*', customer)
@@ -164,6 +207,54 @@ app.post('/v1/customer/reports', async c => {
   return c.json({ received: true }, result ? 201 : 200)
 })
 
+app.get('/v1/customer/account', c => c.json({ email: c.get('account')?.email ?? null }))
+app.put('/v1/customer/push-device', async c => {
+  if (c.env.ENABLE_PUSH !== '1') return fail(c, 503, 'push_not_configured')
+  const input = await json(c, z.object({ token: z.string().regex(pushToken) }))
+  if (!input.success) return fail(c, 400, 'invalid_push_token')
+  await db(c).prepare(`
+    INSERT INTO push_devices VALUES(?,?,?) ON CONFLICT(token)
+    DO UPDATE SET user_id=excluded.user_id,updated_at=excluded.updated_at
+    WHERE push_devices.user_id<>excluded.user_id
+  `).bind(input.data.token, c.get('user'), Date.now()).run()
+  return c.json({ registered: true })
+})
+app.delete('/v1/customer/push-device', async c => {
+  const input = await json(c, z.object({ token: z.string().regex(pushToken) }))
+  if (!input.success) return fail(c, 400, 'invalid_push_token')
+  await db(c).prepare('DELETE FROM push_devices WHERE token=? AND user_id=?').bind(input.data.token, c.get('user')).run()
+  return c.json({ removed: true })
+})
+app.post('/v1/customer/merchant-application', async c => {
+  const account = c.get('account')
+  if (!account) return fail(c, 403, 'verified_account_required')
+  const limited = await limit(c, 'SIGNUP_LIMIT', account.id)
+  if (limited) return limited
+  const input = await json(c, z.object({
+    name: z.string().trim().min(2).max(80), locality: z.enum(localities),
+    latitude: z.number().min(18).max(20), longitude: z.number().min(72).max(74),
+    phone: z.string().regex(/^\+?[0-9]{10,15}$/), licenseNumber: z.string().regex(/^[0-9]{14}$/),
+  }))
+  if (!input.success) return fail(c, 400, 'invalid_application')
+  const id = crypto.randomUUID()
+  const shop = crypto.randomUUID()
+  const data = input.data
+  await db(c).batch([
+    db(c).prepare('INSERT INTO shops VALUES(?,?,?,?,?,0)').bind(shop, data.name, data.locality, data.latitude, data.longitude),
+    db(c).prepare(`
+      INSERT INTO merchant_applications(id,user_id,shop_id,email,phone,license_number,created_at) VALUES(?,?,?,?,?,?,?)
+    `).bind(id, account.id, shop, account.email, data.phone, data.licenseNumber, Date.now()),
+  ])
+  return c.json({ id, shopId: shop, status: 'pending' }, 201)
+})
+app.get('/v1/customer/merchant-application', async c => {
+  const { results } = await db(c).prepare(`
+    SELECT a.id,a.shop_id AS shopId,a.status,s.name FROM merchant_applications a
+    JOIN shops s ON s.id=a.shop_id WHERE a.user_id=? ORDER BY a.created_at DESC LIMIT 20
+  `).bind(c.get('user')).all()
+  return c.json({ items: results })
+})
+
 app.get('/v1/images/:batch/:image', async c => {
   const key = `batch/${c.req.param('batch')}/${c.req.param('image')}`
   if (!c.env.IMAGES || !validImageKey(key)) return fail(c, 404, 'image_not_found')
@@ -173,12 +264,40 @@ app.get('/v1/images/:batch/:image', async c => {
   return c.body(object.body, 200, { 'Content-Type': contentType, 'Cache-Control': 'public,max-age=86400,immutable' })
 })
 
-app.post('/v1/operator/merchant-access', async c => {
+app.use('/v1/operator/*', async (c, next) => {
   const capped = await limit(c, 'MERCHANT_LIMIT', clientAddress(c))
   if (capped) return capped
   if (!strongSecret(c.env.OPERATOR_KEY) || !await equalSecrets(bearer(c), c.env.OPERATOR_KEY)) {
     return fail(c, 401, 'operator_required')
   }
+  await next()
+})
+app.get('/v1/operator/merchant-applications', async c => {
+  const { results } = await db(c).prepare(`
+    SELECT a.id,a.email,a.phone,a.license_number AS licenseNumber,s.name,s.locality
+    FROM merchant_applications a JOIN shops s ON s.id=a.shop_id WHERE a.status='pending' ORDER BY a.created_at LIMIT 50
+  `).all()
+  return c.json({ items: results })
+})
+app.post('/v1/operator/merchant-applications/:id/review', async c => {
+  const input = await json(c, z.object({ decision: z.enum(['approved','rejected']) }))
+  if (!input.success) return fail(c, 400, 'invalid_review')
+  const id = c.req.param('id')
+  const result = await db(c).batch([
+    db(c).prepare(`
+      INSERT INTO merchant_memberships(user_id,shop_id)
+      SELECT user_id,shop_id FROM merchant_applications WHERE id=? AND status='pending' AND ?='approved'
+    `).bind(id, input.data.decision),
+    db(c).prepare(`
+      UPDATE shops SET verified=1 WHERE id=(SELECT shop_id FROM merchant_applications WHERE id=? AND status='pending')
+      AND ?='approved'
+    `).bind(id, input.data.decision),
+    db(c).prepare("UPDATE merchant_applications SET status=? WHERE id=? AND status='pending' RETURNING id,status")
+      .bind(input.data.decision, id),
+  ])
+  return result[2].results[0] ? c.json(result[2].results[0]) : fail(c, 409, 'application_already_reviewed')
+})
+app.post('/v1/operator/merchant-access', async c => {
   const request = await json(c, z.object({ shopId: id, label: z.string().trim().min(2).max(60) }))
   if (!request.success) return fail(c, 400, 'invalid_access_request')
   const shop = await db(c).prepare('SELECT id FROM shops WHERE id=? AND verified=1').bind(request.data.shopId).first()
@@ -200,7 +319,16 @@ app.use('/v1/merchant/*', async (c, next) => {
   if (entry) c.set('shop', entry.shop_id)
   else if (strongSecret(c.env.MERCHANT_KEY) && c.env.MERCHANT_SHOP_ID && await equalSecrets(token, c.env.MERCHANT_KEY)) {
     c.set('shop', c.env.MERCHANT_SHOP_ID)
-  } else return fail(c, 401, 'merchant_required')
+  } else {
+    const account = await accountSession(c)
+    const shop = id.safeParse(c.req.header('X-LastCart-Shop'))
+    const membership = account && shop.success && await db(c).prepare(`
+      SELECT m.shop_id FROM merchant_memberships m JOIN shops s ON s.id=m.shop_id
+      WHERE m.shop_id=? AND m.user_id=? AND m.enabled=1 AND s.verified=1
+    `).bind(shop.data, account.id).first()
+    if (!membership) return fail(c, 401, 'merchant_required')
+    c.set('shop', membership.shop_id)
+  }
   await next()
 })
 
@@ -273,5 +401,5 @@ app.post('/v1/merchant/pickups/redeem', async c => {
 export { app }
 export default {
   fetch: app.fetch,
-  scheduled(_event, env, context) { context.waitUntil(expireOrders(env.DB)) },
+  scheduled(_event, env, context) { context.waitUntil(expireOrders(env.DB).then(() => sendPendingPush(env))) },
 }

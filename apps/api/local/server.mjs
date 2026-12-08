@@ -17,6 +17,8 @@ const DB = sqliteBinding(path)
 if (!existing) await DB.setup(file('../migrations/0001_market.sql'))
 const operations = await DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='notification_preferences'").first()
 if (!operations) await DB.setup(file('../migrations/0002_operations.sql'))
+const accounts = await DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='auth_user'").first()
+if (!accounts) await DB.setup(file('../migrations/0003_accounts_and_delivery.sql'))
 if (!existing) await DB.setup(file('../seed.sql'))
 
 const pickupSecret = process.env.PICKUP_SECRET

@@ -6,6 +6,8 @@ import { ActivityIndicator, FlatList, Pressable, ScrollView, StyleSheet, TextInp
 import { useReducedMotion } from 'react-native-reanimated'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { SvgXml } from 'react-native-svg'
+import { AccountPanel } from './account'
+import { liveRadar, RadarMap } from './radar-map'
 import { connected, useDeals } from './api'
 import { OrderSheet, PickupHistory, PickupUpdates, ReportListing, useReserveShop } from './pickup'
 import { dateLabel, deals, money } from './demo'
@@ -262,7 +264,10 @@ export function Radar() {
   const [map, setMap] = useState(true)
   const feed = useDeals(locality)
   const nearby = feed.data?.pages.flatMap(page => page.items) ?? []
-  const stores = [...new Set(nearby.map(item => item.shop))]
+  const groups = [...new Map(nearby.map(item => [
+    item.shopId ?? item.shop, { id: item.shopId ?? item.shop, name: item.shop, coordinates: [item.longitude, item.latitude] },
+  ])).values()]
+  const matchesShop = (item, id) => (item.shopId ?? item.shop) === id
   const pinStyles = [{ top: '25%', left: '60%' }, { top: '47%', left: '24%' }, { top: '68%', left: '52%' }]
   return <>
     <MarketPage title="DEAL RADAR" openLocation={() => setSheet('location')}>
@@ -270,20 +275,21 @@ export function Radar() {
         <Button selected={map} onPress={() => setMap(true)}>Map preview</Button>
         <Button selected={!map} onPress={() => setMap(false)}>Store list</Button>
       </View>
-      {map && <View style={styles.map}>
+      {map && liveRadar && connected && <RadarMap shops={groups} locality={locality} selected={store} select={setStore} />}
+      {map && !(liveRadar && connected) && <View style={styles.map}>
         <SvgXml xml={previewMap} width="100%" height="100%" />
-        {stores.slice(0, pinStyles.length).map((name, index) => <View key={name} style={[styles.pin, pinStyles[index]]}>
-          <Button selected={store === name} label={`See ${name} deals`} onPress={() => setStore(name)}>{nearby.filter(item => item.shop === name).length} deals</Button>
+        {groups.slice(0, pinStyles.length).map(({ id, name }, index) => <View key={id} style={[styles.pin, pinStyles[index]]}>
+          <Button selected={store === id} label={`See ${name} deals`} onPress={() => setStore(id)}>{nearby.filter(item => matchesShop(item, id)).length} deals</Button>
         </View>)}
       </View>}
-      <Label tone={color.muted} style={{ marginVertical: 10 }}>Illustrated demo · {locality}</Label>
+      <Label tone={color.muted} style={{ marginVertical: 10 }}>{liveRadar && connected ? 'Nearby stores' : 'Illustrated map'} · {locality}</Label>
       {feed.isPending && <ActivityIndicator color={color.acid} />}
       {feed.isError && <Button onPress={() => feed.refetch()}>RETRY STORES</Button>}
       {feed.hasNextPage && <Button onPress={() => feed.fetchNextPage()}>MORE STORES</Button>}
-      {stores.map(name => <Pressable key={name} accessibilityRole="button" onPress={() => setStore(store === name ? null : name)} style={styles.store}>
+      {groups.map(({ id, name }) => <Pressable key={id} accessibilityRole="button" onPress={() => setStore(store === id ? null : id)} style={styles.store}>
         <Label bold>{name}</Label><ArrowUpRight size={18} color={color.acid} />
       </Pressable>)}
-      {store && <View style={styles.savedGrid}>{nearby.filter(item => item.shop === store).map((item, index) =>
+      {store && <View style={styles.savedGrid}>{nearby.filter(item => matchesShop(item, store)).map((item, index) =>
         <View style={{ width: '48%' }} key={item.id}><ProductCard deal={item} index={index} onOpen={setSheet} /></View>)}</View>}
     </MarketPage>
     <MarketSheet sheet={sheet} close={close} />
@@ -302,6 +308,7 @@ export function Profile() {
         <Label bold>Pickup history</Label>
         <PickupHistory onOrder={setOrder} />
         <PickupUpdates />
+        <AccountPanel />
         <Button onPress={() => setSheet('location')}>Pickup location · {locality}</Button>
         <Button onPress={() => router.navigate('/saved')}>VIEW SAVED DEALS</Button>
       </View>

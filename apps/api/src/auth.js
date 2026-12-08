@@ -1,0 +1,61 @@
+import { betterAuth } from 'better-auth'
+import { bearer } from 'better-auth/plugins'
+import { drizzleAdapter } from '@better-auth/drizzle-adapter'
+import { drizzle } from 'drizzle-orm/d1'
+import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+
+const instant = key => integer(key, { mode: 'timestamp_ms' })
+const auditDates = () => ({ createdAt: instant('created_at').notNull(), updatedAt: instant('updated_at').notNull() })
+const user = sqliteTable('auth_user', {
+  id: text().primaryKey(), name: text().notNull(), email: text().notNull().unique(),
+  emailVerified: integer('email_verified', { mode: 'boolean' }).notNull().default(false),
+  image: text(), ...auditDates(),
+})
+const session = sqliteTable('auth_session', {
+  id: text().primaryKey(), expiresAt: instant('expires_at').notNull(), token: text().notNull().unique(),
+  ipAddress: text('ip_address'), userAgent: text('user_agent'),
+  userId: text('user_id').notNull().references(() => user.id), ...auditDates(),
+})
+const account = sqliteTable('auth_account', {
+  id: text().primaryKey(), accountId: text('account_id').notNull(), providerId: text('provider_id').notNull(),
+  userId: text('user_id').notNull().references(() => user.id), accessToken: text('access_token'),
+  refreshToken: text('refresh_token'), idToken: text('id_token'), accessTokenExpiresAt: instant('access_token_expires_at'),
+  refreshTokenExpiresAt: instant('refresh_token_expires_at'), scope: text(), password: text(), ...auditDates(),
+})
+const verification = sqliteTable('auth_verification', {
+  id: text().primaryKey(), identifier: text().notNull(), value: text().notNull(),
+  expiresAt: instant('expires_at').notNull(), ...auditDates(),
+})
+const schema = { user, session, account, verification }
+
+async function email(env, address, subject, url) {
+  const response = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ from: env.AUTH_EMAIL_FROM, to: [address], subject, text: url }),
+  })
+  if (!response.ok) throw new Error('auth_email_delivery_failed')
+}
+
+export function makeAuth(env) {
+  return betterAuth({
+    baseURL: env.BETTER_AUTH_URL,
+    secret: env.BETTER_AUTH_SECRET,
+    database: drizzleAdapter(drizzle(env.DB, { schema }), { provider: 'sqlite', schema, transaction: false }),
+    emailAndPassword: {
+      enabled: true, requireEmailVerification: true, minPasswordLength: 10, maxPasswordLength: 128,
+      revokeSessionsOnPasswordReset: true,
+      sendResetPassword: ({ user: target, url }) => {
+        const link = new URL('/account/reset', env.BETTER_AUTH_URL)
+        const token = new URL(url).searchParams.get('token') || new URL(url).pathname.split('/').at(-1)
+        link.searchParams.set('token', token)
+        return email(env, target.email, 'Reset your LastCart password', link.href)
+      },
+    },
+    emailVerification: {
+      sendOnSignUp: true,
+      sendVerificationEmail: ({ user: target, url }) => email(env, target.email, 'Verify your LastCart email', url),
+    },
+    plugins: [bearer()],
+  })
+}

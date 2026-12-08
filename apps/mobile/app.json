@@ -7,7 +7,9 @@
     "userInterfaceStyle": "dark",
     "plugins": [
       "expo-router",
-      "expo-secure-store"
+      "expo-secure-store",
+      "@maplibre/maplibre-react-native",
+      "expo-notifications"
     ],
     "android": {
       "package": "com.lastcart.mobile"

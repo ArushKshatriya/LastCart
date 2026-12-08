@@ -12,6 +12,17 @@ jobs:
           node-version: 22
       - name: Install dependencies
         run: npm install
+      - name: Retain resolved dependency lockfile
+        uses: actions/upload-artifact@v4
+        with:
+          name: npm-lockfile
+          path: package-lock.json
+      - name: Apply migrations and seed Wrangler D1
+        env:
+          WRANGLER_SEND_METRICS: 'false'
+        run: |
+          npm run db:migrate -w @lastcart/api
+          npm run db:seed -w @lastcart/api
       - name: Run integration and unit tests
         run: npm test
       - name: Check Expo dependencies
