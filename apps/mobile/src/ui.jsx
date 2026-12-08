@@ -1,4 +1,4 @@
-import { Heart, Plus, X } from 'lucide-react-native'
+import { Heart, Plus, X } from './icons'
 import * as Haptics from 'expo-haptics'
 import { useEffect, useState } from 'react'
 import { Image, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'

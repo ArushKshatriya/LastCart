@@ -1,6 +1,6 @@
 import { categories, cartTotals, localities } from '@lastcart/shared'
 import { useRouter } from 'expo-router'
-import { ArrowUpRight, ChevronDown, Search, SlidersHorizontal } from 'lucide-react-native'
+import { ArrowUpRight, ChevronDown, Search, SlidersHorizontal } from './icons'
 import { useEffect, useRef, useState } from 'react'
 import { ActivityIndicator, FlatList, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native'
 import { useReducedMotion } from 'react-native-reanimated'

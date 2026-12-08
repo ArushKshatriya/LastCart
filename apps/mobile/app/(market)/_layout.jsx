@@ -1,4 +1,4 @@
-import { Compass, Heart, Map, ShoppingBag, User } from 'lucide-react-native'
+import { Compass, Heart, Map, ShoppingBag, User } from '../../src/icons'
 import { Tabs } from 'expo-router'
 import { useShop } from '../../src/state'
 import { color, fonts } from '../../src/theme'

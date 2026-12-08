@@ -1,5 +1,5 @@
 import { useFocusEffect } from 'expo-router'
-import { ArrowUpRight } from 'lucide-react-native'
+import { ArrowUpRight } from './icons'
 import { useCallback, useState } from 'react'
 import { Pressable, StyleSheet, View } from 'react-native'
 import { Gesture, GestureDetector } from 'react-native-gesture-handler'
