@@ -1,4 +1,5 @@
 import { categories, cartTotals, localities } from '@lastcart/shared'
+import * as Location from 'expo-location'
 import { useRouter } from 'expo-router'
 import { ArrowUpRight, ChevronDown, Search, SlidersHorizontal } from './icons'
 import { useEffect, useRef, useState } from 'react'
@@ -257,11 +258,42 @@ export function Cart() {
   </>
 }
 
+const pickupCenters = [
+  ['Thane West', 19.2183, 72.9781], ['Mumbai', 19.076, 72.8777], ['Navi Mumbai', 19.033, 73.0297],
+]
+
 export function Radar() {
   const { sheet, setSheet, close } = useMarketSheet()
   const locality = useShop(state => state.locality)
   const [store, setStore] = useState(null)
   const [map, setMap] = useState(true)
+  const [position, setPosition] = useState(null)
+  const [finding, setFinding] = useState(false)
+  const [locationStatus, setLocationStatus] = useState('')
+  const setLocality = useShop(state => state.setLocality)
+  async function locate() {
+    setFinding(true)
+    setLocationStatus('')
+    try {
+      const grant = await Location.requestForegroundPermissionsAsync()
+      if (!grant.granted) {
+        setLocationStatus('Choose a pickup area using the location selector.')
+        return
+      }
+      const { coords } = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced })
+      const scale = Math.cos(coords.latitude * Math.PI / 180)
+      const distance = ([, lat, lon]) => Math.hypot(lat - coords.latitude, (lon - coords.longitude) * scale)
+      const closest = [...pickupCenters].sort((left, right) => distance(left) - distance(right))[0]
+      if (distance(closest) > 0.35) {
+        setLocationStatus('You are outside the current pickup area. Choose a supported locality to browse.')
+        return
+      }
+      setLocality(closest[0])
+      setPosition({ locality: closest[0], coordinates: [coords.longitude, coords.latitude] })
+      setStore(null)
+    } catch { setLocationStatus('Could not determine your location. Choose a pickup area manually.') }
+    finally { setFinding(false) }
+  }
   const feed = useDeals(locality)
   const nearby = feed.data?.pages.flatMap(page => page.items) ?? []
   const groups = [...new Map(nearby.map(item => [
@@ -275,7 +307,11 @@ export function Radar() {
         <Button selected={map} onPress={() => setMap(true)}>Map preview</Button>
         <Button selected={!map} onPress={() => setMap(false)}>Store list</Button>
       </View>
-      {map && liveRadar && connected && <RadarMap shops={groups} locality={locality} selected={store} select={setStore} />}
+      <View style={{ marginTop: 8, marginBottom: 8 }}>
+        <Button disabled={finding} onPress={locate}>{finding ? 'FINDING LOCATION…' : 'USE MY LOCATION'}</Button>
+        {locationStatus ? <Label tone={color.muted}>{locationStatus}</Label> : null}
+      </View>
+      {map && liveRadar && connected && <RadarMap shops={groups} locality={locality} position={position?.locality === locality ? position.coordinates : null} selected={store} select={setStore} />}
       {map && !(liveRadar && connected) && <View style={styles.map}>
         <SvgXml xml={previewMap} width="100%" height="100%" />
         {groups.slice(0, pinStyles.length).map(({ id, name }, index) => <View key={id} style={[styles.pin, pinStyles[index]]}>

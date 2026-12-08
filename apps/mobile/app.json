@@ -9,7 +9,13 @@
       "expo-router",
       "expo-secure-store",
       "@maplibre/maplibre-react-native",
-      "expo-notifications"
+      "expo-notifications",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Allow LastCart to find your nearest pickup area."
+        }
+      ]
     ],
     "android": {
       "package": "com.lastcart.mobile"

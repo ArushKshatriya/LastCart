@@ -42,6 +42,7 @@ label{display:grid;gap:.3rem}li{padding:.55rem 0}pre{white-space:pre-wrap}
         <label>Contact phone<input name="phone" type="tel" required></label>
         <label>Food business licence number<input name="licenseNumber" inputmode="numeric" pattern="[0-9]{14}" required></label>
       </div>
+      <div id="challenge"></div>
       <button>Submit application</button>
     </form>
   </details>
@@ -79,6 +80,7 @@ label{display:grid;gap:.3rem}li{padding:.55rem 0}pre{white-space:pre-wrap}
 <script>
 const element = id => document.getElementById(id)
 let accountToken
+let challengeWidget
 const authorization = () => {
   const shop = element('active-shop').value
   return accountToken && shop ? { Authorization: 'Bearer ' + accountToken, 'X-LastCart-Shop': shop }
@@ -90,6 +92,7 @@ const readable = error => ({
   merchant_not_configured: 'The merchant console needs a shop key on the server.',
   pickup_unavailable: 'This pickup has expired, was already collected, or belongs to another shop.',
   invalid_batch: 'Check the batch dates, prices and quantities.',
+  challenge_failed: 'Complete the verification check and try again.',
   batch_unavailable: 'The requested stock change could not be applied.'
 })[error.message] || 'The server could not complete the request.'
 async function action(button, task) {
@@ -182,6 +185,15 @@ async function loadApplications() {
 }
 fetch('/v1/capabilities').then(response => response.json()).then(data => {
   element('accounts').hidden = !data.accounts
+  if (!data.merchantChallengeSiteKey) return
+  const library = document.createElement('script')
+  library.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit'
+  library.onload = () => {
+    challengeWidget = window.turnstile.render('#challenge', {
+      sitekey: data.merchantChallengeSiteKey, action: 'merchant_application',
+    })
+  }
+  document.head.append(library)
 }).catch(() => {})
 element('active-shop').onchange = () => { void loadStock().catch(error => status(readable(error))) }
 element('merchant-login').onsubmit = event => {
@@ -204,7 +216,12 @@ element('apply').onsubmit = event => {
   const form = event.currentTarget
   const data = Object.fromEntries(new FormData(form))
   void action(event.submitter, async () => {
-    await customer('merchant-application', { ...data, latitude: Number(data.latitude), longitude: Number(data.longitude) })
+    try {
+      const challenge = challengeWidget === undefined ? undefined : window.turnstile.getResponse(challengeWidget) || undefined
+      await customer('merchant-application', { ...data, latitude: Number(data.latitude), longitude: Number(data.longitude), challenge })
+    } finally {
+      if (challengeWidget !== undefined) window.turnstile.reset(challengeWidget)
+    }
     form.reset()
     await loadApplications()
     status('Application submitted for review.')

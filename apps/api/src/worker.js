@@ -1,3 +1,4 @@
+import { verifyApplicationChallenge } from './challenge.js'
 import { resetPage } from './account-page.js'
 import { pushToken, sendPendingPush } from './push.js'
 import { uploadImage, validImageKey } from './images.js'
@@ -83,12 +84,13 @@ app.get('/account/reset', c => {
 app.get('/v1/capabilities', c => c.json({
   accounts: Boolean(c.env.BETTER_AUTH_URL && strongSecret(c.env.BETTER_AUTH_SECRET) && c.env.RESEND_API_KEY && c.env.AUTH_EMAIL_FROM),
   push: c.env.ENABLE_PUSH === '1',
+  merchantChallengeSiteKey: c.env.TURNSTILE_SECRET_KEY ? c.env.TURNSTILE_SITE_KEY ?? null : null,
 }))
 
 app.get('/health', c => c.json({ ok: true }))
 app.get('/merchant', c => {
   c.header('Referrer-Policy', 'no-referrer')
-  c.header('Content-Security-Policy', "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; connect-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'")
+  c.header('Content-Security-Policy', "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; connect-src 'self'; script-src 'unsafe-inline' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; style-src 'unsafe-inline'")
   return c.html(merchantPage)
 })
 
@@ -234,8 +236,10 @@ app.post('/v1/customer/merchant-application', async c => {
     name: z.string().trim().min(2).max(80), locality: z.enum(localities),
     latitude: z.number().min(18).max(20), longitude: z.number().min(72).max(74),
     phone: z.string().regex(/^\+?[0-9]{10,15}$/), licenseNumber: z.string().regex(/^[0-9]{14}$/),
+    challenge: z.string().min(1).max(2048).optional(),
   }))
   if (!input.success) return fail(c, 400, 'invalid_application')
+  if (!await verifyApplicationChallenge(c.env, input.data.challenge)) return fail(c, 403, 'challenge_failed')
   const id = crypto.randomUUID()
   const shop = crypto.randomUUID()
   const data = input.data
