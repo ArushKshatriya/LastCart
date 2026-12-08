@@ -17,7 +17,7 @@ async function fixture(t) {
   const directory = await mkdtemp(join(tmpdir(), 'lastcart-tests-'))
   t.after(() => rm(directory, { recursive: true, force: true }))
   const DB = sqliteBinding(join(directory, 'market.sqlite'))
-  await DB.setup('apps/api/migrations/0001_market.sql', 'apps/api/migrations/0002_operations.sql', 'apps/api/migrations/0003_accounts_and_delivery.sql', 'apps/api/seed.sql')
+  await DB.setup('apps/api/migrations/0001_market.sql', 'apps/api/migrations/0002_operations.sql', 'apps/api/migrations/0003_accounts_and_delivery.sql', 'apps/api/migrations/0004_account_cleanup.sql', 'apps/api/seed.sql')
   const env = { DB, PICKUP_SECRET: pickupSecret, MERCHANT_KEY: merchantKey, MERCHANT_SHOP_ID: shopId }
   async function request(path, { method = 'GET', token, key, payload, overrides } = {}) {
     const response = await app.request(path, {
@@ -152,4 +152,22 @@ test('operator provisions scoped merchant access, customer preferences protect i
     method: 'POST', overrides: { SIGNUP_LIMIT: { limit: async () => ({ success: false }) } },
   })
   assert.equal(limited.status, 429)
+})
+
+test('account cleanup cancels reservations and clears contact and device records', async t => {
+  const { DB, stock } = await fixture(t)
+  const now = Date.now()
+  await DB.batch([
+    DB.prepare("INSERT INTO auth_user VALUES('test','Test','sample@example.test',1,NULL,?,?)").bind(now, now),
+    DB.prepare("INSERT INTO users VALUES('auth_test',?)").bind(now),
+    DB.prepare("INSERT INTO push_devices VALUES('test-device','auth_test',?)").bind(now),
+    DB.prepare("INSERT INTO orders(id,user_id,shop_id,idempotency_key,request_hash,created_at,expires_at,pickup_hash) VALUES('test-order','auth_test','thane-bakehouse','once','request',?,?,'pickup')").bind(now, now + 60_000),
+    DB.prepare("INSERT INTO order_items VALUES('test-order','local-1',1,4800,12000)"),
+  ])
+  assert.equal(await stock('local-1'), 5)
+  await DB.prepare("DELETE FROM auth_user WHERE id='test'").run()
+  assert.equal(await stock('local-1'), 6)
+  assert.equal((await DB.prepare("SELECT status FROM orders WHERE id='test-order'").first()).status, 'cancelled')
+  assert.equal((await DB.prepare("SELECT count(*) AS count FROM notifications WHERE user_id='auth_test'").first()).count, 0)
+  assert.equal((await DB.prepare("SELECT count(*) AS count FROM push_devices").first()).count, 0)
 })

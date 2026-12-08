@@ -56,6 +56,7 @@ export function makeAuth(env) {
       sendOnSignUp: true,
       sendVerificationEmail: ({ user: target, url }) => email(env, target.email, 'Verify your LastCart email', url),
     },
+    user: { deleteUser: { enabled: true } },
     plugins: [bearer()],
   })
 }

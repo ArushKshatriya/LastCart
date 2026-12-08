@@ -73,6 +73,12 @@ async function accountSession(c) {
 app.on(['GET', 'POST'], '/api/auth/*', async c => {
   const limited = await limit(c, 'AUTH_LIMIT', clientAddress(c))
   if (limited) return limited
+  if (c.req.path === '/api/auth/delete-user' && c.req.method === 'POST') {
+    const input = z.object({ password: z.string().min(10).max(128) }).safeParse(
+      await c.req.raw.clone().json().catch(() => null)
+    )
+    if (!input.success) return fail(c, 400, 'password_required')
+  }
   const auth = await authFor(c.env)
   return auth ? auth.handler(c.req.raw) : fail(c, 503, 'accounts_not_configured')
 })

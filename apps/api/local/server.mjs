@@ -19,6 +19,8 @@ const operations = await DB.prepare("SELECT name FROM sqlite_master WHERE type='
 if (!operations) await DB.setup(file('../migrations/0002_operations.sql'))
 const accounts = await DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='auth_user'").first()
 if (!accounts) await DB.setup(file('../migrations/0003_accounts_and_delivery.sql'))
+const cleanup = await DB.prepare("SELECT name FROM sqlite_master WHERE type='trigger' AND name='auth_account_cleanup'").first()
+if (!cleanup) await DB.setup(file('../migrations/0004_account_cleanup.sql'))
 if (!existing) await DB.setup(file('../seed.sql'))
 
 const pickupSecret = process.env.PICKUP_SECRET

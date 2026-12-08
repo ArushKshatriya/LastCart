@@ -6,3 +6,5 @@ dist/
 .env.*
 !.env.example
 .dev.vars*
+apps/mobile/android/
+apps/mobile/ios/

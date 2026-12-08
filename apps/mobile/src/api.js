@@ -141,3 +141,13 @@ export async function unregisterDevice() {
   }
   await SecureStore.deleteItemAsync('lastcart-push-device')
 }
+
+export async function deleteAccount(password) {
+  const account = await loadAccount()
+  if (!account) throw new Error('account_required')
+  await call('/api/auth/delete-user', { token: account.token, method: 'POST', body: { password } })
+  await Promise.all([
+    SecureStore.deleteItemAsync('lastcart-account'),
+    SecureStore.deleteItemAsync('lastcart-push-device'),
+  ])
+}

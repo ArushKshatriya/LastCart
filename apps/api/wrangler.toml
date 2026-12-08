@@ -1,6 +1,7 @@
 name = "lastcart"
 main = "src/worker.js"
 compatibility_date = "2026-12-08"
+compatibility_flags = ["nodejs_compat"]
 
 [[d1_databases]]
 binding = "DB"

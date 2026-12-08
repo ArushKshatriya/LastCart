@@ -23,6 +23,11 @@ jobs:
         run: |
           npm run db:migrate -w @lastcart/api
           npm run db:seed -w @lastcart/api
+      - name: Bundle Worker
+        working-directory: apps/api
+        env:
+          WRANGLER_SEND_METRICS: 'false'
+        run: npx wrangler deploy --dry-run --outdir /tmp/lastcart-worker
       - name: Run integration and unit tests
         run: npm test
       - name: Check Expo dependencies
