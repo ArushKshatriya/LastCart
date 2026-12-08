@@ -1,0 +1,19 @@
+{
+  "expo": {
+    "name": "LastCart",
+    "slug": "lastcart",
+    "scheme": "lastcart",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "plugins": [
+      "expo-router",
+      "expo-secure-store"
+    ],
+    "android": {
+      "package": "com.lastcart.mobile"
+    },
+    "ios": {
+      "bundleIdentifier": "com.lastcart.mobile"
+    }
+  }
+}

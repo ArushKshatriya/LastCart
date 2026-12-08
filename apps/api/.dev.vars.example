@@ -1,0 +1,5 @@
+# Replace with independent, random values for local testing.
+PICKUP_SECRET=
+MERCHANT_KEY=
+MERCHANT_SHOP_ID=thane-bakehouse
+OPERATOR_KEY=

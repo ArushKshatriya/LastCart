@@ -1,0 +1,22 @@
+name: LastCart checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install dependencies
+        run: npm install
+      - name: Run integration and unit tests
+        run: npm test
+      - name: Check Expo dependencies
+        working-directory: apps/mobile
+        run: npx expo install --check
+      - name: Bundle customer app
+        working-directory: apps/mobile
+        run: npx expo export --platform android

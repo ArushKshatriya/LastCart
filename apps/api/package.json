@@ -1,0 +1,12 @@
+{
+  "name": "@lastcart/api",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "wrangler dev",
+    "db:migrate": "wrangler d1 migrations apply DB --local",
+    "db:seed": "wrangler d1 execute DB --local --file seed.sql"
+  },
+  "dependencies": { "hono": "4.12.17", "zod": "4.3.6" },
+  "devDependencies": { "wrangler": "^4.0.0" }
+}

@@ -1,0 +1,24 @@
+# Local and staging deployment
+
+The local API can run with SQLite using `npm run api:local`. It serves the same Hono app as the Worker. Its Python adapter is for local development and integration tests. It launches SQLite operations in short-lived processes and is not a production server.
+
+## Wrangler and D1
+
+After installing dependencies, copy `apps/api/.dev.vars.example` to `apps/api/.dev.vars`, set independent random secrets, and from the project root run:
+
+```sh
+npm run db:migrate -w @lastcart/api
+npm run db:seed -w @lastcart/api
+npm run api
+```
+
+The checked-in database ID is a placeholder for local development. Replace it with a staging database ID before remote use. Seed only local and dedicated demo environments. Use Wrangler secret bindings for the pickup and merchant keys. Leave the development merchant console disabled publicly until merchant authentication and authorization are in place. Rotate pickup keys with an explicit versioning strategy so previously issued reservations can finish.
+
+Production release requires verified merchant identity, rate limits, camera and QR verification on real devices, Worker/D1 tests and review of food-safety rules. No paid services are provisioned.
+
+## Optional platform bindings
+
+- Set `PUBLIC_CACHE=1` in Worker variables to enable the 10-second public discovery cache.
+- Bind an existing staging R2 bucket as `IMAGES` in Wrangler to enable merchant photo upload. The local SQLite runner has no R2 binding. Add an R2 lifecycle policy for abandoned upload objects before production.
+- Configure `OPERATOR_KEY` as a Worker secret for issuing shop-scoped access keys after a shop has been verified. For revocation, set the matching credential's `revoked_at` in D1. Keep the shared preview merchant key out of production.
+- The Wrangler rate-limit bindings are configured for session creation, checkout and merchant access. Check behaviour under representative traffic in staging.

@@ -1,0 +1,6 @@
+{
+  "name": "@lastcart/shared",
+  "private": true,
+  "type": "module",
+  "exports": "./catalog.mjs"
+}

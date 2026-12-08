@@ -1,0 +1,66 @@
+import { digest, pickupToken } from './crypto.js'
+
+export const expireOrders = (db, now = Date.now()) => db.prepare(
+  "UPDATE orders SET status='expired' WHERE status='reserved' AND expires_at<=?"
+).bind(now).run()
+
+const byKey = (db, user, key) => db.prepare(
+  'SELECT * FROM orders WHERE user_id=? AND idempotency_key=?'
+).bind(user, key).first()
+
+export async function getOrder(db, row, secret, now = Date.now()) {
+  const status = row.status === 'reserved' && row.expires_at <= now ? 'expired' : row.status
+  const { results: items } = await db.prepare(`
+    SELECT i.batch_id AS batchId, p.name, i.quantity, i.price_paise AS pricePaise,
+      i.original_paise AS originalPaise FROM order_items i
+    JOIN batches b ON b.id=i.batch_id JOIN products p ON p.id=b.product_id
+    WHERE i.order_id=? ORDER BY i.batch_id
+  `).bind(row.id).all()
+  return {
+    id: row.id, shopId: row.shop_id, status, expiresAt: row.expires_at, items,
+    totalPaise: items.reduce((total, item) => total + item.pricePaise * item.quantity, 0),
+    ...(status === 'reserved' ? { pickupCode: await pickupToken(secret, row.id) } : {}),
+  }
+}
+
+export async function placeOrder(db, user, key, request, secret, now = Date.now()) {
+  const items = [...request.items].sort((a, b) => a.batchId.localeCompare(b.batchId))
+  const requestHash = await digest(JSON.stringify([request.shopId, items.map(item => [item.batchId, item.quantity])]))
+  async function replay(row) {
+    return row.request_hash === requestHash
+      ? { status: 200, body: await getOrder(db, row, secret, now) }
+      : { status: 409, body: { error: 'idempotency_conflict' } }
+  }
+  const existing = await byKey(db, user, key)
+  if (existing) return replay(existing)
+  const id = crypto.randomUUID()
+  const hash = await digest(await pickupToken(secret, id))
+  const expiresAt = now + 15 * 60_000
+  const insertOrder = db.prepare(`
+    INSERT INTO orders(id,user_id,shop_id,idempotency_key,request_hash,created_at,expires_at,pickup_hash)
+    VALUES(?,?,?,?,?,?,?,?)
+  `).bind(id, user, request.shopId, key, requestHash, now, expiresAt, hash)
+  const insertItems = items.map(item => db.prepare(`
+    INSERT INTO order_items(order_id,batch_id,quantity,price_paise,original_paise)
+    VALUES(?,?,?,(SELECT price_paise FROM batches WHERE id=?),(SELECT original_paise FROM batches WHERE id=?))
+  `).bind(id, item.batchId, item.quantity, item.batchId, item.batchId))
+  try {
+    await db.batch([
+      db.prepare("UPDATE orders SET status='expired' WHERE shop_id=? AND status='reserved' AND expires_at<=?")
+        .bind(request.shopId, now),
+      insertOrder,
+      ...insertItems,
+    ])
+  } catch (error) {
+    const retried = await byKey(db, user, key)
+    if (retried) return replay(retried)
+    if (/stock_unavailable|NOT NULL constraint failed: order_items|FOREIGN KEY constraint failed/i.test(String(error))) {
+      return { status: 409, body: { error: 'stock_unavailable' } }
+    }
+    throw error
+  }
+  return {
+    status: 201,
+    body: await getOrder(db, { id, shop_id: request.shopId, status: 'reserved', expires_at: expiresAt }, secret, now),
+  }
+}

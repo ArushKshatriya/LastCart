@@ -1,0 +1,7 @@
+# Security and food safety
+
+The native app stores cart and saved listing snapshots locally and keeps its guest session token in Expo SecureStore. The MVP uses a scoped shop key for local merchant operations. Guest session creation, shop-key authentication and customer reservation routes need production rate limits before public exposure. Before live reservations, verify Better Auth Expo deep links and secure storage, session expiration, merchant roles and resource ownership on every request. Validate and cap request bodies. Rate-limit abuse-prone endpoints, use parameterized queries and redact credentials and precise user location from logs. Server secrets belong in Worker secret bindings.
+
+Use cryptographically random high-entropy pickup credentials, store only a digest, scope each credential to its reservation and owning shop, and atomically record single redemption. Audit inventory changes, recalls, merchant actions and redemptions. Image uploads require size and decoded-format checks before publication. Test cross-account access, session invalidation and pickup replay.
+
+Verify category eligibility, merchant verification, cold-chain/storage metadata, sell-by policy and pickup cutoff when publishing and reserving. Warn explicitly about use-by versus best-before, hide expired or recalled batches immediately on authoritative reads and expire reservations through a scheduled job. Provide customer reporting and removal workflows. Obtain a review of applicable Indian food safety and marketplace regulations before commercial launch.

@@ -1,0 +1,48 @@
+import { picturePath } from './images.js'
+const centers = {
+  'Thane West': [19.214, 72.977],
+  Mumbai: [19.076, 72.878],
+  'Navi Mumbai': [19.033, 73.029],
+}
+export const localities = Object.keys(centers)
+
+export async function listDeals(db, filters, now = Date.now()) {
+  const [latitude, longitude] = centers[filters.locality]
+  const words = filters.q.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []
+  const clauses = ['s.locality = ?', 's.verified = 1', 'b.suspended = 0', 'b.stock > 0', 'b.pickup_until > ?']
+  const values = [latitude, longitude, latitude, filters.locality, now]
+  if (words.length) {
+    clauses.push('b.id IN (SELECT batch_id FROM batch_search WHERE batch_search MATCH ?)')
+    values.push(words.map(word => `"${word}"*`).join(' AND '))
+  }
+  if (filters.category) {
+    clauses.push('p.category=?')
+    values.push(filters.category)
+  }
+  const sort = { nearby: 'distance', price: 'pricePaise', discount: '-discount' }[filters.sort]
+  const sql = `
+    WITH available AS (
+      SELECT b.id, b.shop_id AS shopId, p.name, p.brand, p.category, p.art, s.name AS shop, s.locality, s.longitude, s.latitude, b.image_key AS imageKey,
+        b.price_paise AS pricePaise, b.original_paise AS originalPaise, b.stock,
+        b.date_type AS dateType, b.date_at AS dateAt, b.pickup_until AS pickupUntil,
+        round(100.0 * (b.original_paise-b.price_paise)/b.original_paise) AS discount,
+        round(12742 * asin(min(1,sqrt(pow(sin(radians(s.latitude-?)/2),2)
+          + cos(radians(s.latitude))*cos(radians(?3))*pow(sin(radians(s.longitude-?2)/2),2)))),3) AS distance
+      FROM shops s JOIN batches b ON b.shop_id=s.id JOIN products p ON p.id=b.product_id
+      WHERE ${clauses.join(' AND ')}
+    )
+    SELECT *, ${sort} AS sortKey FROM available
+    WHERE distance<=? AND discount>=?
+    ${filters.cursor ? `AND (${sort}, id) > (?, ?)` : ''}
+    ORDER BY sortKey,id LIMIT ?`
+  values.push(filters.radius, filters.minDiscount)
+  if (filters.cursor) values.push(filters.cursor[0], filters.cursor[1])
+  values.push(filters.limit + 1)
+  const { results } = await db.prepare(sql).bind(...values).all()
+  const page = results.slice(0, filters.limit)
+  const last = page.at(-1)
+  return {
+    items: page.map(({ sortKey, imageKey, ...item }) => ({ ...item, imagePath: picturePath(imageKey) })),
+    nextCursor: results.length > filters.limit ? JSON.stringify([last.sortKey, last.id]) : null,
+  }
+}

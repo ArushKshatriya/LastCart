@@ -1,0 +1,67 @@
+import { createServer } from 'node:http'
+import { randomBytes, webcrypto } from 'node:crypto'
+import { mkdir, stat } from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
+import { app } from '../src/worker.js'
+import { expireOrders } from '../src/orders.js'
+import { sqliteBinding } from './sqlite.mjs'
+
+globalThis.crypto ??= webcrypto
+const file = relative => fileURLToPath(new URL(relative, import.meta.url))
+await mkdir(file('../.wrangler'), { recursive: true })
+const path = file('../.wrangler/preview.sqlite')
+const existing = await stat(path).catch(error => {
+  if (error.code !== 'ENOENT') throw error
+})
+const DB = sqliteBinding(path)
+if (!existing) await DB.setup(file('../migrations/0001_market.sql'))
+const operations = await DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='notification_preferences'").first()
+if (!operations) await DB.setup(file('../migrations/0002_operations.sql'))
+if (!existing) await DB.setup(file('../seed.sql'))
+
+const pickupSecret = process.env.PICKUP_SECRET
+const merchantKey = process.env.MERCHANT_KEY ?? randomBytes(24).toString('hex')
+if (!pickupSecret || pickupSecret.length < 32) {
+  throw new Error('Set PICKUP_SECRET to a persistent random value at least 32 characters long before starting.')
+}
+const host = process.env.LASTCART_LOCAL_HOST ?? '127.0.0.1'
+const port = Number(process.env.LASTCART_LOCAL_PORT ?? 8787)
+const env = { DB, PICKUP_SECRET: pickupSecret, MERCHANT_KEY: merchantKey, MERCHANT_SHOP_ID: 'thane-bakehouse' }
+
+const server = createServer(async (incoming, outgoing) => {
+  try {
+    const method = incoming.method ?? 'GET'
+    const headers = new Headers()
+    for (const [key, value] of Object.entries(incoming.headers)) {
+      if (value) headers.set(key, Array.isArray(value) ? value.join(', ') : value)
+    }
+    const init = { method, headers }
+    if (method !== 'GET' && method !== 'HEAD') {
+      const chunks = []
+      let length = 0
+      for await (const chunk of incoming) {
+        length += chunk.length
+        if (length > 8192) {
+          outgoing.writeHead(413, { 'Content-Type': 'application/json' }).end('{"error":"request_too_large"}')
+          return
+        }
+        chunks.push(chunk)
+      }
+      init.body = Buffer.concat(chunks)
+    }
+    const url = new URL(incoming.url ?? '/', 'http://localhost')
+    const response = await app.fetch(new Request('http://localhost' + url.pathname + url.search, init), env)
+    outgoing.writeHead(response.status, Object.fromEntries(response.headers))
+    outgoing.end(Buffer.from(await response.arrayBuffer()))
+  } catch {
+    if (!outgoing.headersSent) outgoing.writeHead(500, { 'Content-Type': 'application/json' })
+    outgoing.end('{"error":"internal_error"}')
+  }
+})
+
+server.listen(port, host, () => {
+  console.log(`LastCart local API: http://${host}:${port}/health`)
+  console.log(`Merchant console: http://${host}:${port}/merchant`)
+  if (!process.env.MERCHANT_KEY) console.log(`Temporary merchant key: ${merchantKey}`)
+})
+setInterval(() => void expireOrders(DB).catch(() => console.error('Reservation expiry failed')), 30_000).unref()
