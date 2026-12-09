@@ -1,3 +1,5 @@
+import { expo } from '@better-auth/expo'
+import { authSettings } from './auth-settings.js'
 import { betterAuth } from 'better-auth'
 import { bearer } from 'better-auth/plugins'
 import { drizzleAdapter } from '@better-auth/drizzle-adapter'
@@ -38,12 +40,18 @@ async function email(env, address, subject, url) {
 }
 
 export function makeAuth(env) {
+  const settings = authSettings(env)
   return betterAuth({
     baseURL: env.BETTER_AUTH_URL,
     secret: env.BETTER_AUTH_SECRET,
+    trustedOrigins: ['lastcart://'],
+    account: { accountLinking: { enabled: false }, encryptOAuthTokens: true },
+    socialProviders: settings.google ? {
+      google: { clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET },
+    } : {},
     database: drizzleAdapter(drizzle(env.DB, { schema }), { provider: 'sqlite', schema, transaction: false }),
     emailAndPassword: {
-      enabled: true, requireEmailVerification: true, minPasswordLength: 10, maxPasswordLength: 128,
+      enabled: settings.email, requireEmailVerification: true, minPasswordLength: 10, maxPasswordLength: 128,
       revokeSessionsOnPasswordReset: true,
       sendResetPassword: ({ user: target, url }) => {
         const link = new URL('/account/reset', env.BETTER_AUTH_URL)
@@ -57,6 +65,6 @@ export function makeAuth(env) {
       sendVerificationEmail: ({ user: target, url }) => email(env, target.email, 'Verify your LastCart email', url),
     },
     user: { deleteUser: { enabled: true } },
-    plugins: [bearer()],
+    plugins: [expo(), bearer({ requireSignature: true })],
   })
 }

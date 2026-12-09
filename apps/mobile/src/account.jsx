@@ -1,54 +1,71 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import Constants from 'expo-constants'
+import { useRouter } from 'expo-router'
 import { useState } from 'react'
-import { Linking, Platform, TextInput, View } from 'react-native'
+import { Platform, Pressable, StyleSheet, TextInput, View } from 'react-native'
 import {
-  capabilities, connected, currentAccount, deleteAccount, merchantUrl, registerDevice, resendVerification,
-  sendReset, signIn, signOut, signUp, unregisterDevice,
+  capabilities, connected, currentAccount, deleteAccount, registerDevice, signOut, unregisterDevice,
 } from './api'
-import { color } from './theme'
+import { resetAccountQueries } from './entry'
+import { useShop } from './state'
+import { Bell, ChevronRight, Key, LogOut, ShoppingBag, Trash, User } from './icons'
+import { money } from './demo'
+import { accentFill, onAccent, useTheme, themedStyles } from './theme'
 import { Button, Label, Sheet } from './ui'
 
-const field = { borderWidth: 1, borderColor: color.line, color: color.ivory, padding: 12 }
-function authMessage(error, mode) {
-  if (mode === 'login' && error.status === 403) return 'Verify your email before signing in.'
-  if (mode === 'login' && error.status === 401) return 'Check your email and password.'
-  return 'The request could not be completed. Try again.'
+export function ProfileRow({ children, onPress, detail, subtitle, disabled, Icon = User, destructive = false, divided = false }) {
+  const color = useTheme()
+  const styles = getStyles(color)
+  const change = detail === 'Change'
+  return <Pressable accessibilityRole="button" accessibilityState={{ disabled: Boolean(disabled) }}
+    accessibilityLabel={[children, subtitle, detail].filter(value => value != null).join(', ')}
+    disabled={disabled} onPress={onPress} android_ripple={{ color: '#ffffff16' }}>
+    <View style={[styles.row, divided && styles.divided, destructive && styles.destructive, disabled && styles.disabled]}>
+      <View style={[styles.icon, destructive && styles.deleteIcon]}>
+        <Icon size={destructive ? 16 : 20} color={destructive ? color.orange : color.acid} />
+      </View>
+      <View style={destructive ? undefined : styles.rowLabel}>
+        <Label bold size={14}>{children}</Label>
+        {subtitle && <Label size={12} tone={color.muted}>{subtitle}</Label>}
+      </View>
+      {detail != null && <View style={change ? styles.change : styles.badge}>
+        <Label bold size={11} tone={change ? color.text : onAccent}>{detail}</Label>
+      </View>}
+      {!change && !destructive && <ChevronRight size={17} color={Icon === ShoppingBag && detail == null ? color.acid : color.muted} />}
+    </View>
+  </Pressable>
 }
 
-export function AccountPanel() {
+export function ProfileCard({ children }) {
+  const color = useTheme()
+  const styles = getStyles(color)
+  return <View style={styles.card}>{children}</View>
+}
+
+export function ProfileSectionLabel({ children }) {
+  const color = useTheme()
+  const styles = getStyles(color)
+  return <Label accessibilityRole="header" size={11} tone={color.muted} style={styles.sectionLabel}>{children}</Label>
+}
+
+export function AccountPanel({ children, completed, savings }) {
+  const color = useTheme()
+  const styles = getStyles(color)
   const client = useQueryClient()
+  const router = useRouter()
   const features = useQuery({ queryKey: ['capabilities'], queryFn: capabilities, enabled: connected })
   const account = useQuery({ queryKey: ['account'], queryFn: currentAccount, enabled: connected })
   const [mode, setMode] = useState(null)
-  const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
-  const [name, setName] = useState('')
   const [notice, setNotice] = useState('')
   const act = useMutation({
-    mutationFn: next => {
-      const address = email.trim().toLowerCase()
-      if (next === 'exit') return signOut()
-      if (next === 'delete') return deleteAccount(password)
-      if (next === 'register') return signUp(address, password, name.trim())
-      if (next === 'reset') return sendReset(address)
-      if (next === 'verify') return resendVerification(address)
-      return signIn(address, password)
+    mutationFn: next => next === 'exit' ? signOut() : deleteAccount(password),
+    onSuccess: () => {
+      resetAccountQueries(client)
+      useShop.getState().setEntryRole(null)
+      router.replace('/welcome')
     },
-    onSuccess: (_result, request) => {
-      setPassword('')
-      setMode(null)
-      setNotice(request === 'register' || request === 'verify' ? 'Check your email for a verification link.'
-        : request === 'reset' ? 'If that account exists, a reset link will arrive by email.'
-          : request === 'delete' ? 'Your account was deleted.' : '')
-    },
-    onSettled: (_data, _error, request) => {
-      if (request === 'exit' || request === 'login' || request === 'delete') {
-        for (const key of ['account','reservations','pickup-preferences','pickup-notifications']) {
-          client.resetQueries({ queryKey: [key] })
-        }
-      }
-    },
+    onError: () => client.invalidateQueries({ queryKey: ['account'] }),
   })
   const push = useMutation({
     mutationFn: async enable => {
@@ -66,51 +83,96 @@ export function AccountPanel() {
     },
     onSuccess: (_result, enable) => setNotice(enable ? 'Device notifications enabled.' : 'Device notifications disabled.'),
   })
-  if (!connected) return null
+  const signedIn = account.data
+  const checking = connected && account.isPending
+  const openEntry = mode => router.push({ pathname: '/welcome', params: { role: 'customer', mode } })
   function open(next) {
     act.reset()
     setPassword('')
     setMode(next)
   }
-  const needsPassword = mode === 'login' || mode === 'register' || mode === 'delete'
   return (
-    <View style={{ gap: 9 }}>
-      {features.data?.accounts && (account.data ? <>
-        <Label>{account.data.email}</Label>
-        <Button disabled={act.isPending} onPress={() => act.mutate('exit')}>SIGN OUT</Button>
-        <Button disabled={act.isPending} onPress={() => open('delete')}>DELETE ACCOUNT</Button>
-        {act.isError && act.variables === 'exit' && <Label tone={color.orange}>Could not complete sign-out.</Label>}
-      </> : <>
-        <Label tone={color.muted}>Guest reservations stay with the guest session on this device.</Label>
-        <Button onPress={() => open('login')}>SIGN IN</Button>
-        <Button onPress={() => open('register')}>CREATE ACCOUNT</Button>
-      </>)}
-      <Button onPress={() => Linking.openURL(merchantUrl()).catch(() => setNotice('Could not open merchant portal.'))}>MERCHANT PORTAL</Button>
-      {features.data?.push && <>
-        <Button disabled={push.isPending} onPress={() => push.mutate(true)}>ENABLE DEVICE NOTIFICATIONS</Button>
-        <Button disabled={push.isPending} onPress={() => push.mutate(false)}>DISABLE DEVICE NOTIFICATIONS</Button>
-        {push.isError && <Label tone={color.orange}>Check notification permission and use a configured native build.</Label>}
+    <>
+      <View style={styles.hero}>
+        <View style={styles.identity}>
+          <View style={styles.avatar}>{signedIn
+            ? <Label bold size={18} tone={onAccent}>{(signedIn.name || signedIn.email).slice(0, 2).toUpperCase()}</Label>
+            : <User size={22} color={onAccent} />}</View>
+          <View style={styles.rowLabel}>
+            <Label accessibilityRole="header" bold size={23}>
+              {signedIn ? signedIn.name || 'Your account' : checking || account.isError ? 'Your profile' : 'Guest shopper'}
+            </Label>
+            {signedIn && <Label tone={color.muted} size={12} numberOfLines={2}>{signedIn.email}</Label>}
+            {!checking && !account.isError && !signedIn && <Label tone={color.muted} size={12}>Guest reservations stay on this device.</Label>}
+          </View>
+          {signedIn && <Label bold size={10} tone={color.acid} style={styles.provider}>{signedIn.provider === 'google' ? 'GOOGLE' : 'EMAIL'}</Label>}
+        </View>
+        {completed != null && <View style={styles.stats}>
+          <View style={styles.rowLabel}><ProfileSectionLabel>PICKUPS COLLECTED</ProfileSectionLabel><Label bold size={18}>{completed}</Label></View>
+          <View style={styles.rowLabel}><ProfileSectionLabel>TOTAL SAVED</ProfileSectionLabel><Label bold size={18} tone={color.acid}>{money(savings)}</Label></View>
+        </View>}
+        {checking && <Label tone={color.muted}>Loading account…</Label>}
+        {account.isError && <Button onPress={() => account.refetch()}>Retry account</Button>}
+        {!checking && !account.isError && !signedIn && <View style={styles.actions}>
+          <Button primary onPress={() => openEntry('login')}>Sign in</Button>
+          <Button onPress={() => openEntry('register')}>Create an account</Button>
+        </View>}
+      </View>
+      {children}
+      <ProfileCard>
+        <ProfileRow Icon={ShoppingBag} subtitle="List surplus stock and verify pickups" onPress={() => router.push('/welcome')}>Switch to Shopkeeper</ProfileRow>
+      </ProfileCard>
+      {(signedIn || features.data?.push) && <>
+        <ProfileSectionLabel>ACCOUNT &amp; SECURITY</ProfileSectionLabel>
+        <ProfileCard>
+          {signedIn && signedIn.provider !== 'google' && features.data?.emailAuth &&
+            <ProfileRow Icon={Key} subtitle="Send a password reset link" onPress={() => openEntry('reset')}>Reset password</ProfileRow>}
+          {features.data?.push && <>
+            <ProfileRow Icon={Bell} disabled={push.isPending} onPress={() => push.mutate(true)}>Enable notifications</ProfileRow>
+            <ProfileRow Icon={Bell} divided disabled={push.isPending} onPress={() => push.mutate(false)}>Disable notifications</ProfileRow>
+          </>}
+          {signedIn && <ProfileRow Icon={LogOut} divided={Boolean(features.data?.push || (signedIn.provider !== 'google' && features.data?.emailAuth))}
+            disabled={act.isPending} onPress={() => act.mutate('exit')}>
+            {act.isPending && act.variables === 'exit' ? 'Signing out…' : 'Sign out'}
+          </ProfileRow>}
+        </ProfileCard>
       </>}
+      {push.isError && <Label tone={color.orange}>Check notification permission and use a configured native build.</Label>}
       {notice ? <Label tone={color.acid}>{notice}</Label> : null}
-      {mode && <Sheet title={mode === 'register' ? 'CREATE ACCOUNT' : mode === 'reset' ? 'RESET PASSWORD'
-        : mode === 'verify' ? 'RESEND VERIFICATION' : mode === 'delete' ? 'DELETE ACCOUNT' : 'SIGN IN'} close={() => act.isPending || setMode(null)}>
-        {mode === 'register' && <TextInput placeholder="Name" placeholderTextColor={color.muted} accessibilityLabel="Name" autoComplete="name" value={name} onChangeText={setName} style={field} />}
-        {mode === 'delete' && <Label tone={color.orange}>
+      {signedIn && signedIn.provider !== 'google' && <ProfileRow Icon={Trash} disabled={act.isPending} destructive onPress={() => open('delete')}>Delete account</ProfileRow>}
+      {act.isError && act.variables === 'exit' && <Label tone={color.orange}>Sign-out could not be confirmed. Check your connection.</Label>}
+      {mode === 'delete' && <Sheet title="DELETE ACCOUNT" close={() => act.isPending || setMode(null)}>
+        <Label tone={color.orange}>
           Enter your password to permanently delete your account. Active pickups will be cancelled and you will lose access to your history.
-        </Label>}
-        {mode !== 'delete' && <TextInput placeholder="Email" placeholderTextColor={color.muted} accessibilityLabel="Email" autoCapitalize="none" autoComplete="email" keyboardType="email-address" value={email} onChangeText={setEmail} style={field} />}
-        {needsPassword && <TextInput placeholder="Password" placeholderTextColor={color.muted} accessibilityLabel="Password"
-          secureTextEntry maxLength={128} autoComplete={mode === 'register' ? 'new-password' : 'current-password'} value={password} onChangeText={setPassword} style={field} />}
-        {act.isError && <Label tone={color.orange}>{authMessage(act.error, mode)}</Label>}
-        <Button primary disabled={act.isPending || (mode !== 'delete' && !email.trim().includes('@')) || (needsPassword && password.length < 10)
-          || (mode === 'register' && !name.trim())} onPress={() => act.mutate(mode)}>
-          {act.isPending ? 'PLEASE WAIT…' : mode === 'login' ? 'SIGN IN' : mode === 'delete' ? 'PERMANENTLY DELETE' : 'SUBMIT'}
+        </Label>
+        <TextInput placeholder="Password" placeholderTextColor={color.muted} accessibilityLabel="Password"
+          secureTextEntry maxLength={128} autoComplete="current-password" value={password} onChangeText={setPassword} style={styles.field} />
+        {act.isError && <Label tone={color.orange}>Could not delete your account. Check your password and try again.</Label>}
+        <Button primary disabled={act.isPending || password.length < 10} onPress={() => act.mutate('delete')}>
+          {act.isPending ? 'PLEASE WAIT…' : 'PERMANENTLY DELETE'}
         </Button>
-        {mode === 'login' && <>
-          <Button onPress={() => open('reset')}>FORGOT PASSWORD</Button>
-          <Button onPress={() => open('verify')}>RESEND VERIFICATION</Button>
-        </>}
       </Sheet>}
-    </View>
+    </>
   )
 }
+
+const getStyles = themedStyles(color => StyleSheet.create({
+  field: { borderWidth: 1, borderColor: color.line, color: color.text, padding: 12 },
+  card: { backgroundColor: color.panel, borderWidth: 1, borderColor: color.line, borderRadius: 16, overflow: 'hidden' },
+  hero: { backgroundColor: color.panel, borderWidth: 1, borderColor: color.line, borderRadius: 16, padding: 15, gap: 14 },
+  identity: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  avatar: { width: 44, height: 44, borderRadius: 22, flexShrink: 0, backgroundColor: accentFill, alignItems: 'center', justifyContent: 'center' },
+  provider: { padding: 7, borderRadius: 6, backgroundColor: color.accentSurface },
+  stats: { flexDirection: 'row', gap: 12, borderTopWidth: 1, borderTopColor: color.line, paddingTop: 12 },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  icon: { width: 37, height: 37, flexShrink: 0, backgroundColor: color.accentSurface, alignItems: 'center', justifyContent: 'center', borderRadius: 10 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 62, paddingHorizontal: 14, paddingVertical: 10 },
+  divided: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: color.line },
+  destructive: { backgroundColor: color.dangerSurface, borderRadius: 24, minHeight: 44, justifyContent: 'center', gap: 7 },
+  rowLabel: { flex: 1, minWidth: 0, gap: 3 },
+  disabled: { opacity: 0.65 },
+  deleteIcon: { width: 20, height: 20, backgroundColor: 'transparent' },
+  badge: { backgroundColor: accentFill, minWidth: 24, height: 24, borderRadius: 12, paddingHorizontal: 6, alignItems: 'center', justifyContent: 'center' },
+  change: { backgroundColor: color.buttonFill, borderRadius: 18, paddingHorizontal: 11, paddingVertical: 7 },
+  sectionLabel: { letterSpacing: 1.2 },
+}))

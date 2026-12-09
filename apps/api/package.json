@@ -14,7 +14,8 @@
     "@better-auth/drizzle-adapter": "1.6.35",
     "drizzle-orm": "0.45.2",
     "@better-auth/core": "1.6.35",
-    "@better-auth/utils": "0.4.2"
+    "@better-auth/utils": "0.4.2",
+    "@better-auth/expo": "1.6.35"
   },
   "devDependencies": {
     "wrangler": "^4.0.0"

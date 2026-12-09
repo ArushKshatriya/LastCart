@@ -18,6 +18,7 @@ export function sqliteBinding(path) {
       bind: (...bindings) => prepare(sql, bindings),
       run: async () => (await send({ statements: [query] }))[0],
       all: async () => (await send({ statements: [query] }))[0],
+      raw: async () => (await send({ statements: [query] }))[0].results.map(row => Object.values(row)),
       first: async () => (await send({ statements: [query] }))[0].results[0] ?? null,
     }
   }

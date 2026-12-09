@@ -1,37 +1,39 @@
+import { useSyncExternalStore } from 'react'
 import AsyncStorage from '@react-native-async-storage/async-storage'
-import { changeQuantity, localities } from '@lastcart/shared'
+import { localities } from '@lastcart/shared'
 import { create } from 'zustand'
 import { createJSONStorage, persist } from 'zustand/middleware'
 
 export const useShop = create(persist(set => ({
+  appearance: 'dark',
+  shopperTermsVersion: null,
+  acceptShopperTerms: shopperTermsVersion => set({ shopperTermsVersion }),
+  setAppearance: appearance => set({ appearance }),
+  entryRole: null,
+  setEntryRole: entryRole => set({ entryRole }),
   locality: localities[0],
+  place: null,
+  radius: 3,
+  setPlace: place => set({ place }),
+  setRadius: radius => set({ radius }),
   saved: [],
-  cart: {},
   listings: {},
-  checkoutKeys: {},
-  setLocality: locality => set({ locality }),
   toggleSaved: deal => set(state => ({
     saved: state.saved.includes(deal.id) ? state.saved.filter(item => item !== deal.id) : [...state.saved, deal.id],
     listings: { ...state.listings, [deal.id]: deal },
   })),
-  change: (deal, delta) => set(state => ({
-    cart: changeQuantity(state.cart, deal, delta),
-    listings: { ...state.listings, [deal.id]: deal },
-  })),
-  retainCheckout: (signature, key) => set(state => ({ checkoutKeys: { ...state.checkoutKeys, [signature]: key } })),
-  completeCheckout: (signature, items) => set(state => {
-    const cart = { ...state.cart }
-    const checkoutKeys = { ...state.checkoutKeys }
-    delete checkoutKeys[signature]
-    for (const { batchId, quantity } of items) {
-      const remainder = (cart[batchId] ?? 0) - quantity
-      if (remainder > 0) cart[batchId] = remainder
-      else delete cart[batchId]
-    }
-    return { cart, checkoutKeys }
-  }),
 }), {
   name: 'lastcart-demo-v1',
   storage: createJSONStorage(() => AsyncStorage),
-  partialize: ({ locality, saved, cart, listings, checkoutKeys }) => ({ locality, saved, cart, listings, checkoutKeys }),
+  partialize: ({ shopperTermsVersion, appearance, entryRole, locality, place, radius, saved, listings }) => ({ shopperTermsVersion, appearance, entryRole, locality, place, radius, saved, listings }),
 }))
+
+function subscribeToHydration(notify) {
+  return useShop.persist.onFinishHydration(notify)
+}
+
+export function useEntryRole() {
+  const ready = useSyncExternalStore(subscribeToHydration, useShop.persist.hasHydrated, () => false)
+  const role = useShop(state => state.entryRole)
+  return { ready, role }
+}

@@ -1,10 +1,15 @@
+import { logoUrl } from './brand.js'
+import { termsVersion } from './terms.js'
+
 export const merchantPage = `<!doctype html>
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>LastCart Merchant</title>
+<link rel="icon" type="image/png" href="${logoUrl}">
 <style>
 :root{color-scheme:dark;font:16px system-ui;color:#f2f1e8;background:#080908}
+[hidden]{display:none!important}
 body{max-width:52rem;margin:auto;padding:1.5rem}section{padding:1.3rem 0;border-bottom:1px solid #363a2e}
 h1{font-size:clamp(2rem,7vw,4rem);line-height:.92;margin:.5em 0}
 h2{margin:.2em 0 .7em}small{color:#a2a597}button,input,select{font:inherit;padding:.65em;color:inherit;background:#151711;border:1px solid #363a2e;min-width:0}
@@ -15,7 +20,7 @@ label{display:grid;gap:.3rem}li{padding:.55rem 0}pre{white-space:pre-wrap}
 #status{min-height:1.5em;color:#c8e337}video{width:min(100%,22rem);margin-top:.8rem}
 </style>
 <main>
-<h1>LASTCART MERCHANT</h1>
+<h1 class="row"><img src="${logoUrl}" width="54" height="54" alt="">LASTCART MERCHANT</h1>
 <section>
   <form id="connect" class="row">
     <label>Shop access key<input id="key" type="password" required autocomplete="off"></label>
@@ -25,25 +30,36 @@ label{display:grid;gap:.3rem}li{padding:.55rem 0}pre{white-space:pre-wrap}
 </section>
 <section id="accounts" hidden>
   <h2>Merchant account</h2>
-  <form id="merchant-login" class="row">
+  <form id="merchant-login" class="row" hidden>
     <label>Email<input type="email" name="email" autocomplete="username" required></label>
     <label>Password<input type="password" name="password" autocomplete="current-password" required></label>
     <button>Sign in</button>
   </form>
+  <button id="merchant-google" type="button" hidden>Continue with Google</button>
+  <div id="merchant-session" hidden>
+    <p>Signed in as <strong id="merchant-email"></strong></p>
+    <div class="row">
+      <button id="merchant-exit" type="button">Sign out</button>
+      <button id="merchant-switch" type="button" hidden>Switch account</button>
+    </div>
+  </div>
   <label id="shop-picker" hidden>Active shop<select id="active-shop"></select></label>
   <p id="applications"></p>
-  <details id="onboarding" hidden><summary>Apply to list a shop</summary>
+  <details id="onboarding" hidden><summary>Register a shop</summary>
     <form id="apply">
       <div class="fields">
         <label>Shop name<input name="name" required maxlength="80"></label>
-        <label>Locality<select name="locality"><option>Thane West</option><option>Mumbai</option><option>Navi Mumbai</option></select></label>
-        <label>Latitude<input name="latitude" type="number" min="18" max="20" step="any" required></label>
-        <label>Longitude<input name="longitude" type="number" min="72" max="74" step="any" required></label>
-        <label>Contact phone<input name="phone" type="tel" required></label>
-        <label>Food business licence number<input name="licenseNumber" inputmode="numeric" pattern="[0-9]{14}" required></label>
+        <label>Shop number / building<input name="shopNumber" autocomplete="address-line1" maxlength="50" required></label>
+        <label>Street / road<input name="street" autocomplete="address-line2" maxlength="120" required></label>
+        <label>Area / neighbourhood<input name="area" autocomplete="address-level3" maxlength="80"></label>
+        <label>City<input name="city" autocomplete="address-level2" maxlength="80" required></label>
+        <label>State<input name="state" autocomplete="address-level1" maxlength="80" required></label>
+        <label>PIN code<input name="pin" autocomplete="postal-code" inputmode="numeric" pattern="[1-9][0-9]{5}" maxlength="6" required></label>
+        <label>Contact phone<input name="phone" autocomplete="tel" type="tel" required></label>
       </div>
       <div id="challenge"></div>
-      <button>Submit application</button>
+      <label class="row"><input type="checkbox" name="termsVersion" value="${termsVersion}" required> I agree to the <a href="/terms" target="_blank" rel="noopener">shopkeeper terms</a>.</label>
+      <button>Create shop</button>
     </form>
   </details>
 </section>
@@ -59,6 +75,13 @@ label{display:grid;gap:.3rem}li{padding:.55rem 0}pre{white-space:pre-wrap}
   <h2>Inventory</h2>
   <ul id="stock"></ul>
 </section>
+<section id="billing" hidden>
+  <h2>Billing</h2>
+  <p id="billing-balance"></p>
+  <ul id="billing-plans"></ul>
+  <small>Online checkout is not available yet.</small>
+  <button id="retry-location" type="button">Retry address match</button>
+</section>
 <section>
   <h2>List a batch</h2>
   <form id="listing">
@@ -73,24 +96,43 @@ label{display:grid;gap:.3rem}li{padding:.55rem 0}pre{white-space:pre-wrap}
       <label>Batch date and time (IST)<input name="dateAt" type="datetime-local" required></label>
       <label>Pickup cutoff (IST)<input name="pickupUntil" type="datetime-local" required></label>
     </div>
-    <button>Publish batch</button>
+    <label class="row"><input type="checkbox" name="termsVersion" value="${termsVersion}" required> I confirm this is lawful food and accept the <a href="/terms" target="_blank" rel="noopener">listing terms</a>.</label>
+    <button>Submit for review</button>
   </form>
 </section>
 </main>
 <script>
 const element = id => document.getElementById(id)
 let accountToken
+let browserAccount = false
+let googleAvailable = false
+
+function showSignedIn(email) {
+  element('merchant-email').textContent = email
+  element('merchant-login').hidden = true
+  element('merchant-google').hidden = true
+  element('merchant-session').hidden = false
+  element('merchant-switch').hidden = !googleAvailable
+}
 let challengeWidget
+const accountHeaders = () => accountToken
+  ? { Authorization: 'Bearer ' + accountToken }
+  : { 'X-LastCart-Session': '1' }
 const authorization = () => {
   const shop = element('active-shop').value
-  return accountToken && shop ? { Authorization: 'Bearer ' + accountToken, 'X-LastCart-Shop': shop }
+  return (accountToken || browserAccount) && shop ? { ...accountHeaders(), 'X-LastCart-Shop': shop }
     : { Authorization: 'Bearer ' + element('key').value.trim() }
 }
 const status = message => { element('status').textContent = message }
 const readable = error => ({
-  merchant_required: 'Enter the correct shop key.',
+  merchant_required: 'The account details or shop access key could not be verified.',
+  google_sign_in_failed: 'Google sign-in is unavailable. Try again or use email.',
+  sign_out_failed: 'Could not sign out. Try again.',
   merchant_not_configured: 'The merchant console needs a shop key on the server.',
   pickup_unavailable: 'This pickup has expired, was already collected, or belongs to another shop.',
+  listing_plan_required: 'Your free listings are used up. See Billing for plan options.',
+  prohibited_listing: 'This listing was blocked. LastCart accepts lawful food listings only.',
+  shop_address_not_matched: 'Your shop address could not be matched. Try again under Billing.',
   invalid_batch: 'Check the batch dates, prices and quantities.',
   challenge_failed: 'Complete the verification check and try again.',
   batch_unavailable: 'The requested stock change could not be applied.'
@@ -110,15 +152,25 @@ async function api(path, method = 'GET', body) {
   if (!response.ok) throw new Error(data.error)
   return data
 }
+const rupees = paise => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(paise / 100)
 async function loadStock() {
-  const { items } = await api('/batches')
+  const [{ items }, billing] = await Promise.all([api('/batches'), api('/billing')])
+  element('billing').hidden = false
+  element('billing-balance').textContent = billing.freeRemaining + ' free listings remaining · ' + billing.credits +
+    ' paid listing credits' + (billing.activeUntil ? ' · Plan active until ' + new Date(billing.activeUntil).toLocaleDateString('en-IN') : '')
+  const planLabels = { monthly: 'Monthly · 30 days', yearly: 'Yearly · 365 days', item: 'One listing credit' }
+  element('billing-plans').replaceChildren(...Object.entries(billing.plans).map(([key, plan]) => {
+    const row = document.createElement('li')
+    row.textContent = planLabels[key] + ' · ' + rupees(plan.pricePaise)
+    return row
+  }))
   element('stock').replaceChildren(...items.map(item => {
     const row = document.createElement('li')
     row.className = 'row'
     const text = document.createElement('span')
-    text.textContent = item.name + ' · ' + item.stock + ' available' + (item.suspended ? ' · suspended' : '')
+    text.textContent = item.name + ' · ' + item.stock + ' available' + (item.suspended ? ' · suspended' : item.moderationStatus === 'pending' ? ' · awaiting review' : item.moderationStatus === 'rejected' ? ' · rejected' : ' · published')
     row.append(text)
-    if (item.suspended) return row
+    if (item.suspended || item.moderationStatus === 'rejected') return row
     for (const delta of [-1, 1]) {
       const button = document.createElement('button')
       button.textContent = delta < 0 ? '−1' : '+1'
@@ -129,23 +181,6 @@ async function loadStock() {
       })
       row.append(button)
     }
-    const upload = document.createElement('input')
-    upload.type = 'file'
-    upload.accept = 'image/png,image/jpeg'
-    upload.setAttribute('aria-label', 'Upload photo for ' + item.name)
-    upload.onchange = async () => {
-      const file = upload.files[0]
-      if (!file) return
-      if (file.size > 2000000) { status('Choose a JPEG or PNG under 2 MB.'); return }
-      await action(upload, async () => {
-        const response = await fetch('/v1/merchant/batches/' + item.id + '/image', {
-          method: 'PUT', headers: authorization(), body: file,
-        })
-        if (!response.ok) throw new Error((await response.json()).error)
-        status('Product photo uploaded.')
-      })
-    }
-    row.append(upload)
     const suspend = document.createElement('button')
     suspend.textContent = 'Suspend'
     suspend.onclick = () => {
@@ -163,7 +198,7 @@ async function loadStock() {
 async function customer(path, body) {
   const response = await fetch('/v1/customer/' + path, {
     method: body ? 'POST' : 'GET',
-    headers: { Authorization: 'Bearer ' + accountToken, 'Content-Type': 'application/json' },
+    headers: { ...accountHeaders(), 'Content-Type': 'application/json' },
     body: body && JSON.stringify(body),
   })
   const result = await response.json()
@@ -181,10 +216,25 @@ async function loadApplications() {
   element('onboarding').hidden = false
   element('applications').textContent = items.map(item => item.name + ' · ' + item.status).join(' / ')
   if (approved.length) await loadStock()
-  else element('stock').replaceChildren()
+  else {
+    element('stock').replaceChildren()
+    element('billing').hidden = true
+  }
 }
 fetch('/v1/capabilities').then(response => response.json()).then(data => {
+  googleAvailable = data.googleAuth
   element('accounts').hidden = !data.accounts
+  element('merchant-login').hidden = !data.emailAuth
+  element('merchant-google').hidden = !data.googleAuth
+  if (data.accounts) {
+    void customer('account').then(async ({ email }) => {
+      if (!email || accountToken) return
+      browserAccount = true
+      showSignedIn(email)
+      await loadApplications()
+      status('')
+    }).catch(() => {})
+  }
   if (!data.merchantChallengeSiteKey) return
   const library = document.createElement('script')
   library.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit'
@@ -195,6 +245,49 @@ fetch('/v1/capabilities').then(response => response.json()).then(data => {
   }
   document.head.append(library)
 }).catch(() => {})
+async function startGoogleSignIn(switchAccount = false) {
+  const response = await fetch('/api/auth/sign-in/social', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ provider: 'google', callbackURL: '/merchant', errorCallbackURL: '/merchant?google=failed' }),
+  })
+  const result = await response.json()
+  if (!response.ok || !result.url) throw new Error('google_sign_in_failed')
+  const target = new URL(result.url)
+  if (target.origin !== 'https://accounts.google.com') throw new Error('google_sign_in_failed')
+  if (switchAccount) target.searchParams.set('prompt', 'select_account')
+  location.assign(target.href)
+}
+async function signOutMerchant() {
+  const response = await fetch('/api/auth/sign-out', { method: 'POST', headers: accountHeaders() })
+  if (!response.ok) throw new Error('sign_out_failed')
+  accountToken = undefined
+  browserAccount = false
+}
+element('merchant-google').onclick = event => {
+  void action(event.currentTarget, () => startGoogleSignIn())
+}
+element('merchant-switch').onclick = event => {
+  void action(event.currentTarget, async () => {
+    const signOutButton = element('merchant-exit')
+    signOutButton.disabled = true
+    try {
+      await signOutMerchant()
+      try { await startGoogleSignIn(true) }
+      catch { location.assign('/merchant?google=failed') }
+    } finally {
+      signOutButton.disabled = false
+    }
+  })
+}
+if (new URLSearchParams(location.search).get('google') === 'failed') {
+  status('Google sign-in could not be completed. Try again or use the account’s original sign-in method.')
+}
+element('merchant-exit').onclick = event => {
+  void action(event.currentTarget, async () => {
+    await signOutMerchant()
+    location.assign('/merchant')
+  })
+}
 element('active-shop').onchange = () => { void loadStock().catch(error => status(readable(error))) }
 element('merchant-login').onsubmit = event => {
   event.preventDefault()
@@ -206,9 +299,11 @@ element('merchant-login').onsubmit = event => {
     })
     if (!response.ok || !response.headers.get('set-auth-token')) throw new Error('merchant_required')
     accountToken = response.headers.get('set-auth-token')
+    const { user } = await response.json()
+    showSignedIn(user.email)
     form.reset()
     await loadApplications()
-    status('Merchant account signed in.')
+    status('')
   })
 }
 element('apply').onsubmit = event => {
@@ -216,20 +311,23 @@ element('apply').onsubmit = event => {
   const form = event.currentTarget
   const data = Object.fromEntries(new FormData(form))
   void action(event.submitter, async () => {
+    let application
     try {
       const challenge = challengeWidget === undefined ? undefined : window.turnstile.getResponse(challengeWidget) || undefined
-      await customer('merchant-application', { ...data, latitude: Number(data.latitude), longitude: Number(data.longitude), challenge })
+      application = await customer('merchant-application', { ...data, challenge })
     } finally {
       if (challengeWidget !== undefined) window.turnstile.reset(challengeWidget)
     }
     form.reset()
     await loadApplications()
-    status('Application submitted for review.')
+    status(application.locationMatched ? 'Shop created. You can submit your first listing.' : 'Shop created. Retry the address match before submitting listings.')
   })
 }
 element('connect').onsubmit = event => {
   event.preventDefault()
   accountToken = undefined
+  browserAccount = false
+  element('merchant-exit').hidden = true
   element('active-shop').replaceChildren()
   element('shop-picker').hidden = true
   element('onboarding').hidden = true
@@ -243,19 +341,25 @@ element('redeem').onsubmit = event => {
     status('Collected. Reservation ' + id)
   })
 }
+element('retry-location').onclick = event => {
+  void action(event.currentTarget, async () => {
+    await api('/location', 'POST')
+    status('Shop location matched.')
+  })
+}
 element('listing').onsubmit = event => {
   event.preventDefault()
   const values = Object.fromEntries(new FormData(event.currentTarget))
   void action(event.submitter, async () => {
     await api('/batches', 'POST', {
-      name: values.name, brand: values.brand, category: values.category, dateType: values.dateType,
+      name: values.name, brand: values.brand, category: values.category, dateType: values.dateType, termsVersion: values.termsVersion,
       pricePaise: Math.round(Number(values.price) * 100), originalPaise: Math.round(Number(values.original) * 100),
       stock: Number(values.stock), dateAt: Date.parse(values.dateAt + ':00+05:30'),
       pickupUntil: Date.parse(values.pickupUntil + ':00+05:30'),
     })
     element('listing').reset()
     await loadStock()
-    status('Batch published.')
+    status('Listing submitted for review.')
   })
 }
 const scan = element('scan')

@@ -12,7 +12,6 @@ jobs:
     timeout-minutes: 35
     env:
       EXPO_PUBLIC_API_URL: ${{ vars.LASTCART_API_URL }}
-      EXPO_PUBLIC_MAP_STYLE_URL: ${{ vars.LASTCART_MAP_STYLE_URL }}
       EXPO_PUBLIC_EAS_PROJECT_ID: ${{ vars.LASTCART_EAS_PROJECT_ID }}
     steps:
       - uses: actions/checkout@v4

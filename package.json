@@ -6,10 +6,14 @@
     "packages/*"
   ],
   "scripts": {
-    "mobile": "npm run start -w @lastcart/mobile",
+    "mobile": "npm run start -w @lastcart/mobile --",
     "test": "node --test",
     "check:reference": "node --test tests/reference.test.mjs",
     "api:local": "node apps/api/local/server.mjs",
     "api": "npm run start -w @lastcart/api"
+  },
+  "overrides": {
+    "react-native": "0.88.1",
+    "react-native-screens": "~4.30.1"
   }
 }

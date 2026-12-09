@@ -7,13 +7,25 @@ const centers = {
 export const localities = Object.keys(centers)
 
 export async function listDeals(db, filters, now = Date.now()) {
-  const [latitude, longitude] = centers[filters.locality]
+  const [latitude, longitude] = filters.center ?? centers[filters.locality] ?? centers[localities[0]]
   const words = filters.q.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []
-  const clauses = ['s.locality = ?', 's.verified = 1', 'b.suspended = 0', 'b.stock > 0', 'b.pickup_until > ?']
-  const values = [latitude, longitude, latitude, filters.locality, now]
+  const clauses = ['s.verified = 1', 'b.suspended = 0', "b.moderation_status = 'approved'", 'b.stock > 0', 'b.pickup_until > ?']
+  const values = [latitude, longitude, latitude, now]
+  if (!filters.center) {
+    clauses.push('s.locality = ?')
+    values.push(filters.locality)
+  } else {
+    clauses.push('s.latitude BETWEEN ?3-?/110.0 AND ?3+?/110.0')
+    values.push(filters.radius, filters.radius)
+  }
   if (words.length) {
     clauses.push('b.id IN (SELECT batch_id FROM batch_search WHERE batch_search MATCH ?)')
     values.push(words.map(word => `"${word}"*`).join(' AND '))
+  }
+  if (filters.discounted) clauses.push('b.price_paise < b.original_paise')
+  if (filters.shopId) {
+    clauses.push('s.id = ?')
+    values.push(filters.shopId)
   }
   if (filters.category) {
     clauses.push('p.category=?')
@@ -45,4 +57,23 @@ export async function listDeals(db, filters, now = Date.now()) {
     items: page.map(({ sortKey, imageKey, ...item }) => ({ ...item, imagePath: picturePath(imageKey) })),
     nextCursor: results.length > filters.limit ? JSON.stringify([last.sortKey, last.id]) : null,
   }
+}
+
+export async function listNearbyShops(db, { latitude, longitude, radius }, now = Date.now()) {
+  const { results } = await db.prepare(`
+    WITH nearby AS (
+      SELECT s.id, s.name, s.locality, s.latitude, s.longitude,
+        12742 * asin(min(1, sqrt(pow(sin(radians(s.latitude-?1)/2),2)
+          + cos(radians(s.latitude))*cos(radians(?1))*pow(sin(radians(s.longitude-?2)/2),2)))) AS distance
+      FROM shops s
+      WHERE s.verified = 1 AND s.latitude BETWEEN ?1-?3/110.0 AND ?1+?3/110.0
+    ), discounted AS (
+      SELECT *, (SELECT count(*) FROM batches b WHERE b.shop_id=nearby.id
+        AND b.stock>0 AND b.suspended=0 AND b.moderation_status='approved' AND b.pickup_until>?4
+        AND b.price_paise<b.original_paise) AS dealCount
+      FROM nearby WHERE distance<=?3
+    )
+    SELECT * FROM discounted WHERE dealCount>0 ORDER BY distance,id
+  `).bind(latitude, longitude, radius, now).all()
+  return { items: results }
 }

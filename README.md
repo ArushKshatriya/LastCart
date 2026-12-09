@@ -4,7 +4,7 @@ LastCart is a pickup-first marketplace for surplus and near-expiry food in Thane
 
 ## Run locally
 
-Use Node 22 LTS, npm and Python 3. From the project root:
+Use Node 22.13 or newer on the Node 22 LTS line, npm and Python 3. The mobile app uses Expo SDK 58. From the project root:
 
 ```sh
 npm install

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { app } from '../apps/api/src/worker.js'
+import { locateShopAddress } from '../apps/api/src/shop-address.js'
 import { expireOrders } from '../apps/api/src/orders.js'
 import { sqliteBinding } from '../apps/api/local/sqlite.mjs'
 
@@ -17,8 +18,8 @@ async function fixture(t) {
   const directory = await mkdtemp(join(tmpdir(), 'lastcart-tests-'))
   t.after(() => rm(directory, { recursive: true, force: true }))
   const DB = sqliteBinding(join(directory, 'market.sqlite'))
-  await DB.setup('apps/api/migrations/0001_market.sql', 'apps/api/migrations/0002_operations.sql', 'apps/api/migrations/0003_accounts_and_delivery.sql', 'apps/api/migrations/0004_account_cleanup.sql', 'apps/api/seed.sql')
-  const env = { DB, PICKUP_SECRET: pickupSecret, MERCHANT_KEY: merchantKey, MERCHANT_SHOP_ID: shopId }
+  await DB.setup('apps/api/migrations/0001_market.sql', 'apps/api/migrations/0002_operations.sql', 'apps/api/migrations/0003_accounts_and_delivery.sql', 'apps/api/migrations/0004_account_cleanup.sql', 'apps/api/migrations/0005_merchant_address.sql', 'apps/api/migrations/0006_merchant_billing.sql', 'apps/api/seed.sql')
+  const env = { DB, ALLOW_TEST_RESERVATIONS: '1', PICKUP_SECRET: pickupSecret, MERCHANT_KEY: merchantKey, MERCHANT_SHOP_ID: shopId }
   async function request(path, { method = 'GET', token, key, payload, overrides } = {}) {
     const response = await app.request(path, {
       method,
@@ -97,11 +98,11 @@ test('failed multi-item reservation rolls back and stock releases once on expiry
   assert.equal(await stock('local-1'), 6)
 })
 
-test('merchant publishes a searchable batch and recall cancels outstanding pickups', async t => {
+test('merchant review publishes a searchable batch and recall cancels outstanding pickups', async t => {
   const { request, guest, reserve, stock } = await fixture(t)
   const now = Date.now()
   const payload = {
-    name: 'Sesame bagel', brand: 'The Bakehouse', category: 'Bakery', pricePaise: 4200,
+    termsVersion: '2026-12-09', name: 'Sesame bagel', brand: 'The Bakehouse', category: 'Bakery', pricePaise: 4200,
     originalPaise: 8000, stock: 3, dateType: 'Best before',
     dateAt: now + 7_200_000, pickupUntil: now + 3_600_000,
   }
@@ -110,6 +111,12 @@ test('merchant publishes a searchable batch and recall cancels outstanding picku
   const batch = await request(path, { method: 'POST', payload, token: merchantKey })
   assert.equal(batch.status, 201)
   const browse = '/v1/deals?locality=Thane%20West&q=sesame'
+  assert.equal((await request(browse)).body.items.length, 0)
+  const operator = 'verified-operator-key-long-enough-for-tests'
+  const review = await request('/v1/operator/listing-review/' + batch.body.id, {
+    method: 'POST', token: operator, payload: { decision: 'approved' }, overrides: { OPERATOR_KEY: operator },
+  })
+  assert.equal(review.status, 200)
   assert.equal((await request(browse)).body.items[0].id, batch.body.id)
   const customer = await guest()
   const order = await reserve(customer, 'recall', [{ batchId: batch.body.id, quantity: 1 }])
@@ -170,4 +177,191 @@ test('account cleanup cancels reservations and clears contact and device records
   assert.equal((await DB.prepare("SELECT status FROM orders WHERE id='test-order'").first()).status, 'cancelled')
   assert.equal((await DB.prepare("SELECT count(*) AS count FROM notifications WHERE user_id='auth_test'").first()).count, 0)
   assert.equal((await DB.prepare("SELECT count(*) AS count FROM push_devices").first()).count, 0)
+})
+
+test('each sign-in method is advertised only when its server configuration is ready', async t => {
+  const { request } = await fixture(t)
+  const settings = {
+    BETTER_AUTH_URL: 'https://lastcart.example.test',
+    BETTER_AUTH_SECRET: 'local-test-auth-secret-not-for-production',
+    GOOGLE_CLIENT_ID: 'local-google-client-id',
+    GOOGLE_CLIENT_SECRET: 'local-google-client-secret',
+  }
+  const base = await request('/v1/capabilities')
+  assert.equal(base.body.accounts, false)
+  assert.equal(base.body.emailAuth, false)
+  assert.equal(base.body.googleAuth, false)
+  const google = await request('/v1/capabilities', { overrides: settings })
+  assert.equal(google.body.accounts, true)
+  assert.equal(google.body.emailAuth, false)
+  assert.equal(google.body.googleAuth, true)
+  const local = await request('/v1/capabilities', {
+    overrides: { ...settings, BETTER_AUTH_URL: 'http://localhost:8787', RESEND_API_KEY: 'test', AUTH_EMAIL_FROM: 'hi@example.test' },
+  })
+  assert.equal(local.body.accounts, true)
+  assert.equal(local.body.emailAuth, true)
+  assert.equal(local.body.googleAuth, false)
+})
+
+test('configured Google login initializes OAuth without granting an app session', async t => {
+  const { DB } = await fixture(t)
+  const host = 'https://lastcart.example.test'
+  const env = {
+    DB,
+    BETTER_AUTH_URL: host,
+    BETTER_AUTH_SECRET: 'local-test-auth-secret-not-for-production',
+    GOOGLE_CLIENT_ID: 'local-google-client-id',
+    GOOGLE_CLIENT_SECRET: 'local-google-client-secret',
+  }
+  const response = await app.request(host + '/api/auth/sign-in/social', {
+    method: 'POST',
+    headers: { Origin: host, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ provider: 'google', callbackURL: '/merchant' }),
+  }, env)
+  const body = await response.json()
+  assert.equal(response.status, 200, JSON.stringify(body))
+  const url = new URL(body.url)
+  assert.equal(url.hostname, 'accounts.google.com')
+  assert.equal(url.searchParams.get('redirect_uri'), host + '/api/auth/callback/google')
+  assert.ok(url.searchParams.get('state')?.length)
+  assert.ok(url.searchParams.get('code_challenge')?.length)
+  assert.equal(response.headers.get('set-auth-token'), null)
+})
+
+test('email sign-up requires verification and yields a signed bearer session after sign-in', async t => {
+  const { DB } = await fixture(t)
+  const host = 'https://lastcart.example.test'
+  const env = {
+    DB,
+    BETTER_AUTH_URL: host,
+    BETTER_AUTH_SECRET: 'local-test-auth-secret-not-for-production',
+    RESEND_API_KEY: 'local-fake-mail-key',
+    AUTH_EMAIL_FROM: 'help@example.test',
+  }
+  let verification
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(String(url), 'https://api.resend.com/emails')
+    verification = JSON.parse(options.body).text
+    return Response.json({ id: 'test-message' })
+  })
+  const post = (path, body) => app.request(host + path, {
+    method: 'POST',
+    headers: { Origin: host, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  }, env)
+  const login = { email: 'sample@example.test', password: 'correct-horse-sample' }
+  const signup = await post('/api/auth/sign-up/email', { ...login, name: 'Sample User', callbackURL: host + '/account/verified' })
+  assert.equal(signup.status, 200)
+  assert.equal((await post('/api/auth/sign-in/email', login)).status, 403)
+  assert.equal(new URL(verification).origin, host)
+  const verified = await app.request(verification, {}, env)
+  assert.equal(verified.status, 302)
+  const signedIn = await post('/api/auth/sign-in/email', login)
+  assert.equal(signedIn.status, 200, await signedIn.clone().text())
+  const token = signedIn.headers.get('set-auth-token')
+  assert.ok(token?.includes('.'))
+  const profile = await app.request(host + '/v1/customer/account', {
+    headers: { Authorization: `Bearer ${token}` },
+  }, env)
+  assert.equal(profile.status, 200)
+  assert.equal((await profile.json()).email, login.email)
+  const sessionCookie = signedIn.headers.getSetCookie().find(value => value.includes('session_token=')).split(';')[0]
+  const cookieHeaders = { Cookie: sessionCookie, 'X-LastCart-Session': '1' }
+  assert.equal((await app.request(host + '/v1/customer/account', { headers: cookieHeaders }, env)).status, 200)
+  assert.equal((await app.request(host + '/v1/customer/account', {
+    headers: { ...cookieHeaders, Origin: 'https://other.example.test' },
+  }, env)).status, 401)
+  assert.equal((await app.request(host + '/v1/customer/account', {
+    headers: { Cookie: sessionCookie },
+  }, env)).status, 401)
+  assert.equal((await app.request(host + '/v1/customer/account', {
+    headers: { Authorization: `Bearer ${token.split('.')[0]}` },
+  }, env)).status, 401)
+})
+
+test('public checkout rejects unpaid reservations without changing inventory', async t => {
+  const { request, guest, stock } = await fixture(t)
+  const token = await guest()
+  const id = 'local-1'
+  const before = await stock(id)
+  const result = await request('/v1/reservations', {
+    method: 'POST', token, key: 'disabled-checkout', payload: { shopId, items: [{ batchId: id, quantity: 1 }] },
+    overrides: { ALLOW_TEST_RESERVATIONS: undefined },
+  })
+  assert.equal(result.status, 403)
+  assert.equal(result.body.error, 'unpaid_reservations_disabled')
+  assert.equal(await stock(id), before)
+})
+
+test('Radar finds verified shops by distance across localities and excludes shops without discounts', async t => {
+  const { request, DB } = await fixture(t)
+  await DB.prepare('INSERT INTO shops VALUES (?,?,?,?,?,?)').bind('verified-empty', 'No deals yet', 'Thane West', 19.218, 72.979, 1).run()
+  await DB.prepare('INSERT INTO shops VALUES (?,?,?,?,?,?)').bind('unverified', 'Pending shop', 'Thane West', 19.218, 72.977, 0).run()
+  await DB.prepare('UPDATE batches SET price_paise=original_paise WHERE shop_id=?').bind('thane-basket').run()
+  const near = radius => request('/v1/shops/nearby', {
+    method: 'POST', payload: { latitude: 19.2183, longitude: 72.9781, radius },
+  })
+  const narrow = await near(3)
+  assert.equal(narrow.status, 200)
+  assert.ok(narrow.body.items.length > 0)
+  assert.ok(narrow.body.items.every(shop => shop.id !== 'verified-empty' && shop.id !== 'thane-basket' && shop.dealCount > 0))
+  assert.ok(narrow.body.items.every(shop => shop.distance <= 3 && shop.id !== 'unverified'))
+  const wide = await near(25)
+  assert.ok(wide.body.items.some(shop => shop.locality === 'Mumbai'))
+  assert.ok(wide.body.items.every((shop, index, list) => index === 0 || list[index - 1].distance <= shop.distance))
+  assert.equal((await near(26)).status, 400)
+  const shopDeals = await request('/v1/deals?locality=Thane%20West&shopId=thane-bakehouse')
+  assert.ok(shopDeals.body.items.length > 0)
+  assert.ok(shopDeals.body.items.every(deal => deal.shopId === 'thane-bakehouse'))
+})
+
+test('street selection scopes Explore results to coordinates instead of the initial locality', async t => {
+  const { request } = await fixture(t)
+  const nearby = (latitude, longitude, radius) => request('/v1/deals/nearby', {
+    method: 'POST', payload: { locality: 'Thane West', latitude, longitude, radius },
+  })
+  const mumbai = await nearby(19.067, 72.879, 3)
+  assert.equal(mumbai.status, 200)
+  assert.ok(mumbai.body.items.length > 0)
+  assert.ok(mumbai.body.items.every(deal => deal.shopId === 'mumbai-bakehouse' && deal.distance <= 3))
+  assert.deepEqual((await nearby(18.52, 73.85, 3)).body.items, [])
+  assert.equal((await nearby(91, 72.879, 3)).status, 400)
+})
+
+test('shop geocoding ignores wrong streets and postal codes', async () => {
+  const address = { shopNumber: '12', street: 'Station Road', city: 'Thane', state: 'Maharashtra', pin: '400601' }
+  const feature = (street, postcode, coordinates) => ({
+    properties: { countrycode: 'IN', postcode, street, housenumber: '12' },
+    geometry: { coordinates },
+  })
+  const response = features => async () => Response.json({ features })
+  const wrong = feature('Different Road', '400601', [72.1, 19.1])
+  assert.equal(await locateShopAddress(address, {}, response([wrong])), null)
+  assert.deepEqual(await locateShopAddress(address, {}, response([
+    wrong, feature('Station Road', '400602', [72.2, 19.2]),
+    feature('Station Road', '400601', [72.978, 19.218]),
+  ])), { longitude: 72.978, latitude: 19.218 })
+})
+
+test('dangerous listings consume no credit and the fourth listing requires a plan', async t => {
+  const { request } = await fixture(t)
+  const now = Date.now()
+  const payload = {
+    name: 'Fresh bread', brand: 'Bakehouse', category: 'Bakery', pricePaise: 1000, originalPaise: 2000,
+    stock: 2, dateType: 'Best before', dateAt: now + 7200000, pickupUntil: now + 3600000, termsVersion: '2026-12-09',
+  }
+  const submit = body => request('/v1/merchant/batches', { method: 'POST', token: merchantKey, payload: body })
+  const blocked = await submit({ ...payload, name: 'Pistol ammunition' })
+  assert.equal(blocked.status, 422)
+  const results = await Promise.all(Array.from({ length: 4 }, () => submit(payload)))
+  assert.deepEqual(results.map(result => result.status).sort(), [201, 201, 201, 402])
+  const operator = 'verified-operator-key-long-enough-for-tests'
+  const grant = () => request('/v1/operator/merchant-billing/grant', {
+    method: 'POST', token: operator, payload: { shopId, reference: 'test-payment-1', plan: 'item' },
+    overrides: { OPERATOR_KEY: operator },
+  })
+  assert.equal((await grant()).status, 201)
+  assert.equal((await grant()).status, 409)
+  assert.equal((await submit(payload)).status, 201)
+  assert.equal((await submit(payload)).status, 402)
 })

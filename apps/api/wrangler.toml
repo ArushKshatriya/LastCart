@@ -5,8 +5,8 @@ compatibility_flags = ["nodejs_compat"]
 
 [[d1_databases]]
 binding = "DB"
-database_name = "lastcart"
-database_id = "00000000-0000-0000-0000-000000000000"
+database_name = "lastcart-staging"
+database_id = "b05c817e-7324-48c0-9d4c-1e10cd988707"
 migrations_dir = "migrations"
 
 [triggers]

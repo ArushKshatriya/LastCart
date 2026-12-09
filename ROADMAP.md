@@ -1,20 +1,26 @@
 # Roadmap
 
 - [x] Keep the canonical HTML reference byte-for-byte intact, including artwork and both hero campaigns.
-- [x] Build the native Expo customer experience with campaign carousel, catalogue, search, filters, illustrated radar, product sheets, saved items and persistent cart.
+- [x] Build the native Expo customer experience with campaign carousel, catalogue, search, filters, illustrated radar, product sheets and saved items.
+- [x] Apply the LC cart mark across the native app and merchant pages. Add 2.5-second home banner rotation.
+- [x] Upgrade to Expo SDK 58, align native dependencies and verify the Android bundle through Metro.
 - [x] Implement Hono/Zod API, SQL migrations and local inventory seed. Add indexed availability, FTS5, distance filtering and cursor paging.
-- [x] Connect discovery, shop-level reservations, pickup history, cancellation and QR display to the native app in source.
+- [x] Connect discovery, pickup history, cancellation and QR display to the native app. Remove the shopper cart and disable new unpaid reservations on the public API.
 - [x] Implement local guest session authorization, atomic stock reservations, idempotency, expiry, cancellation and single-use pickup redemption.
 - [x] Implement the merchant console for listing batches, stock adjustments, suspensions and pickup redemption.
 - [x] Verify HTTP-handler integration against SQLite including concurrent contention, authorization, replay and recall.
 - [ ] Install all dependencies, generate a lockfile, and verify Metro, native builds, QR rendering and camera scanning on devices.
 - [ ] Verify migrations and concurrency in Wrangler/D1. Move ordinary database queries to Drizzle when dependency resolution is available and keep critical atomic SQL explicit.
 - [x] Add operator-issued verified-shop access keys, rate limit bindings, audit events, in-app pickup notification preferences and listing reports.
+- [x] Add a role chooser and full-screen customer and shopkeeper account entry, with Google OAuth support and a merchant setup route.
 - [x] Add Better Auth email verification and password reset, shop applications and operator approval, and per-shop merchant membership.
 - [ ] Verify real email delivery, merchant onboarding and Turnstile on a staged domain.
 - [x] Add optional R2 image upload and serving, geographic discovery caching and Worker observability configuration.
-- [x] Add MapLibre for configured native builds and opted-in Expo Push delivery backed by FCM/APNs.
+- [x] Add street-level Radar, GPS centering, and verified shop discovery across adjustable radii. Support opted-in Expo Push delivery backed by FCM/APNs.
 - [ ] Configure licensed map tiles, verified email, R2, caching and push credentials in staging. Test on devices.
 - [x] Add CI workflow for tests and Android bundling.
 - [x] Add a k6 staging discovery scenario and Wrangler migration checks in CI.
 - [ ] Verify the latest CI run, test physical devices, load-test from Mumbai/Thane and stage production deployment.
+
+- [x] Implement direct shop registration, versioned marketplace terms, three free listing credits per merchant account, plan entitlements, prohibited-listing checks and operator review.
+- [ ] Connect a payment provider and verified webhooks for live checkout. Add a review workflow for listing photos before enabling uploads.

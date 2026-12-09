@@ -1,3 +1,5 @@
-import { Cart } from "../../src/market"
+import { Redirect } from 'expo-router'
 
-export default Cart
+export default function LegacyCart() {
+  return <Redirect href="/profile" />
+}

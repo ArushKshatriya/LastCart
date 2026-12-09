@@ -4,11 +4,10 @@
     "slug": "lastcart",
     "scheme": "lastcart",
     "orientation": "portrait",
-    "userInterfaceStyle": "dark",
+    "userInterfaceStyle": "automatic",
     "plugins": [
       "expo-router",
       "expo-secure-store",
-      "@maplibre/maplibre-react-native",
       "expo-notifications",
       [
         "expo-location",
@@ -18,10 +17,23 @@
       ]
     ],
     "android": {
-      "package": "com.lastcart.mobile"
+      "package": "com.lastcart.mobile",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/lastcart-logo.png",
+        "backgroundColor": "#080908"
+      }
     },
     "ios": {
       "bundleIdentifier": "com.lastcart.mobile"
+    },
+    "icon": "./assets/lastcart-logo.png",
+    "splash": {
+      "image": "./assets/lastcart-logo.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#080908"
+    },
+    "web": {
+      "favicon": "./assets/lastcart-logo.png"
     }
   }
 }

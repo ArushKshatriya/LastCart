@@ -37,6 +37,7 @@ jobs:
           cat > apps/api/.dev.vars <<'VARS'
           MERCHANT_KEY=local-ci-not-a-production-merchant-key
           MERCHANT_SHOP_ID=thane-bakehouse
+          ALLOW_TEST_RESERVATIONS=1
           PICKUP_SECRET=local-ci-not-a-production-pickup-secret
           BETTER_AUTH_URL=http://127.0.0.1:8787
           BETTER_AUTH_SECRET=local-ci-not-a-production-authentication-secret

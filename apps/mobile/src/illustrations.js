@@ -8,3 +8,13 @@ export const illustrations = {
 }
 
 export const previewMap = "<svg viewBox=\"0 0 350 350\" preserveAspectRatio=\"xMidYMid slice\"><rect width=\"350\" height=\"350\" fill=\"#1d251b\"/><g fill=\"#283525\" stroke=\"#354333\"><path d=\"M0 0H145L135 100H0Z\"/><path d=\"M200 0H350V145L260 100Z\"/><path d=\"M0 160L120 150L158 350H0Z\"/><path d=\"M230 200L350 175V350H210Z\"/></g><g stroke=\"#63705b\" stroke-width=\"10\" fill=\"none\"><path d=\"M-20 120L150 130L365 90\"/><path d=\"M175 -20L157 120L207 365\"/><path d=\"M-10 260L150 200L350 250\"/></g><g stroke=\"#3f513b\" stroke-width=\"4\" fill=\"none\"><path d=\"M0 50L350 330M75 0L90 350M285 0L260 350M0 300L350 170\"/></g><circle cx=\"172\" cy=\"170\" r=\"70\" fill=\"#c8e33712\" stroke=\"#c8e33755\" stroke-dasharray=\"5 5\"/><circle cx=\"172\" cy=\"170\" r=\"6\" fill=\"#c8e337\" stroke=\"white\" stroke-width=\"2\"/></svg>"
+
+export const lightPreviewMap = previewMap
+  .replace('#1d251b', '#EDF1E3')
+  .replace('#283525', '#DFE8D1')
+  .replace('#354333', '#BBC9A9')
+  .replace('#63705b', '#FAFBF6')
+  .replace('#3f513b', '#ADBCA5')
+  .replace('#c8e33712', '#55720014')
+  .replace('#c8e33755', '#55720088')
+  .replace('#c8e337', '#557200')

@@ -42,7 +42,7 @@ export async function placeOrder(db, user, key, request, secret, now = Date.now(
   `).bind(id, user, request.shopId, key, requestHash, now, expiresAt, hash)
   const insertItems = items.map(item => db.prepare(`
     INSERT INTO order_items(order_id,batch_id,quantity,price_paise,original_paise)
-    VALUES(?,?,?,(SELECT price_paise FROM batches WHERE id=?),(SELECT original_paise FROM batches WHERE id=?))
+    VALUES(?,?,?,(SELECT price_paise FROM batches WHERE id=? AND moderation_status='approved'),(SELECT original_paise FROM batches WHERE id=?))
   `).bind(id, item.batchId, item.quantity, item.batchId, item.batchId))
   try {
     await db.batch([

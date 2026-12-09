@@ -21,13 +21,13 @@ export async function createBatch(db, shop, input) {
     db.prepare('INSERT INTO products VALUES(?,?,?,?,?)')
       .bind(productId, input.name, input.brand, input.category, artwork[input.category]),
     db.prepare(`
-      INSERT INTO batches(id,product_id,shop_id,price_paise,original_paise,stock,date_type,date_at,pickup_until)
-      VALUES(?,?,?,?,?,?,?,?,?)
+      INSERT INTO batches(id,product_id,shop_id,price_paise,original_paise,stock,date_type,date_at,pickup_until,moderation_status)
+      VALUES(?,?,?,?,?,?,?,?,?,'pending')
     `).bind(batchId, productId, shop.id, input.pricePaise, input.originalPaise, input.stock, input.dateType, input.dateAt, input.pickupUntil),
     db.prepare('INSERT INTO batch_search VALUES(?,?,?,?,?,?)')
       .bind(batchId, input.name, input.brand, input.category, shop.name, shop.locality),
   ])
-  return { id: batchId }
+  return { id: batchId, moderationStatus: 'pending' }
 }
 
 export async function suspendBatch(db, batchId, shopId, now) {

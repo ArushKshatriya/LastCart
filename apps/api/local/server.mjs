@@ -21,6 +21,10 @@ const accounts = await DB.prepare("SELECT name FROM sqlite_master WHERE type='ta
 if (!accounts) await DB.setup(file('../migrations/0003_accounts_and_delivery.sql'))
 const cleanup = await DB.prepare("SELECT name FROM sqlite_master WHERE type='trigger' AND name='auth_account_cleanup'").first()
 if (!cleanup) await DB.setup(file('../migrations/0004_account_cleanup.sql'))
+const addressColumn = await DB.prepare("SELECT name FROM pragma_table_info('merchant_applications') WHERE name='address_json'").first()
+if (!addressColumn) await DB.setup(file('../migrations/0005_merchant_address.sql'))
+const billing = await DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='merchant_entitlements'").first()
+if (!billing) await DB.setup(file('../migrations/0006_merchant_billing.sql'))
 if (!existing) await DB.setup(file('../seed.sql'))
 
 const pickupSecret = process.env.PICKUP_SECRET
