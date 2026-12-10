@@ -24,3 +24,7 @@
 
 - [x] Implement direct shop registration, versioned marketplace terms, three free listing credits per merchant account, plan entitlements, prohibited-listing checks and operator review.
 - [ ] Connect a payment provider and verified webhooks for live checkout. Add a review workflow for listing photos before enabling uploads.
+
+- [x] Add listing descriptions, notes, public shop contact opt-in, expiry countdowns, rounded discount validation, and a sold-out action.
+
+- [x] Show merchant listing balances and Pro, with shopper reports, automatic hiding at two verified reports of the same type, and queued moderation emails.

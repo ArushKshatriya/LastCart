@@ -14,6 +14,7 @@ body{max-width:52rem;margin:auto;padding:1.5rem}section{padding:1.3rem 0;border-
 h1{font-size:clamp(2rem,7vw,4rem);line-height:.92;margin:.5em 0}
 h2{margin:.2em 0 .7em}small{color:#a2a597}button,input,select{font:inherit;padding:.65em;color:inherit;background:#151711;border:1px solid #363a2e;min-width:0}
 button{background:#c8e337;color:#080908;font-weight:700;cursor:pointer}
+textarea{font:inherit;padding:.65em;color:inherit;background:#151711;border:1px solid #363a2e;resize:vertical} .sold-out{background:#ff825b;color:#080908;padding:.7em 1em;border:0;border-radius:.45rem} .listing-copy{display:grid;gap:.7em;margin-bottom:1rem}
 button:disabled{opacity:.55;cursor:wait}.row{display:flex;flex-wrap:wrap;align-items:center;gap:.55em}
 .fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(11rem,1fr));gap:.75rem;margin-bottom:1rem}
 label{display:grid;gap:.3rem}li{padding:.55rem 0}pre{white-space:pre-wrap}
@@ -87,14 +88,19 @@ label{display:grid;gap:.3rem}li{padding:.55rem 0}pre{white-space:pre-wrap}
   <form id="listing">
     <div class="fields">
       <label>Product name<input name="name" required maxlength="90"></label>
-      <label>Brand<input name="brand" required maxlength="60"></label>
+      <label>Brand (optional)<input name="brand" maxlength="60"></label>
       <label>Category<select name="category"><option>Bakery</option><option>Produce</option><option>Dairy</option><option>Pantry</option></select></label>
-      <label>Offer price (₹)<input name="price" type="number" min=".01" step=".01" required></label>
-      <label>Original price (₹)<input name="original" type="number" min=".01" step=".01" required></label>
-      <label>Quantity<input name="stock" type="number" min="1" max="9999" required></label>
+      <label>Discounted price (₹)<input name="price" type="number" min=".01" step=".01" required></label>
+      <label>MRP (₹)<input name="original" type="number" min=".01" step=".01" required></label>
+      <label>Inventory (whole pieces)<input name="stock" type="number" min="1" max="9999" step="1" required></label>
       <label>Batch date type<select name="dateType"><option>Use by</option><option>Best before</option></select></label>
-      <label>Batch date and time (IST)<input name="dateAt" type="datetime-local" required></label>
-      <label>Pickup cutoff (IST)<input name="pickupUntil" type="datetime-local" required></label>
+      <label>Expiry date and time (IST)<input name="dateAt" type="datetime-local" required></label>
+
+    </div>
+    <div class="listing-copy">
+      <label>Description<textarea name="description" rows="3" maxlength="420" required></textarea></label>
+      <label>Notes for shoppers<textarea name="notes" rows="2" maxlength="220" placeholder="For example, keep refrigerated or ask about allergens"></textarea></label>
+      <small>Listings need a discount that rounds up to at least 15%. Your shop address and contact phone will appear on the listing when available.</small>
     </div>
     <label class="row"><input type="checkbox" name="termsVersion" value="${termsVersion}" required> I confirm this is lawful food and accept the <a href="/terms" target="_blank" rel="noopener">listing terms</a>.</label>
     <button>Submit for review</button>
@@ -133,6 +139,7 @@ const readable = error => ({
   listing_plan_required: 'Your free listings are used up. See Billing for plan options.',
   prohibited_listing: 'This listing was blocked. LastCart accepts lawful food listings only.',
   shop_address_not_matched: 'Your shop address could not be matched. Try again under Billing.',
+  discount_too_low: 'Discount must round up to at least 15% off MRP.',
   invalid_batch: 'Check the batch dates, prices and quantities.',
   challenge_failed: 'Complete the verification check and try again.',
   batch_unavailable: 'The requested stock change could not be applied.'
@@ -156,9 +163,10 @@ const rupees = paise => new Intl.NumberFormat('en-IN', { style: 'currency', curr
 async function loadStock() {
   const [{ items }, billing] = await Promise.all([api('/batches'), api('/billing')])
   element('billing').hidden = false
-  element('billing-balance').textContent = billing.freeRemaining + ' free listings remaining · ' + billing.credits +
-    ' paid listing credits' + (billing.activeUntil ? ' · Plan active until ' + new Date(billing.activeUntil).toLocaleDateString('en-IN') : '')
-  const planLabels = { monthly: 'Monthly · 30 days', yearly: 'Yearly · 365 days', item: 'One listing credit' }
+  element('billing-balance').textContent = billing.pro
+    ? 'Pro plan · Unlimited listings · Active until ' + new Date(billing.activeUntil).toLocaleDateString('en-IN')
+    : (billing.freeRemaining + billing.credits) + ' listings remaining · ' + billing.freeRemaining + ' free · ' + billing.credits + ' paid credits'
+  const planLabels = { monthly: 'Monthly Pro · Unlimited listings · 30 days', yearly: 'Yearly Pro · Unlimited listings · 365 days', item: 'One listing credit' }
   element('billing-plans').replaceChildren(...Object.entries(billing.plans).map(([key, plan]) => {
     const row = document.createElement('li')
     row.textContent = planLabels[key] + ' · ' + rupees(plan.pricePaise)
@@ -168,7 +176,7 @@ async function loadStock() {
     const row = document.createElement('li')
     row.className = 'row'
     const text = document.createElement('span')
-    text.textContent = item.name + ' · ' + item.stock + ' available' + (item.suspended ? ' · suspended' : item.moderationStatus === 'pending' ? ' · awaiting review' : item.moderationStatus === 'rejected' ? ' · rejected' : ' · published')
+    text.textContent = item.name + ' · ' + item.stock + ' available' + (item.suspended ? (item.stock ? ' · suspended' : ' · sold out') : item.moderationStatus === 'pending' ? ' · awaiting review' : item.moderationStatus === 'rejected' ? ' · rejected' : ' · published')
     row.append(text)
     if (item.suspended || item.moderationStatus === 'rejected') return row
     for (const delta of [-1, 1]) {
@@ -182,13 +190,14 @@ async function loadStock() {
       row.append(button)
     }
     const suspend = document.createElement('button')
-    suspend.textContent = 'Suspend'
+    suspend.textContent = 'Mark sold out'
+    suspend.className = 'sold-out'
     suspend.onclick = () => {
-      if (!confirm('Suspend this batch and cancel its outstanding pickups?')) return
+      if (!confirm('Mark this batch sold out, remove it from shoppers, and cancel any outstanding pickups?')) return
       void action(suspend, async () => {
-        await api('/batches/' + item.id + '/suspend', 'POST')
+        await api('/batches/' + item.id + '/sold-out', 'POST')
         await loadStock()
-        status('Batch suspended.')
+        status('Marked sold out. Shoppers can no longer see this batch.')
       })
     }
     row.append(suspend)
@@ -351,11 +360,11 @@ element('listing').onsubmit = event => {
   event.preventDefault()
   const values = Object.fromEntries(new FormData(event.currentTarget))
   void action(event.submitter, async () => {
+    const expiresAt = Date.parse(values.dateAt + ':00+05:30')
     await api('/batches', 'POST', {
-      name: values.name, brand: values.brand, category: values.category, dateType: values.dateType, termsVersion: values.termsVersion,
+      name: values.name, brand: values.brand.trim() || undefined, description: values.description, notes: values.notes, showContact: true, category: values.category, dateType: values.dateType, termsVersion: values.termsVersion,
       pricePaise: Math.round(Number(values.price) * 100), originalPaise: Math.round(Number(values.original) * 100),
-      stock: Number(values.stock), dateAt: Date.parse(values.dateAt + ':00+05:30'),
-      pickupUntil: Date.parse(values.pickupUntil + ':00+05:30'),
+      stock: Number(values.stock), dateAt: expiresAt, pickupUntil: expiresAt,
     })
     element('listing').reset()
     await loadStock()

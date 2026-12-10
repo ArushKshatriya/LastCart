@@ -6,12 +6,21 @@ const centers = {
 }
 export const localities = Object.keys(centers)
 
+function formatShopAddress(raw) {
+  if (!raw) return null
+  const { shopNumber, street, area, city, state, pin } = JSON.parse(raw)
+  return [shopNumber, street, area, city, state, pin].filter(Boolean).join(', ')
+}
+
 export async function listDeals(db, filters, now = Date.now()) {
   const [latitude, longitude] = filters.center ?? centers[filters.locality] ?? centers[localities[0]]
   const words = filters.q.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []
   const clauses = ['s.verified = 1', 'b.suspended = 0', "b.moderation_status = 'approved'", 'b.stock > 0', 'b.pickup_until > ?']
   const values = [latitude, longitude, latitude, now]
-  if (!filters.center) {
+  if (filters.ids) {
+    clauses.push(`b.id IN (${filters.ids.map(() => '?').join(',')})`)
+    values.push(...filters.ids)
+  } else if (!filters.center) {
     clauses.push('s.locality = ?')
     values.push(filters.locality)
   } else {
@@ -35,12 +44,14 @@ export async function listDeals(db, filters, now = Date.now()) {
   const sql = `
     WITH available AS (
       SELECT b.id, b.shop_id AS shopId, p.name, p.brand, p.category, p.art, s.name AS shop, s.locality, s.longitude, s.latitude, b.image_key AS imageKey,
-        b.price_paise AS pricePaise, b.original_paise AS originalPaise, b.stock,
+        b.price_paise AS pricePaise, b.original_paise AS originalPaise, b.stock, b.description, b.notes, a.address_json AS addressJson,
+        CASE WHEN b.show_contact=1 THEN a.phone END AS shopPhone,
         b.date_type AS dateType, b.date_at AS dateAt, b.pickup_until AS pickupUntil,
-        round(100.0 * (b.original_paise-b.price_paise)/b.original_paise) AS discount,
+        (100 * (b.original_paise-b.price_paise) + b.original_paise - 1)/b.original_paise AS discount,
         round(12742 * asin(min(1,sqrt(pow(sin(radians(s.latitude-?)/2),2)
           + cos(radians(s.latitude))*cos(radians(?3))*pow(sin(radians(s.longitude-?2)/2),2)))),3) AS distance
       FROM shops s JOIN batches b ON b.shop_id=s.id JOIN products p ON p.id=b.product_id
+      LEFT JOIN merchant_applications a ON a.id=(SELECT id FROM merchant_applications WHERE shop_id=s.id LIMIT 1)
       WHERE ${clauses.join(' AND ')}
     )
     SELECT *, ${sort} AS sortKey FROM available
@@ -54,7 +65,9 @@ export async function listDeals(db, filters, now = Date.now()) {
   const page = results.slice(0, filters.limit)
   const last = page.at(-1)
   return {
-    items: page.map(({ sortKey, imageKey, ...item }) => ({ ...item, imagePath: picturePath(imageKey) })),
+    items: page.map(({ sortKey, imageKey, addressJson, ...item }) => ({
+      ...item, imagePath: picturePath(imageKey), shopAddress: formatShopAddress(addressJson),
+    })),
     nextCursor: results.length > filters.limit ? JSON.stringify([last.sortKey, last.id]) : null,
   }
 }

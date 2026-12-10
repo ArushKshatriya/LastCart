@@ -61,3 +61,8 @@ Signed-in merchants can create their own shops. A shop without a matched address
 The operator can list queued submissions with `GET /v1/operator/listing-review` and approve or reject a submission with `POST /v1/operator/listing-review/:id`, using the existing operator bearer key and a JSON `decision` of `approved` or `rejected`. Existing published batches retain their state. New photo uploads are disabled until there is a review step for images.
 
 Billing has no connected checkout. The account’s first three submissions use free credits. Rejected submissions return the credit. After verifying a payment independently, an operator can record a grant through `POST /v1/operator/merchant-billing/grant` with `shopId`, `plan` (`monthly`, `yearly`, or `item`), and a unique `reference` for the payment. A reused reference cannot grant extra access. Apply D1 migrations before deploying this version. Review the marketplace terms for your business before launch.
+
+
+## Listing reports and alerts
+
+Set `REPORT_ALERT_EMAIL` as a Worker secret. Configure `RESEND_API_KEY` and a verified `AUTH_EMAIL_FROM` sender. The scheduled Worker sends queued alerts and retries failed deliveries. Two verified shopper accounts reporting the same reason on the same listing automatically hide it. Duplicate reports from the same account do not count again. The selected target identifies whether the issue was with the item or the shopkeeper. A report does not suspend the entire shop.

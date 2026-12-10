@@ -1,7 +1,7 @@
 export const listingPlans = {
-  monthly: { pricePaise: 29900, days: 30 },
-  yearly: { pricePaise: 249900, days: 365 },
-  item: { pricePaise: 1900, days: null },
+  monthly: { pricePaise: 199900, days: 30 },
+  yearly: { pricePaise: 1999900, days: 365 },
+  item: { pricePaise: 4900, days: null },
 }
 
 const day = 86_400_000
@@ -15,7 +15,7 @@ export async function billingOverview(db, shopId, now = Date.now()) {
       (SELECT count(*) FROM merchant_entitlements WHERE shop_id=?1 AND plan='item'
         AND reference NOT IN (SELECT entitlement_ref FROM merchant_listing_usage WHERE entitlement_ref IS NOT NULL)) AS credits
   `).bind(shopId, now).first()
-  return { plans: listingPlans, freeRemaining: Math.max(0, 3 - info.freeUsed), activeUntil: info.activeUntil, credits: info.credits, checkoutAvailable: false }
+  return { plans: listingPlans, freeRemaining: Math.max(0, 3 - info.freeUsed), activeUntil: info.activeUntil, credits: info.credits, pro: info.activeUntil != null, checkoutAvailable: false }
 }
 
 export async function grantPlan(db, shopId, plan, reference, now = Date.now()) {

@@ -1,13 +1,13 @@
 import { Heart, X } from './icons'
 import { useEffect, useState } from 'react'
-import { Image, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
+import { Image, Linking, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler'
-import Animated, { FadeInUp, ReduceMotion, useAnimatedStyle, useReducedMotion, useSharedValue, withSpring } from 'react-native-reanimated'
+import Animated, { cancelAnimation, FadeInUp, ReduceMotion, useAnimatedStyle, useReducedMotion, useSharedValue, withRepeat, withSpring, withTiming } from 'react-native-reanimated'
 import { scheduleOnRN } from 'react-native-worklets'
 import { SvgXml } from 'react-native-svg'
 import { savingsPercent } from '@lastcart/shared'
 import { imageUrl } from './api'
-import { dateLabel, money } from './demo'
+import { money } from './demo'
 import { illustrations } from './illustrations'
 import { useShop } from './state'
 import { accentFill, onAccent, useTheme, themedStyles, fonts } from './theme'
@@ -47,14 +47,50 @@ export function Button({ children, onPress, primary = false, selected = false, d
 
 export function ProductImage({ deal }) {
   const [failedUrl, setFailedUrl] = useState(null)
+  const reduced = useReducedMotion()
+  const scale = useSharedValue(1)
+  const motion = useAnimatedStyle(() => ({ transform: [{ scale: scale.value }] }))
+  useEffect(() => {
+    scale.value = reduced ? 1 : withRepeat(withTiming(1.06, { duration: 2600 }), -1, true)
+    return () => cancelAnimation(scale)
+  }, [reduced, scale])
   const uri = imageUrl(deal.imagePath)
-  if (uri && failedUrl !== uri) {
-    return <Image source={{ uri }} onError={() => setFailedUrl(uri)} resizeMode="cover" style={{ width: '100%', height: '100%' }} />
-  }
-  return <SvgXml xml={illustrations[deal.art] ?? illustrations.bread} width="100%" height="100%" preserveAspectRatio="xMidYMid slice" />
+  return <Animated.View style={[StyleSheet.absoluteFill, motion]}>
+    {uri && failedUrl !== uri
+      ? <Image source={{ uri }} onError={() => setFailedUrl(uri)} resizeMode="cover" style={StyleSheet.absoluteFill} />
+      : <SvgXml xml={illustrations[deal.art] ?? illustrations.bread} width="100%" height="100%" preserveAspectRatio="xMidYMid slice" />}
+  </Animated.View>
 }
 
-export function ProductCard({ deal, onOpen, index }) {
+export function ExpiryCountdown({ deal }) {
+  const color = useTheme()
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    if (!deal.dateAt) return undefined
+    const timer = setInterval(() => setNow(Date.now()), 15_000)
+    return () => clearInterval(timer)
+  }, [deal.dateAt])
+  if (!deal.dateAt) return <Label size={11} tone={color.orange}>Sample expiry</Label>
+  const minutes = Math.ceil((deal.dateAt - now) / 60_000)
+  const days = Math.floor(minutes / 1440)
+  const hours = Math.floor(minutes % 1440 / 60)
+  const timeLeft = days > 0 ? `${days}d ${hours}h` : hours > 0 ? `${hours}h ${minutes % 60}m` : `${minutes}m`
+  return <Label bold size={11} tone={color.orange}>
+    {minutes <= 0 ? 'Expired' : `${deal.dateType === 'Best before' ? 'Best before' : 'Expires'} in ${timeLeft}`}
+  </Label>
+}
+
+export function ContactShop({ phone }) {
+  const color = useTheme()
+  const [failed, setFailed] = useState(false)
+  if (!/^\+?[0-9]{10,15}$/.test(phone ?? '')) return null
+  return <>
+    <Button onPress={() => Linking.openURL(`tel:${phone}`).catch(() => setFailed(true))}>Contact shop</Button>
+    {failed && <Label selectable tone={color.muted}>Call {phone}</Label>}
+  </>
+}
+
+export function ProductCard({ deal, onOpen, onReport, index }) {
   const color = useTheme()
   const styles = getStyles(color)
   const saved = useShop(state => state.saved.includes(deal.id))
@@ -77,12 +113,17 @@ export function ProductCard({ deal, onOpen, index }) {
         <Pressable onPress={() => onOpen(deal)} accessibilityRole="button" style={{ minHeight: 44, justifyContent: 'center' }}>
           <Label bold>{deal.name} ↗</Label>
         </Pressable>
-        <Label size={11} tone={color.orange}>{dateLabel(deal)}</Label>
+        <ExpiryCountdown deal={deal} />
+        {deal.description ? <Label size={12} numberOfLines={3}>{deal.description}</Label> : null}
+        {deal.notes ? <Label size={11} tone={color.muted} numberOfLines={3}>{deal.notes}</Label> : null}
         <View style={styles.productPrices}>
-          <Label display size={26} tone={color.acid}>{money(deal.pricePaise)}</Label>
-          <Label size={11} tone={color.muted} style={{ textDecorationLine: 'line-through' }}>{money(deal.originalPaise)}</Label>
+          <Label display size={31} tone={color.acid}>{money(deal.pricePaise)}</Label>
+          <Label size={11} tone={color.muted} style={{ textDecorationLine: 'line-through' }}>MRP {money(deal.originalPaise)}</Label>
         </View>
+        <Label size={11} tone={color.muted} numberOfLines={2}>{deal.shopAddress || deal.locality}</Label>
         <Button primary onPress={() => onOpen(deal)}>View deal</Button>
+        <ContactShop phone={deal.shopPhone} />
+        {deal.shopId && onReport && <Button onPress={() => onReport({ reportBatchId: deal.id })}>Report</Button>}
         <Label size={10} tone={color.muted}>{deal.stock} available{deal.shopId ? '' : ' · demo'}</Label>
       </View>
     </Animated.View>
@@ -139,7 +180,7 @@ const getStyles = themedStyles(color => StyleSheet.create({
   button: { backgroundColor: color.buttonFill, borderRadius: 9, overflow: 'hidden', minHeight: 44, paddingHorizontal: 12, alignItems: 'center', justifyContent: 'center' },
   selected: { backgroundColor: accentFill },
   card: { flex: 1, minWidth: 0, borderColor: color.line, borderWidth: 1, backgroundColor: color.panel, overflow: 'hidden' },
-  photo: { height: 132 },
+  photo: { height: 132, overflow: 'hidden' },
   discount: { position: 'absolute', left: 0, top: 0, paddingHorizontal: 6, backgroundColor: accentFill },
   heart: { position: 'absolute', right: 4, top: 4, width: 44, height: 44, backgroundColor: '#080908DB', alignItems: 'center', justifyContent: 'center', borderRadius: 22 },
   info: { padding: 9, gap: 4 },

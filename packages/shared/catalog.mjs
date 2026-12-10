@@ -2,7 +2,7 @@ export const localities = ['Thane West', 'Mumbai', 'Navi Mumbai']
 export const categories = ['All', 'Bakery', 'Produce', 'Dairy', 'Pantry']
 
 export function savingsPercent(deal) {
-  return Math.round((1 - deal.pricePaise / deal.originalPaise) * 100)
+  return Math.ceil(100 * (deal.originalPaise - deal.pricePaise) / deal.originalPaise)
 }
 
 export function findDeals(deals, { locality, category, query = '', maxDistance = Infinity, minDiscount = 0, sort = 'nearby' }) {

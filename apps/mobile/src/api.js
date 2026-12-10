@@ -50,6 +50,7 @@ function session() {
 export function useDeals(locality, category = 'All', query = '', filters = { sort: 'nearby', maxDistance: Infinity, minDiscount: 0 }, shopId, center) {
   return useInfiniteQuery({
     queryKey: ['deals', locality, category, query, filters.sort, String(filters.maxDistance), filters.minDiscount, filters.discounted, shopId, center],
+    refetchInterval: connected ? 30_000 : false,
     initialPageParam: null,
     getNextPageParam: page => page.nextCursor ?? undefined,
     queryFn: ({ pageParam, signal }) => {
@@ -71,10 +72,25 @@ export function useDeals(locality, category = 'All', query = '', filters = { sor
   })
 }
 
+export function useSavedDeals(ids) {
+  return useQuery({
+    queryKey: ['saved-deals', ids],
+    enabled: connected && ids.length > 0,
+    refetchInterval: 30_000,
+    queryFn: async ({ signal }) => {
+      const groups = Array.from({ length: Math.ceil(ids.length / 50) }, (_, index) => ids.slice(index * 50, (index + 1) * 50))
+      const pages = await Promise.all(groups.map(group => call('/v1/deals/saved', { method: 'POST', body: { ids: group }, signal })))
+      const byId = new Map(pages.flatMap(page => page.items).map(item => [item.id, item]))
+      return ids.flatMap(id => byId.get(id) ?? [])
+    },
+  })
+}
+
 export function useNearbyShops(center, radius) {
   const [longitude, latitude] = center
   return useQuery({
     queryKey: ['nearby-shops', latitude, longitude, radius],
+    refetchInterval: 30_000,
     enabled: connected,
     queryFn: ({ signal }) => call('/v1/shops/nearby', {
       method: 'POST', body: { latitude, longitude, radius }, signal,
@@ -104,8 +120,8 @@ export async function pickupNotifications() {
   return call('/v1/customer/notifications', { ...(await session()) })
 }
 
-export async function reportListing(batchId, reason) {
-  return call('/v1/customer/reports', { ...(await session()), method: 'POST', body: { batchId, reason } })
+export async function reportListing(batchId, reason, details, target) {
+  return call('/v1/customer/reports', { ...(await session()), method: 'POST', body: { batchId, reason, details, target } })
 }
 
 async function loadAccount() {

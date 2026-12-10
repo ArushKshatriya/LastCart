@@ -9,14 +9,14 @@ import { useReducedMotion } from 'react-native-reanimated'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { AccountPanel, ProfileCard, ProfileRow, ProfileSectionLabel } from './account'
 import { RadarMap } from './radar-map'
-import { connected, pickupPreferences, reservations, useDeals, useNearbyShops } from './api'
+import { connected, pickupPreferences, reservations, useDeals, useNearbyShops, useSavedDeals } from './api'
 import { OrderSheet, PickupHistory, PickupUpdates, ReportListing } from './pickup'
 import { dateLabel, deals, money } from './demo'
 import { Hero } from './hero'
 import { useShop } from './state'
 import { PlaceSearch } from './place-search'
 import { accentFill, onAccent, useTheme, themedStyles, fonts } from './theme'
-import { BrandLockup, Button, Label, ProductCard, ProductImage, Sheet } from './ui'
+import { BrandLockup, Button, ContactShop, ExpiryCountdown, Label, ProductCard, ProductImage, Sheet } from './ui'
 
 const defaultFilters = { maxDistance: Infinity, minDiscount: 0, sort: 'nearby' }
 
@@ -38,26 +38,34 @@ function useMarketSheet() {
   return { sheet, setSheet, close: () => setSheet(null) }
 }
 
-function MarketSheet({ sheet, close }) {
+function MarketSheet({ sheet, close, open }) {
   const color = useTheme()
   const styles = getStyles(color)
   const saved = useShop(state => state.saved)
   const toggle = useShop(state => state.toggleSaved)
   if (!sheet) return null
+  if (sheet.reportBatchId) return <Sheet title="REPORT A PROBLEM" close={close}>
+    <ReportListing key={sheet.reportBatchId} batchId={sheet.reportBatchId} close={close} />
+  </Sheet>
   const deal = sheet
   return (
     <Sheet title={deal.name.toUpperCase()} close={close}>
-      <View style={{ height: 190 }}><ProductImage deal={deal} /></View>
+      <View style={{ height: 190, overflow: 'hidden' }}><ProductImage deal={deal} /></View>
       <Label>{deal.brand} · {deal.shop} · {deal.locality} · {deal.distance.toFixed(1)} km</Label>
       <View style={styles.row}>
         <Label size={40} display tone={color.acid}>{money(deal.pricePaise)}</Label>
         <Label tone={color.muted} style={styles.strike}>{money(deal.originalPaise)}</Label>
       </View>
+      <ExpiryCountdown deal={deal} />
       <Label tone={color.orange}>{dateLabel(deal)}{deal.shopId ? '' : ' · Sample batch date'}</Label>
       <Label tone={color.muted}>Pickup at {deal.shop}. {deal.shopId ? 'Buy in store. Stock may change before you arrive.' : 'This sample listing has no confirmed pickup window.'}</Label>
+      {deal.description ? <Label>{deal.description}</Label> : null}
+      {deal.notes ? <Label tone={color.muted}>Shop notes · {deal.notes}</Label> : null}
       <Label>{deal.stock} available{deal.shopId ? '' : ' in demo stock'}</Label>
+      {deal.shopAddress ? <Label tone={color.muted}>{deal.shopAddress}</Label> : null}
+      <ContactShop phone={deal.shopPhone} />
       <Button onPress={() => toggle(deal)}>{saved.includes(deal.id) ? 'REMOVE FROM SAVED' : 'SAVE DEAL'}</Button>
-      {deal.shopId && <ReportListing key={deal.id} batchId={deal.id} />}
+      {deal.shopId && <Button onPress={() => open({ reportBatchId: deal.id })}>Report</Button>}
     </Sheet>
   )
 }
@@ -126,7 +134,7 @@ export function Explore() {
         contentContainerStyle={styles.content}
         keyboardShouldPersistTaps="handled"
         renderItem={({ item, index }) => (
-          <View style={{ flex: 1, maxWidth: '49%' }}><ProductCard deal={item} index={index} onOpen={setSheet} /></View>
+          <View style={{ flex: 1, maxWidth: '49%' }}><ProductCard deal={item} index={index} onOpen={setSheet} onReport={setSheet} /></View>
         )}
         onEndReached={() => {
           if (feed.hasNextPage && !feed.isFetching) void feed.fetchNextPage()
@@ -139,7 +147,7 @@ export function Explore() {
             ? <Empty title="NO DEALS FOUND" text="No deals match your search or filters in this area." />
             : <Empty title="NO DEALS LISTED YET" text="Shops in this area haven’t listed any deals yet. Check back for new listings." />}
       />
-      <MarketSheet sheet={sheet} close={close} />
+      <MarketSheet sheet={sheet} close={close} open={setSheet} />
       {filterOpen && <Sheet title="FILTER DEALS" close={() => setFilterOpen(false)}>
         <Label bold>Distance</Label>
         <View style={styles.chips}>{[3, 10, 25].map(distance => (
@@ -178,17 +186,18 @@ export function Saved() {
   const styles = getStyles(color)
   const { sheet, setSheet, close } = useMarketSheet()
   const saved = useShop(state => state.saved)
-  const listings = useShop(state => state.listings)
-  const items = connected
-    ? saved.map(id => listings[id]).filter(deal => deal?.shopId)
-    : deals.filter(item => saved.includes(item.id))
+  const query = useSavedDeals(saved.filter(id => !id.startsWith('demo-')))
+  const items = connected ? query.data ?? [] : deals.filter(item => saved.includes(item.id))
   return <>
     <MarketPage title="SAVED DEALS">
-      {items.length === 0 ? <Empty title="NOTHING SAVED YET" text="Tap the heart on any deal to find it here." /> :
+      {connected && saved.some(id => !id.startsWith('demo-')) && query.isPending ? <ActivityIndicator color={color.acid} /> :
+        connected && query.isError ? <Button onPress={() => query.refetch()}>Retry saved deals</Button> :
+        items.length === 0 ? <Empty title={saved.length ? 'NO ACTIVE SAVED DEALS' : 'NOTHING SAVED YET'}
+          text={saved.length ? 'Saved deals appear here while they’re available.' : 'Tap the heart on any deal to find it here.'} /> :
         <View style={styles.savedGrid}>{items.map((item, index) =>
-          <View style={{ width: '48%' }} key={item.id}><ProductCard deal={item} index={index} onOpen={setSheet} /></View>)}</View>}
+          <View style={{ width: '48%' }} key={item.id}><ProductCard deal={item} index={index} onOpen={setSheet} onReport={setSheet} /></View>)}</View>}
     </MarketPage>
-    <MarketSheet sheet={sheet} close={close} />
+    <MarketSheet sheet={sheet} close={close} open={setSheet} />
   </>
 }
 
@@ -209,7 +218,7 @@ function RadarShop({ shop, onOpen }) {
     {feed.isError && <Button onPress={() => feed.refetch()}>Retry shop deals</Button>}
     {feed.isSuccess && !items.length && <Label tone={color.muted}>No active deals at this shop.</Label>}
     <View style={styles.savedGrid}>{items.map((item, index) =>
-      <View style={{ width: '48%' }} key={item.id}><ProductCard deal={item} index={index} onOpen={onOpen} /></View>)}</View>
+      <View style={{ width: '48%' }} key={item.id}><ProductCard deal={item} index={index} onOpen={onOpen} onReport={onOpen} /></View>)}</View>
     {feed.hasNextPage && <Button disabled={feed.isFetchingNextPage} onPress={() => feed.fetchNextPage()}>More deals</Button>}
   </View>
 }
@@ -322,7 +331,7 @@ export function Radar() {
         </ProfileCard>)}
       </View>
     </MarketPage>
-    <MarketSheet sheet={sheet} close={close} />
+    <MarketSheet sheet={sheet} close={close} open={setSheet} />
   </>
 }
 

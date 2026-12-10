@@ -1,3 +1,4 @@
+import { sendModerationAlerts } from '../apps/api/src/report-alerts.js'
 import assert from 'node:assert/strict'
 import { webcrypto } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -18,7 +19,7 @@ async function fixture(t) {
   const directory = await mkdtemp(join(tmpdir(), 'lastcart-tests-'))
   t.after(() => rm(directory, { recursive: true, force: true }))
   const DB = sqliteBinding(join(directory, 'market.sqlite'))
-  await DB.setup('apps/api/migrations/0001_market.sql', 'apps/api/migrations/0002_operations.sql', 'apps/api/migrations/0003_accounts_and_delivery.sql', 'apps/api/migrations/0004_account_cleanup.sql', 'apps/api/migrations/0005_merchant_address.sql', 'apps/api/migrations/0006_merchant_billing.sql', 'apps/api/seed.sql')
+  await DB.setup('apps/api/migrations/0001_market.sql', 'apps/api/migrations/0002_operations.sql', 'apps/api/migrations/0003_accounts_and_delivery.sql', 'apps/api/migrations/0004_account_cleanup.sql', 'apps/api/migrations/0005_merchant_address.sql', 'apps/api/migrations/0006_merchant_billing.sql', 'apps/api/migrations/0007_listing_details.sql', 'apps/api/migrations/0008_report_moderation.sql', 'apps/api/seed.sql')
   const env = { DB, ALLOW_TEST_RESERVATIONS: '1', PICKUP_SECRET: pickupSecret, MERCHANT_KEY: merchantKey, MERCHANT_SHOP_ID: shopId }
   async function request(path, { method = 'GET', token, key, payload, overrides } = {}) {
     const response = await app.request(path, {
@@ -102,7 +103,7 @@ test('merchant review publishes a searchable batch and recall cancels outstandin
   const { request, guest, reserve, stock } = await fixture(t)
   const now = Date.now()
   const payload = {
-    termsVersion: '2026-12-09', name: 'Sesame bagel', brand: 'The Bakehouse', category: 'Bakery', pricePaise: 4200,
+    termsVersion: '2026-12-09', name: 'Sesame bagel', description: 'Freshly baked', notes: 'Contains sesame', brand: 'The Bakehouse', category: 'Bakery', pricePaise: 4200,
     originalPaise: 8000, stock: 3, dateType: 'Best before',
     dateAt: now + 7_200_000, pickupUntil: now + 3_600_000,
   }
@@ -117,7 +118,12 @@ test('merchant review publishes a searchable batch and recall cancels outstandin
     method: 'POST', token: operator, payload: { decision: 'approved' }, overrides: { OPERATOR_KEY: operator },
   })
   assert.equal(review.status, 200)
-  assert.equal((await request(browse)).body.items[0].id, batch.body.id)
+  const [published] = (await request(browse)).body.items
+  assert.equal(published.id, batch.body.id)
+  assert.equal(published.description, 'Freshly baked')
+  assert.equal(published.notes, 'Contains sesame')
+  const saved = () => request('/v1/deals/saved', { method: 'POST', payload: { ids: [batch.body.id] } })
+  assert.equal((await saved()).body.items[0].id, batch.body.id)
   const customer = await guest()
   const order = await reserve(customer, 'recall', [{ batchId: batch.body.id, quantity: 1 }])
   assert.equal(order.status, 201)
@@ -127,6 +133,10 @@ test('merchant review publishes a searchable batch and recall cancels outstandin
   assert.equal((await request(browse)).body.items.length, 0)
   assert.equal((await request(`/v1/reservations/${order.body.id}`, { token: customer })).body.status, 'cancelled')
   assert.equal(await stock(batch.body.id), 3)
+  const soldOut = await request(`${path}/${batch.body.id}/sold-out`, { method: 'POST', token: merchantKey })
+  assert.equal(soldOut.status, 200)
+  assert.equal(await stock(batch.body.id), 0)
+  assert.deepEqual((await saved()).body.items, [])
 })
 
 test('operator provisions scoped merchant access, customer preferences protect inbox, and reports deduplicate', async t => {
@@ -347,13 +357,15 @@ test('dangerous listings consume no credit and the fourth listing requires a pla
   const { request } = await fixture(t)
   const now = Date.now()
   const payload = {
-    name: 'Fresh bread', brand: 'Bakehouse', category: 'Bakery', pricePaise: 1000, originalPaise: 2000,
+    name: 'Fresh bread', description: 'Fresh loaf', brand: 'Bakehouse', category: 'Bakery', pricePaise: 1000, originalPaise: 2000,
     stock: 2, dateType: 'Best before', dateAt: now + 7200000, pickupUntil: now + 3600000, termsVersion: '2026-12-09',
   }
   const submit = body => request('/v1/merchant/batches', { method: 'POST', token: merchantKey, payload: body })
-  const blocked = await submit({ ...payload, name: 'Pistol ammunition' })
+  assert.equal((await submit({ ...payload, stock: 2.5 })).status, 400)
+  assert.equal((await submit({ ...payload, pricePaise: 1720 })).body.error, 'discount_too_low')
+  const blocked = await submit({ ...payload, notes: 'Pistol ammunition' })
   assert.equal(blocked.status, 422)
-  const results = await Promise.all(Array.from({ length: 4 }, () => submit(payload)))
+  const results = await Promise.all(Array.from({ length: 4 }, () => submit({ ...payload, pricePaise: 1719 })))
   assert.deepEqual(results.map(result => result.status).sort(), [201, 201, 201, 402])
   const operator = 'verified-operator-key-long-enough-for-tests'
   const grant = () => request('/v1/operator/merchant-billing/grant', {
@@ -364,4 +376,40 @@ test('dangerous listings consume no credit and the fourth listing requires a pla
   assert.equal((await grant()).status, 409)
   assert.equal((await submit(payload)).status, 201)
   assert.equal((await submit(payload)).status, 402)
+})
+
+test('only two distinct verified reports with the same reason hide a listing and queue one email', async t => {
+  const { request, DB, guest } = await fixture(t)
+  const token = await guest()
+  const reports = '/v1/customer/reports'
+  assert.equal((await request(reports, { method: 'POST', token, payload: { batchId: 'local-1', reason: 'listing_inaccurate' } })).status, 400)
+  assert.equal((await request(reports, { method: 'POST', token, payload: { batchId: 'local-1', reason: 'item_damaged' } })).status, 403)
+  for (const user of ['auth_first','auth_second','guest-third']) {
+    await DB.prepare('INSERT INTO users VALUES(?,?)').bind(user, Date.now()).run()
+  }
+  const report = (user, reason) => DB.prepare(`
+    INSERT INTO customer_reports(id,user_id,batch_id,reason,details,created_at,target)
+    VALUES(?,?,'local-1',?,?,?,'item') ON CONFLICT(user_id,batch_id,reason) DO NOTHING
+  `).bind(crypto.randomUUID(), user, reason, 'Shop explanation', Date.now()).run()
+  await report('auth_first', 'item_damaged')
+  await report('auth_first', 'item_damaged')
+  await report('auth_second', 'wrong_price')
+  await report('guest-third', 'item_damaged')
+  const browse = () => request('/v1/deals?locality=Thane%20West&q=sourdough')
+  assert.equal((await browse()).body.items.length, 1)
+  await report('auth_second', 'item_damaged')
+  assert.deepEqual((await browse()).body.items, [])
+  let deliveryCount = 0
+  const deliver = async (_url, options) => {
+    deliveryCount++
+    assert.equal(options.headers['Idempotency-Key'], 'listing-hidden-local-1')
+    const body = JSON.parse(options.body)
+    assert.deepEqual(body.to, ['moderator@example.test'])
+    assert.match(body.text, /Item damaged/)
+    return new Response('{}')
+  }
+  const env = { DB, RESEND_API_KEY: 'test-key', AUTH_EMAIL_FROM: 'test@example.test', REPORT_ALERT_EMAIL: 'moderator@example.test' }
+  await sendModerationAlerts(env, deliver)
+  await sendModerationAlerts(env, deliver)
+  assert.equal(deliveryCount, 1)
 })

@@ -25,6 +25,10 @@ const addressColumn = await DB.prepare("SELECT name FROM pragma_table_info('merc
 if (!addressColumn) await DB.setup(file('../migrations/0005_merchant_address.sql'))
 const billing = await DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='merchant_entitlements'").first()
 if (!billing) await DB.setup(file('../migrations/0006_merchant_billing.sql'))
+const listingMetadata = await DB.prepare("SELECT name FROM pragma_table_info('batches') WHERE name='show_contact'").first()
+if (!listingMetadata) await DB.setup(file('../migrations/0007_listing_details.sql'))
+const alerts = await DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='moderation_alerts'").first()
+if (!alerts) await DB.setup(file('../migrations/0008_report_moderation.sql'))
 if (!existing) await DB.setup(file('../seed.sql'))
 
 const pickupSecret = process.env.PICKUP_SECRET

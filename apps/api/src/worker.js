@@ -1,3 +1,4 @@
+import { sendModerationAlerts } from './report-alerts.js'
 import { billingOverview, grantPlan } from './billing.js'
 import { prohibitedListing } from './listing-safety.js'
 import { termsPage, termsVersion } from './terms.js'
@@ -145,6 +146,14 @@ app.post('/v1/deals/nearby', async c => {
   return c.json(await listDeals(db(c), { ...filters, center: [latitude, longitude] }))
 })
 
+app.post('/v1/deals/saved', async c => {
+  const input = await json(c, z.object({ ids: z.array(id).min(1).max(50) }))
+  if (!input.success) return fail(c, 400, 'invalid_deal_ids')
+  return c.json(await listDeals(db(c), {
+    ids: input.data.ids, locality: localities[0], sort: 'nearby', q: '', radius: 20050, minDiscount: 0, limit: 50,
+  }))
+})
+
 app.post('/v1/shops/nearby', async c => {
   const input = await json(c, nearbySchema)
   if (!input.success) return fail(c, 400, 'invalid_location')
@@ -252,16 +261,22 @@ app.get('/v1/customer/notifications', async c => {
 app.post('/v1/customer/reports', async c => {
   const request = await json(c, z.object({
     batchId: id,
-    reason: z.enum(['date_mismatch','unsafe_product','listing_inaccurate','other']),
+    reason: z.enum(['item_unavailable','item_damaged','item_expired','wrong_price','listing_inaccurate','other','date_mismatch','unsafe_product']),
     details: z.string().trim().max(500).default(''),
-  }))
+    target: z.enum(['item','shopkeeper']).default('item'),
+  }).refine(data => !['listing_inaccurate', 'other'].includes(data.reason) || data.details.length > 0))
   if (!request.success) return fail(c, 400, 'invalid_report')
-  const batch = await db(c).prepare('SELECT id FROM batches WHERE id=?').bind(request.data.batchId).first()
+  const account = c.get('account')
+  if (!account && !['date_mismatch','unsafe_product'].includes(request.data.reason)) return fail(c, 403, 'verified_account_required')
+  const capped = await limit(c, 'SIGNUP_LIMIT', c.get('user'))
+  if (capped) return capped
+  const { batchId, reason, details, target } = request.data
+  const batch = await db(c).prepare('SELECT id FROM batches WHERE id=? AND moderation_status=\'approved\'').bind(batchId).first()
   if (!batch) return fail(c, 404, 'batch_not_found')
-  const reportId = crypto.randomUUID()
   const result = await db(c).prepare(`
-    INSERT INTO customer_reports VALUES(?,?,?,?,?,?) ON CONFLICT(user_id,batch_id,reason) DO NOTHING RETURNING id
-  `).bind(reportId, c.get('user'), batch.id, request.data.reason, request.data.details, Date.now()).first()
+    INSERT INTO customer_reports(id,user_id,batch_id,reason,details,created_at,target) VALUES(?,?,?,?,?,?,?)
+    ON CONFLICT(user_id,batch_id,reason) DO NOTHING RETURNING id
+  `).bind(crypto.randomUUID(), c.get('user'), batchId, reason, details, Date.now(), target).first()
   return c.json({ received: true }, result ? 201 : 200)
 })
 
@@ -377,7 +392,7 @@ app.post('/v1/operator/merchant-applications/:id/review', async c => {
 })
 app.get('/v1/operator/listing-review', async c => {
   const { results } = await db(c).prepare(`
-    SELECT b.id,b.shop_id AS shopId,p.name,p.brand,p.category,s.name AS shop
+    SELECT b.id,b.shop_id AS shopId,p.name,p.brand,p.category,b.description,b.notes,s.name AS shop
     FROM batches b JOIN products p ON p.id=b.product_id JOIN shops s ON s.id=b.shop_id
     WHERE b.moderation_status='pending' AND b.suspended=0 AND b.pickup_until>?
     ORDER BY b.pickup_until,b.id LIMIT 50
@@ -467,6 +482,9 @@ app.post('/v1/merchant/batches', async c => {
   const shop = await db(c).prepare('SELECT id,name,locality FROM shops WHERE id=? AND verified=1')
     .bind(c.get('shop')).first()
   if (!shop) return fail(c, 403, 'shop_address_not_matched')
+  if (100 * (validated.data.originalPaise - validated.data.pricePaise) <= 14 * validated.data.originalPaise) {
+    return fail(c, 422, 'discount_too_low')
+  }
   if (prohibitedListing(validated.data)) return fail(c, 422, 'prohibited_listing')
   try {
     return c.json(await createBatch(db(c), shop, validated.data), 201)
@@ -479,6 +497,11 @@ app.post('/v1/merchant/batches', async c => {
 app.post('/v1/merchant/batches/:id/suspend', async c => {
   const row = await suspendBatch(db(c), c.req.param('id'), c.get('shop'), Date.now())
   return row ? c.json(row) : fail(c, 404, 'batch_not_found')
+})
+
+app.post('/v1/merchant/batches/:id/sold-out', async c => {
+  const row = await suspendBatch(db(c), c.req.param('id'), c.get('shop'), Date.now(), true)
+  return row ? c.json({ ...row, stock: 0 }) : fail(c, 404, 'batch_not_found')
 })
 
 app.patch('/v1/merchant/batches/:id', async c => {
@@ -512,5 +535,5 @@ app.post('/v1/merchant/pickups/redeem', async c => {
 export { app }
 export default {
   fetch: app.fetch,
-  scheduled(_event, env, context) { context.waitUntil(expireOrders(env.DB).then(() => sendPendingPush(env))) },
+  scheduled(_event, env, context) { context.waitUntil(expireOrders(env.DB).then(() => sendPendingPush(env))); context.waitUntil(sendModerationAlerts(env)) },
 }
