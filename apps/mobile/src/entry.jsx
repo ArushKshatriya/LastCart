@@ -5,7 +5,7 @@ import { KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, StyleSh
 import { SafeAreaView } from 'react-native-safe-area-context'
 import Svg, { Path } from 'react-native-svg'
 import { capabilities, connected, currentAccount, merchantApplications, merchantUrl, resendVerification, sendReset, signIn, signInWithGoogle, signOut, signUp } from './api'
-import { supportsNativeGoogle } from './google-auth'
+import { isExpoGo, supportsNativeGoogle } from './google-auth'
 import { ArrowUpRight, ShoppingBag, User } from './icons'
 import { useEntryRole, useShop } from './state'
 import { useTheme, themedStyles, fonts } from './theme'
@@ -179,13 +179,15 @@ export function Welcome() {
       {connected && features.isPending && <Label tone={color.muted}>Checking available sign-in options…</Label>}
       {features.isError && <Button onPress={() => features.refetch()}>RETRY CONNECTION</Button>}
       {features.data && !emailEnabled && !googleEnabled && <Label tone={color.muted}>Account sign-in is unavailable on this server.</Label>}
-      {passwordForm && <Button disabled={auth.isPending || !googleEnabled || !supportsNativeGoogle} onPress={() => auth.mutate('google')}>
+      {passwordForm && googleEnabled && supportsNativeGoogle && <Button disabled={auth.isPending} onPress={() => auth.mutate('google')}>
         {auth.isPending && auth.variables === 'google' ? 'OPENING GOOGLE…' : 'Continue with Google'}
       </Button>}
-      {passwordForm && (!googleEnabled || !supportsNativeGoogle) && <Label size={12} tone={color.muted}>
-        {googleEnabled ? 'Google sign-in requires the installed LastCart build.' : 'Google sign-in is unavailable in this preview.'}
+      {passwordForm && googleEnabled && !supportsNativeGoogle && <Label size={12} tone={color.muted}>
+        {isExpoGo
+          ? 'Google sign-in opens in an installed LastCart build. In Expo Go, you can browse as a guest.'
+          : 'Google sign-in is available in the installed LastCart app.'}
       </Label>}
-      <View style={styles.form}>
+      {emailEnabled && <View style={styles.form}>
         {mode === 'register' && <EntryField label="Name" value={name} onChangeText={setName} autoComplete="name" maxLength={80} />}
         <EntryField label="Email" value={email} onChangeText={setEmail} keyboardType="email-address" autoCapitalize="none" autoCorrect={false} autoComplete="email" maxLength={254} />
         {passwordForm && <>
@@ -211,7 +213,7 @@ export function Welcome() {
             <Label bold tone={color.acid}>RESEND VERIFICATION</Label>
           </Pressable>
         </View>}
-      </View>
+      </View>}
       {auth.isError && <Label accessibilityLiveRegion="polite" tone={color.orange}>{authError(auth.error)}</Label>}
       {notice ? <Label accessibilityLiveRegion="polite" tone={color.acid}>{notice}</Label> : null}
       {role.id === 'customer' && <Button disabled={auth.isPending} onPress={() => enter('customer')}>BROWSE AS GUEST</Button>}
