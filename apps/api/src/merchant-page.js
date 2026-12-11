@@ -1,3 +1,4 @@
+import { indiaDistrictsByState, indiaStatesAndTerritories } from '@lastcart/shared'
 import { logoUrl } from './brand.js'
 import { termsVersion } from './terms.js'
 
@@ -22,13 +23,6 @@ label{display:grid;gap:.3rem}li{padding:.55rem 0}pre{white-space:pre-wrap}
 </style>
 <main>
 <h1 class="row"><img src="${logoUrl}" width="54" height="54" alt="">LASTCART MERCHANT</h1>
-<section>
-  <form id="connect" class="row">
-    <label>Shop access key<input id="key" type="password" required autocomplete="off"></label>
-    <button>Load inventory</button>
-  </form>
-  <p id="status" role="status" aria-live="polite"></p>
-</section>
 <section id="accounts" hidden>
   <h2>Merchant account</h2>
   <form id="merchant-login" class="row" hidden>
@@ -50,13 +44,17 @@ label{display:grid;gap:.3rem}li{padding:.55rem 0}pre{white-space:pre-wrap}
     <form id="apply">
       <div class="fields">
         <label>Shop name<input name="name" required maxlength="80"></label>
-        <label>Shop number / building<input name="shopNumber" autocomplete="address-line1" maxlength="50" required></label>
-        <label>Street / road<input name="street" autocomplete="address-line2" maxlength="120" required></label>
-        <label>Area / neighbourhood<input name="area" autocomplete="address-level3" maxlength="80"></label>
+        <label>State / Union Territory<select name="state" autocomplete="address-level1" required>
+          <option value="">Select a state or union territory</option>
+          ${indiaStatesAndTerritories.map(state => '<option>' + state + '</option>').join('')}
+        </select></label>
+        <label>District<select name="district" required disabled><option value="">Select a state first</option></select></label>
         <label>City<input name="city" autocomplete="address-level2" maxlength="80" required></label>
-        <label>State<input name="state" autocomplete="address-level1" maxlength="80" required></label>
-        <label>PIN code<input name="pin" autocomplete="postal-code" inputmode="numeric" pattern="[1-9][0-9]{5}" maxlength="6" required></label>
-        <label>Contact phone<input name="phone" autocomplete="tel" type="tel" required></label>
+        <label>Area / neighbourhood (optional)<input name="area" autocomplete="address-level3" maxlength="80"></label>
+        <label>Street / road<input name="street" autocomplete="address-line2" maxlength="120" required></label>
+        <label>Shop number / building<input name="shopNumber" autocomplete="address-line1" maxlength="50" required></label>
+        <label>PIN code<input name="pin" autocomplete="postal-code" inputmode="numeric" maxlength="12" required></label>
+        <label>Contact phone<input name="phone" autocomplete="tel" type="tel" maxlength="28" required></label>
       </div>
       <div id="challenge"></div>
       <label class="row"><input type="checkbox" name="termsVersion" value="${termsVersion}" required> I agree to the <a href="/terms" target="_blank" rel="noopener">shopkeeper terms</a>.</label>
@@ -64,6 +62,7 @@ label{display:grid;gap:.3rem}li{padding:.55rem 0}pre{white-space:pre-wrap}
     </form>
   </details>
 </section>
+<p id="status" role="status" aria-live="polite"></p>
 <section>
   <h2>Verify a pickup</h2>
   <form id="redeem" class="row">
@@ -88,8 +87,8 @@ label{display:grid;gap:.3rem}li{padding:.55rem 0}pre{white-space:pre-wrap}
   <form id="listing">
     <div class="fields">
       <label>Product name<input name="name" required maxlength="90"></label>
-      <label>Brand (optional)<input name="brand" maxlength="60"></label>
-      <label>Category<select name="category"><option>Bakery</option><option>Produce</option><option>Dairy</option><option>Pantry</option></select></label>
+      <label>Brand<input name="brand" maxlength="60" required></label>
+      <label>Category<select name="category"><option>Bakery</option><option>Produce</option><option>Dairy</option><option>Pantry</option><option>Other</option></select></label>
       <label>Discounted price (₹)<input name="price" type="number" min=".01" step=".01" required></label>
       <label>MRP (₹)<input name="original" type="number" min=".01" step=".01" required></label>
       <label>Inventory (whole pieces)<input name="stock" type="number" min="1" max="9999" step="1" required></label>
@@ -98,12 +97,18 @@ label{display:grid;gap:.3rem}li{padding:.55rem 0}pre{white-space:pre-wrap}
 
     </div>
     <div class="listing-copy">
-      <label>Description<textarea name="description" rows="3" maxlength="420" required></textarea></label>
-      <label>Notes for shoppers<textarea name="notes" rows="2" maxlength="220" placeholder="For example, keep refrigerated or ask about allergens"></textarea></label>
+      <label>Description (optional)<textarea name="description" rows="3" maxlength="420"></textarea></label>
+      <label>Notes for shoppers (optional)<textarea name="notes" rows="2" maxlength="220" placeholder="For example, keep refrigerated or ask about allergens"></textarea></label>
       <small>Listings need a discount that rounds up to at least 15%. Your shop address and contact phone will appear on the listing when available.</small>
     </div>
     <label class="row"><input type="checkbox" name="termsVersion" value="${termsVersion}" required> I confirm this is lawful food and accept the <a href="/terms" target="_blank" rel="noopener">listing terms</a>.</label>
     <button>Submit for review</button>
+  </form>
+</section>
+<section>
+  <form id="connect" class="row">
+    <label>Shop access key (only if applicable)<input id="key" type="password" required autocomplete="off"></label>
+    <button>Load inventory</button>
   </form>
 </section>
 </main>
@@ -131,6 +136,17 @@ const authorization = () => {
 }
 const status = message => { element('status').textContent = message }
 const readable = error => ({
+  invalid_application: 'Check the shop setup form and try again.',
+  invalid_shop_name: 'Enter a shop name with at least 2 characters.',
+  invalid_shop_number: 'Enter a shop number or building name.',
+  invalid_shop_street: 'Enter a street or road name with at least 2 characters.',
+  invalid_shop_area: 'Use 80 characters or fewer for the area.',
+  invalid_shop_city: 'Enter a city with at least 2 characters.',
+  invalid_shop_district: 'Select a district in the chosen state or union territory.',
+  invalid_shop_state: 'Select an Indian state or union territory.',
+  invalid_shop_pin: 'Enter a 6-digit PIN code that does not start with zero.',
+  invalid_shop_phone: 'Enter a valid phone number, such as 9876543210 or +91 98765 43210.',
+  invalid_shop_terms: 'Accept the current shopkeeper terms and try again.',
   merchant_required: 'The account details or shop access key could not be verified.',
   google_sign_in_failed: 'Google sign-in is unavailable. Try again or use email.',
   sign_out_failed: 'Could not sign out. Try again.',
@@ -315,6 +331,16 @@ element('merchant-login').onsubmit = event => {
     status('')
   })
 }
+const shopForm = element('apply')
+const districtsByState = ${JSON.stringify(indiaDistrictsByState).replaceAll('<', '\\u003c')}
+function updateShopDistricts() {
+  const districts = districtsByState[shopForm.elements.state.value] || []
+  const select = shopForm.elements.district
+  select.replaceChildren(new Option(districts.length ? 'Select a district' : 'Select a state first', ''),
+    ...districts.map(district => new Option(district, district)))
+  select.disabled = districts.length === 0
+}
+shopForm.elements.state.onchange = updateShopDistricts
 element('apply').onsubmit = event => {
   event.preventDefault()
   const form = event.currentTarget
@@ -328,6 +354,7 @@ element('apply').onsubmit = event => {
       if (challengeWidget !== undefined) window.turnstile.reset(challengeWidget)
     }
     form.reset()
+    updateShopDistricts()
     await loadApplications()
     status(application.locationMatched ? 'Shop created. You can submit your first listing.' : 'Shop created. Retry the address match before submitting listings.')
   })
@@ -362,7 +389,7 @@ element('listing').onsubmit = event => {
   void action(event.submitter, async () => {
     const expiresAt = Date.parse(values.dateAt + ':00+05:30')
     await api('/batches', 'POST', {
-      name: values.name, brand: values.brand.trim() || undefined, description: values.description, notes: values.notes, showContact: true, category: values.category, dateType: values.dateType, termsVersion: values.termsVersion,
+      name: values.name, brand: values.brand, description: values.description, notes: values.notes, showContact: true, category: values.category, dateType: values.dateType, termsVersion: values.termsVersion,
       pricePaise: Math.round(Number(values.price) * 100), originalPaise: Math.round(Number(values.original) * 100),
       stock: Number(values.stock), dateAt: expiresAt, pickupUntil: expiresAt,
     })

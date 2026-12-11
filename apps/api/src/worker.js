@@ -1,3 +1,4 @@
+import { indiaDistrictsByState, indiaStatesAndTerritories } from '@lastcart/shared'
 import { sendModerationAlerts } from './report-alerts.js'
 import { billingOverview, grantPlan } from './billing.js'
 import { prohibitedListing } from './listing-safety.js'
@@ -28,7 +29,7 @@ const filtersSchema = z.object({
   q: z.string().max(100).default(''),
   shopId: id.optional(),
   discounted: z.literal('1').optional(),
-  category: z.enum(['Bakery', 'Produce', 'Dairy', 'Pantry']).optional(),
+  category: z.enum(['Bakery', 'Produce', 'Dairy', 'Pantry', 'Other']).optional(),
   sort: z.enum(['nearby', 'price', 'discount']).default('nearby'),
   radius: z.coerce.number().min(0.1).max(100).default(100),
   minDiscount: z.coerce.number().int().min(0).max(100).default(0),
@@ -83,7 +84,7 @@ app.on(['GET', 'POST'], '/api/auth/*', async c => {
   const limited = await limit(c, 'AUTH_LIMIT', clientAddress(c))
   if (limited) return limited
   if (c.req.path === '/api/auth/delete-user' && c.req.method === 'POST') {
-    const input = z.object({ password: z.string().min(10).max(128) }).safeParse(
+    const input = z.object({ password: z.string().min(8).max(128) }).safeParse(
       await c.req.raw.clone().json().catch(() => null)
     )
     if (!input.success) return fail(c, 400, 'password_required')
@@ -310,12 +311,24 @@ app.post('/v1/customer/merchant-application', async c => {
     street: z.string().trim().min(2).max(120),
     area: z.string().trim().max(80).optional(),
     city: z.string().trim().min(2).max(80),
-    state: z.string().trim().min(2).max(80),
-    pin: z.string().trim().regex(/^[1-9][0-9]{5}$/),
-    phone: z.string().trim().regex(/^\+?[0-9]{10,15}$/),
+    state: z.enum(indiaStatesAndTerritories),
+    district: z.string().trim().max(100).optional(),
+    pin: z.string().transform(value => value.replace(/\s/g, '')).pipe(z.string().regex(/^[1-9][0-9]{5}$/)),
+    phone: z.string().transform(value => value.replace(/[\s().-]/g, '')).pipe(z.string().regex(/^\+?[0-9]{10,15}$/)),
     challenge: z.string().min(1).max(2048).optional(),
   }))
-  if (!input.success) return fail(c, 400, 'invalid_application')
+  if (!input.success) {
+    const field = input.error.issues[0]?.path[0]
+    const errors = {
+      name: 'invalid_shop_name', shopNumber: 'invalid_shop_number', street: 'invalid_shop_street',
+      area: 'invalid_shop_area', city: 'invalid_shop_city', state: 'invalid_shop_state',
+      pin: 'invalid_shop_pin', phone: 'invalid_shop_phone', termsVersion: 'invalid_shop_terms',
+    }
+    return fail(c, 400, Object.hasOwn(errors, field) ? errors[field] : 'invalid_application')
+  }
+  if (input.data.district !== undefined && !indiaDistrictsByState[input.data.state].includes(input.data.district)) {
+    return fail(c, 400, 'invalid_shop_district')
+  }
   if (!await verifyApplicationChallenge(c.env, input.data.challenge)) return fail(c, 403, 'challenge_failed')
   const id = crypto.randomUUID()
   const shop = crypto.randomUUID()
@@ -332,7 +345,7 @@ app.post('/v1/customer/merchant-application', async c => {
 })
 app.get('/v1/customer/merchant-application', async c => {
   const { results } = await db(c).prepare(`
-    SELECT a.id,a.shop_id AS shopId,a.status,s.name FROM merchant_applications a
+    SELECT a.id,a.shop_id AS shopId,a.status,s.name,s.verified AS locationMatched FROM merchant_applications a
     JOIN shops s ON s.id=a.shop_id WHERE a.user_id=? ORDER BY a.created_at DESC LIMIT 20
   `).bind(c.get('user')).all()
   return c.json({ items: results })

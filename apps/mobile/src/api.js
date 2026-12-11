@@ -7,7 +7,7 @@ import { googleAuth } from './google-auth'
 const origin = process.env.EXPO_PUBLIC_API_URL?.replace(/\/$/, '')
 export const connected = Boolean(origin)
 
-async function call(path, { token, cookie, key, body, method = 'GET', signal, includeToken = false } = {}) {
+async function call(path, { token, cookie, key, shopId, body, method = 'GET', signal, includeToken = false } = {}) {
   if (!origin) throw new Error('api_not_configured')
   const response = await fetch(origin + path, {
     method,
@@ -16,6 +16,7 @@ async function call(path, { token, cookie, key, body, method = 'GET', signal, in
       ...(token && { Authorization: `Bearer ${token}` }),
       ...(cookie && { Cookie: cookie, 'X-LastCart-Session': '1' }),
       ...(key && { 'Idempotency-Key': key }),
+      ...(shopId && { 'X-LastCart-Shop': shopId }),
       ...(body && { 'Content-Type': 'application/json' }),
     },
     body: body && JSON.stringify(body),
@@ -154,6 +155,13 @@ export async function signInWithGoogle() {
 export async function merchantApplications() {
   return call('/v1/customer/merchant-application', await session())
 }
+
+export const registerShop = async body => call('/v1/customer/merchant-application', {
+  ...(await session()), method: 'POST', body,
+})
+export const shopRequest = async (shopId, path, options) => call('/v1/merchant' + path, {
+  ...(await session()), ...options, shopId,
+})
 
 export const capabilities = () => call('/v1/capabilities')
 export const currentAccount = () => loadAccount()

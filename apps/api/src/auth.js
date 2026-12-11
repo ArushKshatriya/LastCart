@@ -51,7 +51,7 @@ export function makeAuth(env) {
     } : {},
     database: drizzleAdapter(drizzle(env.DB, { schema }), { provider: 'sqlite', schema, transaction: false }),
     emailAndPassword: {
-      enabled: settings.email, requireEmailVerification: true, minPasswordLength: 10, maxPasswordLength: 128,
+      enabled: settings.email, requireEmailVerification: true, minPasswordLength: 8, maxPasswordLength: 128,
       revokeSessionsOnPasswordReset: true,
       sendResetPassword: ({ user: target, url }) => {
         const link = new URL('/account/reset', env.BETTER_AUTH_URL)

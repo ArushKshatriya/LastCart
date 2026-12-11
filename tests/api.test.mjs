@@ -259,7 +259,7 @@ test('email sign-up requires verification and yields a signed bearer session aft
     headers: { Origin: host, 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   }, env)
-  const login = { email: 'sample@example.test', password: 'correct-horse-sample' }
+  const login = { email: 'sample@example.test', password: 'sample8!' }
   const signup = await post('/api/auth/sign-up/email', { ...login, name: 'Sample User', callbackURL: host + '/account/verified' })
   assert.equal(signup.status, 200)
   assert.equal((await post('/api/auth/sign-in/email', login)).status, 403)
@@ -357,10 +357,12 @@ test('dangerous listings consume no credit and the fourth listing requires a pla
   const { request } = await fixture(t)
   const now = Date.now()
   const payload = {
-    name: 'Fresh bread', description: 'Fresh loaf', brand: 'Bakehouse', category: 'Bakery', pricePaise: 1000, originalPaise: 2000,
+    name: 'Fresh bread', brand: 'Bakehouse', category: 'Other', pricePaise: 1000, originalPaise: 2000,
     stock: 2, dateType: 'Best before', dateAt: now + 7200000, pickupUntil: now + 3600000, termsVersion: '2026-12-09',
   }
   const submit = body => request('/v1/merchant/batches', { method: 'POST', token: merchantKey, payload: body })
+  assert.equal((await submit({ ...payload, brand: undefined })).status, 400)
+  assert.equal((await request('/v1/deals?locality=Thane%20West&category=Other')).status, 200)
   assert.equal((await submit({ ...payload, stock: 2.5 })).status, 400)
   assert.equal((await submit({ ...payload, pricePaise: 1720 })).body.error, 'discount_too_low')
   const blocked = await submit({ ...payload, notes: 'Pistol ammunition' })

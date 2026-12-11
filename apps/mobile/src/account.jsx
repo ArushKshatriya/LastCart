@@ -85,7 +85,7 @@ export function AccountPanel({ children, completed, savings }) {
   })
   const signedIn = account.data
   const checking = connected && account.isPending
-  const openEntry = mode => router.push({ pathname: '/welcome', params: { role: 'customer', mode } })
+  const openEntry = mode => router.push({ pathname: '/welcome', params: { role: 'customer', mode, fromProfile: '1' } })
   function open(next) {
     act.reset()
     setPassword('')
@@ -120,7 +120,7 @@ export function AccountPanel({ children, completed, savings }) {
       </View>
       {children}
       <ProfileCard>
-        <ProfileRow Icon={ShoppingBag} subtitle="List surplus stock and verify pickups" onPress={() => router.push('/welcome')}>Switch to Shopkeeper</ProfileRow>
+        <ProfileRow Icon={ShoppingBag} subtitle="List surplus stock and verify pickups" onPress={() => router.push({ pathname: '/welcome', params: { fromProfile: '1' } })}>Switch to Shopkeeper</ProfileRow>
       </ProfileCard>
       {(signedIn || features.data?.push) && <>
         <ProfileSectionLabel>ACCOUNT &amp; SECURITY</ProfileSectionLabel>
@@ -141,14 +141,14 @@ export function AccountPanel({ children, completed, savings }) {
       {notice ? <Label tone={color.acid}>{notice}</Label> : null}
       {signedIn && signedIn.provider !== 'google' && <ProfileRow Icon={Trash} disabled={act.isPending} destructive onPress={() => open('delete')}>Delete account</ProfileRow>}
       {act.isError && act.variables === 'exit' && <Label tone={color.orange}>Sign-out could not be confirmed. Check your connection.</Label>}
-      {mode === 'delete' && <Sheet title="DELETE ACCOUNT" close={() => act.isPending || setMode(null)}>
+      {mode === 'delete' && <Sheet title="DELETE ACCOUNT" backLabel="Back to Profile" close={() => act.isPending || setMode(null)}>
         <Label tone={color.orange}>
           Enter your password to permanently delete your account. Active pickups will be cancelled and you will lose access to your history.
         </Label>
-        <TextInput placeholder="Password" placeholderTextColor={color.muted} accessibilityLabel="Password"
+        <TextInput placeholder="Password" placeholderTextColor={color.input.hint} accessibilityLabel="Password" underlineColorAndroid="transparent"
           secureTextEntry maxLength={128} autoComplete="current-password" value={password} onChangeText={setPassword} style={styles.field} />
         {act.isError && <Label tone={color.orange}>Could not delete your account. Check your password and try again.</Label>}
-        <Button primary disabled={act.isPending || password.length < 10} onPress={() => act.mutate('delete')}>
+        <Button primary disabled={act.isPending || password.length < 8} onPress={() => act.mutate('delete')}>
           {act.isPending ? 'PLEASE WAIT…' : 'PERMANENTLY DELETE'}
         </Button>
       </Sheet>}
@@ -157,7 +157,7 @@ export function AccountPanel({ children, completed, savings }) {
 }
 
 const getStyles = themedStyles(color => StyleSheet.create({
-  field: { borderWidth: 1, borderColor: color.line, color: color.text, padding: 12 },
+  field: { borderRadius: 14, backgroundColor: color.input.fill, color: color.input.text, minHeight: 49, padding: 14 },
   card: { backgroundColor: color.panel, borderWidth: 1, borderColor: color.line, borderRadius: 16, overflow: 'hidden' },
   hero: { backgroundColor: color.panel, borderWidth: 1, borderColor: color.line, borderRadius: 16, padding: 15, gap: 14 },
   identity: { flexDirection: 'row', alignItems: 'center', gap: 12 },

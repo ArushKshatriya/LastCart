@@ -1,7 +1,7 @@
 import { categories } from '@lastcart/shared'
 import { useQuery } from '@tanstack/react-query'
 import * as Location from 'expo-location'
-import { useRouter } from 'expo-router'
+import { useLocalSearchParams, useRouter } from 'expo-router'
 import { Bell, Clock, Compass, Heart, List, Map, Search, ShoppingBag, SlidersHorizontal } from './icons'
 import { useEffect, useRef, useState } from 'react'
 import { ActivityIndicator, FlatList, Linking, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native'
@@ -99,13 +99,13 @@ export function Explore() {
   const header = (
     <View>
       <PlaceSearch />
-      <View className="border" style={styles.search}>
-        <Search size={19} color={color.muted} />
+      <View style={styles.search}>
+        <Search size={19} color={color.input.hint} />
         <TextInput value={query} onChangeText={setQuery} placeholder="Search anything nearby…"
-          accessibilityLabel="Search products" placeholderTextColor={color.muted} autoCorrect={false} returnKeyType="search"
+          accessibilityLabel="Search products" placeholderTextColor={color.input.hint} underlineColorAndroid="transparent" autoCorrect={false} returnKeyType="search"
           style={styles.input} />
         <Pressable style={styles.hit} onPress={() => setFilterOpen(true)} accessibilityRole="button" accessibilityLabel="Filters">
-          <SlidersHorizontal size={19} color={color.acid} />
+          <SlidersHorizontal size={19} color={color.input.accent} />
         </Pressable>
       </View>
       {query.trim() === '' && (
@@ -182,6 +182,8 @@ function MarketPage({ title, children }) {
 }
 
 export function Saved() {
+  const router = useRouter()
+  const { fromProfile } = useLocalSearchParams()
   const color = useTheme()
   const styles = getStyles(color)
   const { sheet, setSheet, close } = useMarketSheet()
@@ -190,6 +192,7 @@ export function Saved() {
   const items = connected ? query.data ?? [] : deals.filter(item => saved.includes(item.id))
   return <>
     <MarketPage title="SAVED DEALS">
+      {fromProfile === '1' && <Button onPress={() => router.navigate('/profile')}>‹ Back to Profile</Button>}
       {connected && saved.some(id => !id.startsWith('demo-')) && query.isPending ? <ActivityIndicator color={color.acid} /> :
         connected && query.isError ? <Button onPress={() => query.refetch()}>Retry saved deals</Button> :
         items.length === 0 ? <Empty title={saved.length ? 'NO ACTIVE SAVED DEALS' : 'NOTHING SAVED YET'}
@@ -361,7 +364,7 @@ export function Profile() {
           <PlaceSearch />
           <ProfileSectionLabel>ACTIVITY &amp; PREFERENCES</ProfileSectionLabel>
           <ProfileCard>
-            <ProfileRow Icon={Heart} subtitle={`${savedCount} ${savedCount === 1 ? 'deal' : 'deals'} saved`} onPress={() => router.navigate('/saved')}>Saved deals</ProfileRow>
+            <ProfileRow Icon={Heart} subtitle={`${savedCount} ${savedCount === 1 ? 'deal' : 'deals'} saved`} onPress={() => router.navigate({ pathname: '/saved', params: { fromProfile: '1' } })}>Saved deals</ProfileRow>
             <ProfileRow Icon={Clock} divided subtitle={collected ? `${collected.length} completed` : 'View your reservations'}
               onPress={() => setSheet('history')}>Pickup history</ProfileRow>
             <ProfileRow Icon={Bell} divided subtitle={preferences.data ? (preferences.data.pickupUpdates ? 'Updates enabled' : 'Updates off') : undefined}
@@ -376,7 +379,7 @@ export function Profile() {
         </AccountPanel>
       </ScrollView>
     </SafeAreaView>
-    {sheet === 'appearance' && <Sheet title="PREFERENCES" close={close}>
+    {sheet === 'appearance' && <Sheet title="PREFERENCES" backLabel="Back to Profile" close={close}>
       <Label bold>Appearance</Label>
       <ProfileCard>
         {Object.entries(appearanceLabels).map(([value, label], index) => (
@@ -392,14 +395,14 @@ export function Profile() {
         ))}
       </ProfileCard>
     </Sheet>}
-    {sheet === 'history' && <Sheet title="PICKUP HISTORY" close={close}>
+    {sheet === 'history' && <Sheet title="PICKUP HISTORY" backLabel="Back to Profile" close={close}>
       <PickupHistory onOrder={item => { close(); setOrder(item) }} />
     </Sheet>}
-    {sheet === 'updates' && <Sheet title="PICKUP UPDATE PREFERENCES" close={close}>
+    {sheet === 'updates' && <Sheet title="PICKUP UPDATE PREFERENCES" backLabel="Back to Profile" close={close}>
       {preferences.data ? <PickupUpdates /> : <Label tone={color.muted}>{connected ? 'Pickup preferences are unavailable right now.' : 'Connect to LastCart to manage updates.'}</Label>}
       {connected && preferences.isError && <Button onPress={() => preferences.refetch()}>Retry</Button>}
     </Sheet>}
-    {order && <OrderSheet order={order} close={() => setOrder(null)} />}
+    {order && <OrderSheet order={order} backLabel="Back to pickup history" close={() => { setOrder(null); setSheet('history') }} />}
   </>
 }
 
@@ -416,8 +419,8 @@ const getStyles = themedStyles(color => StyleSheet.create({
   header: { paddingHorizontal: 17, minHeight: 64, alignItems: 'center', justifyContent: 'space-between', flexDirection: 'row', borderBottomWidth: 1, borderColor: color.line },
   row: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   content: { padding: 16, paddingBottom: 24 },
-  search: { height: 48, marginBottom: 14, paddingLeft: 11, flexDirection: 'row', alignItems: 'center', gap: 8, borderColor: color.line, borderWidth: 1, backgroundColor: color.panel },
-  input: { flex: 1, color: color.text, fontFamily: fonts.body, paddingVertical: 0, height: 46 },
+  search: { height: 48, marginBottom: 14, paddingLeft: 11, flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 14, backgroundColor: color.input.fill },
+  input: { flex: 1, color: color.input.text, fontFamily: fonts.body, paddingVertical: 0, height: 46 },
   hit: { width: 44, height: 44, backgroundColor: color.buttonFill, borderRadius: 9, alignItems: 'center', justifyContent: 'center' },
   chips: { flexDirection: 'row', gap: 6 },
   section: { paddingTop: 16, paddingBottom: 12, gap: 5 },

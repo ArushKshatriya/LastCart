@@ -30,7 +30,7 @@ export default function MarketLayout() {
     </SafeAreaView>
   )
   return (
-    <Tabs screenOptions={{
+    <Tabs backBehavior="history" screenOptions={{
       headerShown: false, tabBarActiveTintColor: color.acid, tabBarInactiveTintColor: color.muted,
       tabBarStyle: { backgroundColor: color.panel, borderTopColor: color.line },
       tabBarLabelStyle: { fontFamily: fonts.body, fontSize: 10 },

@@ -6,7 +6,7 @@ export const resetPage = `<!doctype html><html lang="en"><meta charset="utf-8"><
 <style>body{background:#080908;color:#f5f5ea;font:16px system-ui;max-width:35rem;margin:4rem auto;padding:1rem}form{display:grid;gap:1rem}input,button{font:inherit;padding:.75rem}button{background:#c8e337;color:#080908}</style>
 <img src="${logoUrl}" width="58" height="58" alt="LastCart">
 <h1>Reset your password</h1>
-<form><label>New password <input type="password" name="password" autocomplete="new-password" minlength="10" maxlength="128" required></label><button>Save password</button></form>
+<form><label>New password <input type="password" name="password" autocomplete="new-password" minlength="8" maxlength="128" required></label><button>Save password</button></form>
 <p role="status" aria-live="polite"></p>
 <script>
 const token = new URLSearchParams(location.search).get('token')

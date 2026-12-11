@@ -1,7 +1,7 @@
 const normalize = value => String(value ?? '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
 
 export async function locateShopAddress(address, env, fetcher = fetch) {
-  const query = [address.shopNumber, address.street, address.area, address.city, address.state, address.pin, 'India'].filter(Boolean).join(', ')
+  const query = [address.shopNumber, address.street, address.area, address.city, address.district, address.state, address.pin, 'India'].filter(Boolean).join(', ')
   const endpoint = (env.GEOCODER_URL || 'https://photon.komoot.io').replace(/\/$/, '')
   const params = new URLSearchParams({ q: query, limit: '5', lang: 'en' })
   try {

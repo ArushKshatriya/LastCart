@@ -28,3 +28,6 @@
 - [x] Add listing descriptions, notes, public shop contact opt-in, expiry countdowns, rounded discount validation, and a sold-out action.
 
 - [x] Show merchant listing balances and Pro, with shopper reports, automatic hiding at two verified reports of the same type, and queued moderation emails.
+
+- [x] Add native shop registration and a shopkeeper dashboard for listing products, inventory, billing balances, and pickup codes. Browser security challenges still use the merchant portal.
+- [ ] Verify the native shopkeeper dashboard on a physical device, including Google sign-in in an installed Android build.

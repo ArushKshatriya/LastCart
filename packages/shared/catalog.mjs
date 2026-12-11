@@ -1,5 +1,5 @@
 export const localities = ['Thane West', 'Mumbai', 'Navi Mumbai']
-export const categories = ['All', 'Bakery', 'Produce', 'Dairy', 'Pantry']
+export const categories = ['All', 'Bakery', 'Produce', 'Dairy', 'Pantry', 'Other']
 
 export function savingsPercent(deal) {
   return Math.ceil(100 * (deal.originalPaise - deal.pricePaise) / deal.originalPaise)
@@ -33,3 +33,15 @@ export function changeQuantity(cart, deal, delta) {
   else next[deal.id] = quantity
   return next
 }
+
+export const indiaStatesAndTerritories = [
+  'Andaman and Nicobar Islands', 'Andhra Pradesh', 'Arunachal Pradesh', 'Assam', 'Bihar',
+  'Chandigarh', 'Chhattisgarh', 'Dadra and Nagar Haveli and Daman and Diu', 'Delhi',
+  'Goa', 'Gujarat', 'Haryana', 'Himachal Pradesh', 'Jammu and Kashmir', 'Jharkhand',
+  'Karnataka', 'Kerala', 'Ladakh', 'Lakshadweep', 'Madhya Pradesh', 'Maharashtra',
+  'Manipur', 'Meghalaya', 'Mizoram', 'Nagaland', 'Odisha', 'Puducherry', 'Punjab',
+  'Rajasthan', 'Sikkim', 'Tamil Nadu', 'Telangana', 'Tripura', 'Uttar Pradesh',
+  'Uttarakhand', 'West Bengal',
+]
+
+export { indiaDistrictsByState } from './india-districts.mjs'

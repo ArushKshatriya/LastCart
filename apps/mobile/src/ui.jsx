@@ -130,7 +130,7 @@ export function ProductCard({ deal, onOpen, onReport, index }) {
   )
 }
 
-export function Sheet({ title, children, close }) {
+export function Sheet({ title, children, close, backLabel }) {
   const color = useTheme()
   const styles = getStyles(color)
   const translate = useSharedValue(550)
@@ -159,8 +159,9 @@ export function Sheet({ title, children, close }) {
               <View style={styles.handle} />
               <View style={styles.priceRow}>
                 <Label display size={35} style={{ flex: 1 }}>{title}</Label>
-                <Pressable onPress={close} accessibilityRole="button" accessibilityLabel="Close" style={styles.close}>
-                  <X size={20} color={color.text} />
+                <Pressable onPress={close} accessibilityRole="button" accessibilityLabel={backLabel || "Close"}
+                  style={[styles.close, backLabel && { width: "auto", paddingHorizontal: 12 }]}>
+                  {backLabel ? <Label bold>‹ Back</Label> : <X size={20} color={color.text} />}
                 </Pressable>
               </View>
             </View>

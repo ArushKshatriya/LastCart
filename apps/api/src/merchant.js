@@ -2,11 +2,11 @@ import { z } from 'zod'
 
 export const listingSchema = z.object({
   name: z.string().trim().min(2).max(90),
-  brand: z.string().trim().min(1).max(60).optional(),
-  description: z.string().trim().min(1).max(420),
+  brand: z.string().trim().min(1).max(60),
+  description: z.string().trim().max(420).default(''),
   notes: z.string().trim().max(220).default(''),
   showContact: z.boolean().default(false),
-  category: z.enum(['Bakery', 'Produce', 'Dairy', 'Pantry']),
+  category: z.enum(['Bakery', 'Produce', 'Dairy', 'Pantry', 'Other']),
   pricePaise: z.number().int().min(1).max(1_000_000),
   originalPaise: z.number().int().min(1).max(1_000_000),
   stock: z.number().int().min(1).max(9999),
@@ -15,7 +15,7 @@ export const listingSchema = z.object({
   pickupUntil: z.number().int().positive(),
 }).refine(item => item.originalPaise >= item.pricePaise && item.dateAt >= item.pickupUntil)
 
-const artwork = { Bakery: 'bread', Produce: 'leaf', Dairy: 'milk', Pantry: 'pasta' }
+const artwork = { Bakery: 'bread', Produce: 'leaf', Dairy: 'milk', Pantry: 'pasta', Other: 'bread' }
 
 function listingArt({ name, category }) {
   if (category === 'Bakery' && /croissant/i.test(name)) return 'croissant'
@@ -26,7 +26,7 @@ function listingArt({ name, category }) {
 export async function createBatch(db, shop, input) {
   const productId = crypto.randomUUID()
   const batchId = crypto.randomUUID()
-  const brand = input.brand ?? shop.name.slice(0, 60)
+  const brand = input.brand
   await db.batch([
     db.prepare('INSERT INTO products VALUES(?,?,?,?,?)')
       .bind(productId, input.name, brand, input.category, listingArt(input)),

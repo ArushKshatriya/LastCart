@@ -2,15 +2,17 @@ import { createContext, createElement, useContext } from 'react'
 import { useColorScheme } from 'react-native'
 import { useShop } from './state'
 
+const inputColors = { fill: '#FFFFFF', text: '#191D12', hint: '#535B49', accent: '#486000' }
+
 const palettes = {
   dark: {
-    mode: 'dark',
+    mode: 'dark', input: inputColors,
     background: '#080908', acid: '#C8E337', text: '#F2F1E8', orange: '#FF6742',
     panel: '#151711', buttonFill: '#2A3020', line: '#363A2E', muted: '#AAAE9F',
     accentSurface: '#303906', campaign: '#10120D', dangerSurface: '#350D06',
   },
   light: {
-    mode: 'light',
+    mode: 'light', input: inputColors,
     background: '#F7F8F1', acid: '#486000', text: '#191D12', orange: '#A8311C',
     panel: '#FFFFFF', buttonFill: '#E4EAD8', line: '#D6DBCA', muted: '#535B49',
     accentSurface: '#EAF1CC', campaign: '#F0F4E3', dangerSurface: '#FCEAE5',

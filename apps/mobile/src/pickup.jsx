@@ -12,7 +12,7 @@ const deadline = time => new Intl.DateTimeFormat('en-IN', {
   timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short',
 }).format(new Date(time))
 
-export function OrderSheet({ order, close }) {
+export function OrderSheet({ order, close, backLabel }) {
   const color = useTheme()
   const client = useQueryClient()
   const cancel = useMutation({
@@ -24,7 +24,7 @@ export function OrderSheet({ order, close }) {
     },
   })
   return (
-    <Sheet title="YOUR PICKUP" close={close}>
+    <Sheet title="YOUR PICKUP" close={close} backLabel={backLabel}>
       <Label tone={color.acid} bold>{order.status.toUpperCase()}</Label>
       {order.items.map(item => <Label key={item.batchId}>{item.quantity} × {item.name}</Label>)}
       <Label bold>{money(order.totalPaise)} · Pay at pickup</Label>
@@ -110,8 +110,8 @@ export function ReportListing({ batchId, close }) {
       onPress={() => { setReason(value); setDetails(''); report.reset() }}>{title}</Button>)}
     {needsComment && <TextInput accessibilityLabel={reason === 'listing_inaccurate' ? 'What exactly was listed wrong?' : 'What happened?'}
       placeholder={reason === 'listing_inaccurate' ? 'What exactly was listed wrong?' : 'What happened?'}
-      placeholderTextColor={color.muted} value={details} onChangeText={setDetails} maxLength={500} multiline
-      style={{ minHeight: 72, padding: 12, color: color.text, backgroundColor: color.background, textAlignVertical: 'top' }} />}
+      placeholderTextColor={color.input.hint} underlineColorAndroid="transparent" value={details} onChangeText={setDetails} maxLength={500} multiline
+      style={{ minHeight: 72, padding: 14, borderRadius: 14, color: color.input.text, backgroundColor: color.input.fill, textAlignVertical: 'top' }} />}
     {report.error?.message === 'verified_account_required' || report.error?.status === 401
       ? <Button onPress={() => { close(); router.push({ pathname: '/welcome', params: { role: 'customer', mode: 'login' } }) }}>Sign in to send a report</Button>
       : report.isError ? <Label tone={color.orange}>Report could not be sent. Try again.</Label> : null}

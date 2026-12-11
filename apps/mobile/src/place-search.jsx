@@ -50,12 +50,12 @@ export function PlaceSearch() {
   }
   return <View style={styles.container}>
     <View style={styles.field}>
-      <Search size={18} color={color.muted} />
+      <Search size={18} color={color.input.hint} />
       <TextInput accessibilityLabel="Search for a street or address" style={styles.input}
         value={query} onChangeText={setQuery} autoCorrect={false} maxLength={120}
-        placeholder="Search street, address, or place" placeholderTextColor={color.muted} />
+        placeholder="Search street, address, or place" placeholderTextColor={color.input.hint} underlineColorAndroid="transparent" />
       {query ? <Pressable accessibilityRole="button" accessibilityLabel="Clear search" onPress={() => setQuery('')} style={styles.clear}>
-        <X size={17} color={color.muted} />
+        <X size={17} color={color.input.hint} />
       </Pressable> : null}
     </View>
     {ready && <View style={styles.results}>
@@ -83,8 +83,8 @@ export function PlaceSearch() {
 
 const getStyles = themedStyles(color => StyleSheet.create({
   container: { gap: 8, marginBottom: 12 },
-  field: { flexDirection: 'row', alignItems: 'center', gap: 9, borderWidth: 1, borderRadius: 10, borderColor: color.line, backgroundColor: color.panel, paddingLeft: 12, minHeight: 46 },
-  input: { color: color.text, flex: 1, fontFamily: fonts.body, minHeight: 44, paddingRight: 8 },
+  field: { flexDirection: 'row', alignItems: 'center', gap: 9, borderRadius: 14, backgroundColor: color.input.fill, paddingLeft: 12, minHeight: 46 },
+  input: { color: color.input.text, flex: 1, fontFamily: fonts.body, minHeight: 44, paddingRight: 8 },
   clear: { width: 42, height: 44, alignItems: 'center', justifyContent: 'center' },
   selection: { flexDirection: 'row', alignItems: 'center', gap: 7 },
   results: { borderWidth: 1, borderRadius: 10, borderColor: color.line, backgroundColor: color.panel },
