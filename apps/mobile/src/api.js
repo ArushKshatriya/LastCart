@@ -1,14 +1,13 @@
+import { apiOrigin as origin } from './api-origin'
 import * as SecureStore from 'expo-secure-store'
 import { findDeals } from '@lastcart/shared'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { deals } from './demo'
 import { googleAuth } from './google-auth'
 
-const origin = process.env.EXPO_PUBLIC_API_URL?.replace(/\/$/, '')
 export const connected = Boolean(origin)
 
 async function call(path, { token, cookie, key, shopId, body, method = 'GET', signal, includeToken = false } = {}) {
-  if (!origin) throw new Error('api_not_configured')
   const response = await fetch(origin + path, {
     method,
     credentials: 'omit',

@@ -5,9 +5,11 @@ export function authSettings(env) {
     if (url.protocol === 'https:' || url.protocol === 'http:') origin = url.origin
   } catch {}
   const configured = Boolean(origin && typeof env.BETTER_AUTH_SECRET === 'string' && env.BETTER_AUTH_SECRET.length >= 32)
-  const email = Boolean(configured && env.RESEND_API_KEY && env.AUTH_EMAIL_FROM)
+  const emailProvider = env.BREVO_API_KEY && env.BREVO_SENDER_EMAIL ? 'brevo'
+    : env.RESEND_API_KEY && env.AUTH_EMAIL_FROM ? 'resend' : null
+  const email = Boolean(configured && emailProvider)
   const google = Boolean(configured && origin.startsWith('https:') && env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET)
-  return { origin, email, google, accounts: email || google }
+  return { origin, email, emailProvider, google, accounts: email || google }
 }
 
 export function accountRequestHeaders(request, origin) {

@@ -1,3 +1,4 @@
+import { apiOrigin } from './api-origin'
 import { categories } from '@lastcart/shared'
 import { useQuery } from '@tanstack/react-query'
 import * as Location from 'expo-location'
@@ -372,7 +373,7 @@ export function Profile() {
             <ProfileRow Icon={SlidersHorizontal} divided subtitle={appearanceLabels[appearance]}
               onPress={() => setSheet('appearance')}>Preferences</ProfileRow>
             <ProfileRow Icon={List} divided onPress={() => {
-              const origin = process.env.EXPO_PUBLIC_API_URL || 'https://lastcart.arush-kshatriya.workers.dev'
+              const origin = apiOrigin
               void Linking.openURL(origin.replace(/\/$/, '') + '/terms').catch(() => {})
             }}>Marketplace terms</ProfileRow>
           </ProfileCard>

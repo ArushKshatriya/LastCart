@@ -1,10 +1,10 @@
+import { apiOrigin } from './api-origin'
 import { useMemo, useState } from 'react'
 import { Linking, Platform, View } from 'react-native'
 import { Label, Button } from './ui'
 import { useTheme } from './theme'
 
-const baseUrl = process.env.EXPO_PUBLIC_API_URL || 'https://lastcart.arush-kshatriya.workers.dev'
-const mapOrigin = new URL(baseUrl).origin
+const mapOrigin = apiOrigin
 
 function mapDocument(center, radius, shops, showPosition) {
   const pins = shops.map(({ id, name, latitude, longitude }) => [id, name, longitude, latitude])

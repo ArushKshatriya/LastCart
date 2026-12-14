@@ -1,3 +1,4 @@
+import { apiOrigin } from '../../src/api-origin'
 import { Compass, Heart, Map, User } from '../../src/icons'
 import { Redirect, Tabs } from 'expo-router'
 import { useEntryRole, useShop } from '../../src/state'
@@ -7,7 +8,7 @@ import { SafeAreaView } from 'react-native-safe-area-context'
 import { Button, Label } from '../../src/ui'
 
 const termsVersion = '2026-12-09'
-const termsUrl = (process.env.EXPO_PUBLIC_API_URL || 'https://lastcart.arush-kshatriya.workers.dev').replace(/\/$/, '') + '/terms'
+const termsUrl = apiOrigin + '/terms'
 
 const tabs = [
   ['index', 'Explore', Compass], ['radar', 'Radar', Map], ['saved', 'Saved', Heart],

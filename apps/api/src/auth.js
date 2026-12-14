@@ -30,7 +30,21 @@ const verification = sqliteTable('auth_verification', {
 })
 const schema = { user, session, account, verification }
 
-async function email(env, address, subject, url) {
+async function email(env, provider, address, subject, url) {
+  if (provider === 'brevo') {
+    const response = await fetch('https://api.brevo.com/v3/smtp/email', {
+      method: 'POST',
+      headers: { 'api-key': env.BREVO_API_KEY, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sender: { name: 'LastCart', email: env.BREVO_SENDER_EMAIL },
+        to: [{ email: address }],
+        subject,
+        textContent: url,
+      }),
+    })
+    if (!response.ok) throw new Error('auth_email_delivery_failed')
+    return
+  }
   const response = await fetch('https://api.resend.com/emails', {
     method: 'POST',
     headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
@@ -57,12 +71,12 @@ export function makeAuth(env) {
         const link = new URL('/account/reset', env.BETTER_AUTH_URL)
         const token = new URL(url).searchParams.get('token') || new URL(url).pathname.split('/').at(-1)
         link.searchParams.set('token', token)
-        return email(env, target.email, 'Reset your LastCart password', link.href)
+        return email(env, settings.emailProvider, target.email, 'Reset your LastCart password', link.href)
       },
     },
     emailVerification: {
       sendOnSignUp: true,
-      sendVerificationEmail: ({ user: target, url }) => email(env, target.email, 'Verify your LastCart email', url),
+      sendVerificationEmail: ({ user: target, url }) => email(env, settings.emailProvider, target.email, 'Verify your LastCart email', url),
     },
     user: { deleteUser: { enabled: true } },
     plugins: [expo(), bearer({ requireSignature: true })],

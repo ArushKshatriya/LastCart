@@ -109,8 +109,15 @@ test('merchant review publishes a searchable batch and recall cancels outstandin
   }
   const path = '/v1/merchant/batches'
   assert.equal((await request(path, { method: 'POST', payload })).status, 401)
+  const analyticsPath = '/v1/merchant/analytics'
+  assert.equal((await request(analyticsPath)).status, 401)
+  const analytics = async () => (await request(analyticsPath, { token: merchantKey })).body
+  const before = await analytics()
   const batch = await request(path, { method: 'POST', payload, token: merchantKey })
   assert.equal(batch.status, 201)
+  const pending = await analytics()
+  assert.equal(pending.totalListings, before.totalListings + 1)
+  assert.equal(pending.pendingListings, before.pendingListings + 1)
   const browse = '/v1/deals?locality=Thane%20West&q=sesame'
   assert.equal((await request(browse)).body.items.length, 0)
   const operator = 'verified-operator-key-long-enough-for-tests'
@@ -118,6 +125,9 @@ test('merchant review publishes a searchable batch and recall cancels outstandin
     method: 'POST', token: operator, payload: { decision: 'approved' }, overrides: { OPERATOR_KEY: operator },
   })
   assert.equal(review.status, 200)
+  const live = await analytics()
+  assert.equal(live.liveListings, before.liveListings + 1)
+  assert.equal(live.liveUnits, before.liveUnits + payload.stock)
   const [published] = (await request(browse)).body.items
   assert.equal(published.id, batch.body.id)
   assert.equal(published.description, 'Freshly baked')
@@ -213,7 +223,7 @@ test('each sign-in method is advertised only when its server configuration is re
   assert.equal(local.body.googleAuth, false)
 })
 
-test('configured Google login initializes OAuth without granting an app session', async t => {
+test('Google OAuth grants a session only after the provider callback', async t => {
   const { DB } = await fixture(t)
   const host = 'https://lastcart.example.test'
   const env = {
@@ -236,58 +246,117 @@ test('configured Google login initializes OAuth without granting an app session'
   assert.ok(url.searchParams.get('state')?.length)
   assert.ok(url.searchParams.get('code_challenge')?.length)
   assert.equal(response.headers.get('set-auth-token'), null)
-})
 
-test('email sign-up requires verification and yields a signed bearer session after sign-in', async t => {
-  const { DB } = await fixture(t)
-  const host = 'https://lastcart.example.test'
-  const env = {
-    DB,
-    BETTER_AUTH_URL: host,
-    BETTER_AUTH_SECRET: 'local-test-auth-secret-not-for-production',
-    RESEND_API_KEY: 'local-fake-mail-key',
-    AUTH_EMAIL_FROM: 'help@example.test',
-  }
-  let verification
-  t.mock.method(globalThis, 'fetch', async (url, options) => {
-    assert.equal(String(url), 'https://api.resend.com/emails')
-    verification = JSON.parse(options.body).text
-    return Response.json({ id: 'test-message' })
+  const claims = Buffer.from(JSON.stringify({
+    sub: 'mock-google-user', email: 'google@example.test', email_verified: true, name: 'Google Test User',
+  })).toString('base64url')
+  const header = Buffer.from('{"alg":"RS256","typ":"JWT"}').toString('base64url')
+  t.mock.method(globalThis, 'fetch', async input => {
+    assert.equal(String(input instanceof Request ? input.url : input), 'https://oauth2.googleapis.com/token')
+    return Response.json({ access_token: 'mock-google-access', id_token: `${header}.${claims}.dGVzdA` })
   })
-  const post = (path, body) => app.request(host + path, {
-    method: 'POST',
-    headers: { Origin: host, 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  }, env)
-  const login = { email: 'sample@example.test', password: 'sample8!' }
-  const signup = await post('/api/auth/sign-up/email', { ...login, name: 'Sample User', callbackURL: host + '/account/verified' })
-  assert.equal(signup.status, 200)
-  assert.equal((await post('/api/auth/sign-in/email', login)).status, 403)
-  assert.equal(new URL(verification).origin, host)
-  const verified = await app.request(verification, {}, env)
-  assert.equal(verified.status, 302)
-  const signedIn = await post('/api/auth/sign-in/email', login)
-  assert.equal(signedIn.status, 200, await signedIn.clone().text())
-  const token = signedIn.headers.get('set-auth-token')
-  assert.ok(token?.includes('.'))
+  const callback = new URL(url.searchParams.get('redirect_uri'))
+  callback.searchParams.set('state', url.searchParams.get('state'))
+  callback.searchParams.set('code', 'mock-google-code')
+  const cookies = response.headers.getSetCookie().map(value => value.split(';')[0]).join('; ')
+  const finished = await app.request(callback.href, { headers: { Cookie: cookies } }, env)
+  assert.equal(new URL(finished.headers.get('location'), host).pathname, '/merchant')
+  const sessionCookie = finished.headers.getSetCookie().find(value => value.includes('session_token='))?.split(';')[0]
+  assert.ok(sessionCookie)
   const profile = await app.request(host + '/v1/customer/account', {
-    headers: { Authorization: `Bearer ${token}` },
+    headers: { Cookie: sessionCookie, 'X-LastCart-Session': '1' },
   }, env)
   assert.equal(profile.status, 200)
-  assert.equal((await profile.json()).email, login.email)
-  const sessionCookie = signedIn.headers.getSetCookie().find(value => value.includes('session_token=')).split(';')[0]
-  const cookieHeaders = { Cookie: sessionCookie, 'X-LastCart-Session': '1' }
-  assert.equal((await app.request(host + '/v1/customer/account', { headers: cookieHeaders }, env)).status, 200)
-  assert.equal((await app.request(host + '/v1/customer/account', {
-    headers: { ...cookieHeaders, Origin: 'https://other.example.test' },
-  }, env)).status, 401)
-  assert.equal((await app.request(host + '/v1/customer/account', {
-    headers: { Cookie: sessionCookie },
-  }, env)).status, 401)
-  assert.equal((await app.request(host + '/v1/customer/account', {
-    headers: { Authorization: `Bearer ${token.split('.')[0]}` },
-  }, env)).status, 401)
+  assert.equal((await profile.json()).email, 'google@example.test')
 })
+
+for (const provider of ['resend', 'brevo']) {
+  test(`email account lifecycle via ${provider}`, async t => {
+    const { DB } = await fixture(t)
+    const host = 'https://lastcart.example.test'
+    const env = {
+      DB,
+      BETTER_AUTH_URL: host,
+      BETTER_AUTH_SECRET: 'local-test-auth-secret-not-for-production',
+      RESEND_API_KEY: 'local-fake-mail-key',
+      AUTH_EMAIL_FROM: 'help@example.test',
+      ...(provider === 'brevo' && { BREVO_API_KEY: 'test-brevo-key', BREVO_SENDER_EMAIL: 'sender@example.test' }),
+    }
+    let verification
+    t.mock.method(globalThis, 'fetch', async (url, options) => {
+      const message = JSON.parse(options.body)
+      if (provider === 'brevo') {
+        assert.equal(String(url), 'https://api.brevo.com/v3/smtp/email')
+        assert.equal(options.headers['api-key'], env.BREVO_API_KEY)
+        assert.deepEqual(message.sender, { name: 'LastCart', email: env.BREVO_SENDER_EMAIL })
+        assert.deepEqual(message.to, [{ email: login.email }])
+        verification = message.textContent
+      } else {
+        assert.equal(String(url), 'https://api.resend.com/emails')
+        assert.deepEqual(message.to, [login.email])
+        verification = message.text
+      }
+      return Response.json({ id: 'test-message' })
+    })
+    const post = (path, body, extraHeaders = {}) => app.request(host + path, {
+      method: 'POST',
+      headers: { Origin: host, 'Content-Type': 'application/json', ...extraHeaders },
+      body: JSON.stringify(body),
+    }, env)
+    const login = { email: 'sample@example.test', password: 'sample8!' }
+    const signup = await post('/api/auth/sign-up/email', { ...login, name: 'Sample User', callbackURL: host + '/account/verified' })
+    assert.equal(signup.status, 200)
+    assert.equal((await post('/api/auth/sign-in/email', login)).status, 403)
+    assert.equal(new URL(verification).origin, host)
+    const verified = await app.request(verification, {}, env)
+    assert.equal(verified.status, 302)
+    const signedIn = await post('/api/auth/sign-in/email', login)
+    assert.equal(signedIn.status, 200, await signedIn.clone().text())
+    const token = signedIn.headers.get('set-auth-token')
+    assert.ok(token?.includes('.'))
+    const profile = await app.request(host + '/v1/customer/account', {
+      headers: { Authorization: `Bearer ${token}` },
+    }, env)
+    assert.equal(profile.status, 200)
+    assert.equal((await profile.json()).email, login.email)
+    const sessionCookie = signedIn.headers.getSetCookie().find(value => value.includes('session_token=')).split(';')[0]
+    const cookieHeaders = { Cookie: sessionCookie, 'X-LastCart-Session': '1' }
+    assert.equal((await app.request(host + '/v1/customer/account', { headers: cookieHeaders }, env)).status, 200)
+    assert.equal((await app.request(host + '/v1/customer/account', {
+      headers: { ...cookieHeaders, Origin: 'https://other.example.test' },
+    }, env)).status, 401)
+    assert.equal((await app.request(host + '/v1/customer/account', {
+      headers: { Cookie: sessionCookie },
+    }, env)).status, 401)
+    assert.equal((await app.request(host + '/v1/customer/account', {
+      headers: { Authorization: `Bearer ${token.split('.')[0]}` },
+    }, env)).status, 401)
+
+    verification = undefined
+    const resetPage = host + '/account/reset'
+    assert.equal((await post('/api/auth/request-password-reset', { email: login.email, redirectTo: resetPage })).status, 200)
+    const resetLink = new URL(verification)
+    assert.equal(resetLink.origin + resetLink.pathname, resetPage)
+    const resetToken = resetLink.searchParams.get('token')
+    assert.ok(resetToken)
+    const updated = { ...login, password: 'newpass!' }
+    const reset = { token: resetToken, newPassword: updated.password }
+    assert.equal((await post('/api/auth/reset-password', reset)).status, 200)
+    assert.equal((await post('/api/auth/reset-password', reset)).status, 400)
+    const account = bearer => app.request(host + '/v1/customer/account', {
+      headers: { Authorization: `Bearer ${bearer}` },
+    }, env)
+    assert.equal((await account(token)).status, 401)
+    assert.equal((await post('/api/auth/sign-in/email', login)).status, 401)
+    const newSession = await post('/api/auth/sign-in/email', updated)
+    assert.equal(newSession.status, 200)
+    const newToken = newSession.headers.get('set-auth-token')
+    assert.ok(newToken)
+    assert.equal((await account(newToken)).status, 200)
+    assert.equal((await post('/api/auth/sign-out', {}, { Authorization: `Bearer ${newToken}` })).status, 200)
+    assert.equal((await account(newToken)).status, 401)
+  })
+}
 
 test('public checkout rejects unpaid reservations without changing inventory', async t => {
   const { request, guest, stock } = await fixture(t)
@@ -369,6 +438,10 @@ test('dangerous listings consume no credit and the fourth listing requires a pla
   assert.equal(blocked.status, 422)
   const results = await Promise.all(Array.from({ length: 4 }, () => submit({ ...payload, pricePaise: 1719 })))
   assert.deepEqual(results.map(result => result.status).sort(), [201, 201, 201, 402])
+  const balance = (await request('/v1/merchant/billing', { token: merchantKey })).body
+  assert.equal(balance.freeRemaining, 0)
+  assert.equal(balance.checkoutAvailable, false)
+  assert.equal(balance.upiNumber, '9969701706')
   const operator = 'verified-operator-key-long-enough-for-tests'
   const grant = () => request('/v1/operator/merchant-billing/grant', {
     method: 'POST', token: operator, payload: { shopId, reference: 'test-payment-1', plan: 'item' },
