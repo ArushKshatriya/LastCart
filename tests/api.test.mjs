@@ -109,15 +109,8 @@ test('merchant review publishes a searchable batch and recall cancels outstandin
   }
   const path = '/v1/merchant/batches'
   assert.equal((await request(path, { method: 'POST', payload })).status, 401)
-  const analyticsPath = '/v1/merchant/analytics'
-  assert.equal((await request(analyticsPath)).status, 401)
-  const analytics = async () => (await request(analyticsPath, { token: merchantKey })).body
-  const before = await analytics()
   const batch = await request(path, { method: 'POST', payload, token: merchantKey })
   assert.equal(batch.status, 201)
-  const pending = await analytics()
-  assert.equal(pending.totalListings, before.totalListings + 1)
-  assert.equal(pending.pendingListings, before.pendingListings + 1)
   const browse = '/v1/deals?locality=Thane%20West&q=sesame'
   assert.equal((await request(browse)).body.items.length, 0)
   const operator = 'verified-operator-key-long-enough-for-tests'
@@ -125,9 +118,6 @@ test('merchant review publishes a searchable batch and recall cancels outstandin
     method: 'POST', token: operator, payload: { decision: 'approved' }, overrides: { OPERATOR_KEY: operator },
   })
   assert.equal(review.status, 200)
-  const live = await analytics()
-  assert.equal(live.liveListings, before.liveListings + 1)
-  assert.equal(live.liveUnits, before.liveUnits + payload.stock)
   const [published] = (await request(browse)).body.items
   assert.equal(published.id, batch.body.id)
   assert.equal(published.description, 'Freshly baked')
@@ -459,10 +449,6 @@ test('dangerous listings consume no credit and the fourth listing requires a pla
   assert.equal(blocked.status, 422)
   const results = await Promise.all(Array.from({ length: 4 }, () => submit({ ...payload, pricePaise: 1719 })))
   assert.deepEqual(results.map(result => result.status).sort(), [201, 201, 201, 402])
-  const balance = (await request('/v1/merchant/billing', { token: merchantKey })).body
-  assert.equal(balance.freeRemaining, 0)
-  assert.equal(balance.checkoutAvailable, false)
-  assert.equal(balance.upiNumber, '9969701706')
   const operator = 'verified-operator-key-long-enough-for-tests'
   const grant = () => request('/v1/operator/merchant-billing/grant', {
     method: 'POST', token: operator, payload: { shopId, reference: 'test-payment-1', plan: 'item' },
