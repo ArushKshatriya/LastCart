@@ -130,7 +130,7 @@ export function Welcome() {
       if (action === 'google') return signInWithGoogle()
       if (action === 'register') return signUp(address, password, name.trim())
       if (action === 'reset') return sendReset(address)
-      if (action === 'verify') return resendVerification(address)
+      if (action === 'verify') return resendVerification(address, password)
       return signIn(address, password)
     },
     onSuccess: (result, action) => {
@@ -175,7 +175,8 @@ export function Welcome() {
   const googleEnabled = Boolean(features.data?.googleAuth)
   const passwordForm = mode === 'login' || mode === 'register'
   const validEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())
-  const validForm = validEmail && (!passwordForm || password.length >= (mode === 'register' ? 8 : 1))
+  const needsPassword = passwordForm || (mode === 'verify' && features.data?.firebaseEmailAuth)
+  const validForm = validEmail && (!needsPassword || password.length >= (mode === 'register' ? 8 : 1))
     && (mode !== 'register' || name.trim().length >= 2)
 
   return (
@@ -206,7 +207,7 @@ export function Welcome() {
       {emailEnabled && <View style={styles.form}>
         {mode === 'register' && <EntryField label="Name" value={name} onChangeText={setName} autoComplete="name" maxLength={80} />}
         <EntryField label="Email" value={email} onChangeText={setEmail} keyboardType="email-address" autoCapitalize="none" autoCorrect={false} autoComplete="email" maxLength={254} />
-        {passwordForm && <>
+        {needsPassword && <>
           <EntryField label="Password" value={password} onChangeText={setPassword} secureTextEntry={!showPassword} maxLength={128}
             autoCapitalize="none" autoComplete={mode === 'register' ? 'new-password' : 'current-password'} />
           <Pressable accessibilityRole="button" accessibilityLabel={showPassword ? 'Hide password' : 'Show password'}

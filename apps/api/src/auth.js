@@ -1,3 +1,4 @@
+import { firebaseEmail } from './firebase-auth.js'
 import { APIError } from 'better-auth/api'
 import { authEmailPaused, claimEmailAttempt } from './auth-email-budget.js'
 import { expo } from '@better-auth/expo'
@@ -70,7 +71,7 @@ export function makeAuth(env) {
     } : {},
     database: drizzleAdapter(drizzle(env.DB, { schema }), { provider: 'sqlite', schema, transaction: false }),
     emailAndPassword: {
-      enabled: settings.email, requireEmailVerification: true, minPasswordLength: 8, maxPasswordLength: 128,
+      enabled: settings.email && !settings.firebase, requireEmailVerification: true, minPasswordLength: 8, maxPasswordLength: 128,
       revokeSessionsOnPasswordReset: true,
       sendResetPassword: ({ user: target, url }) => {
         const link = new URL('/account/reset', env.BETTER_AUTH_URL)
@@ -79,11 +80,12 @@ export function makeAuth(env) {
         return email(env, settings.emailProvider, target.email, 'Reset your LastCart password', link.href)
       },
     },
-    emailVerification: {
+    emailVerification: settings.firebase ? undefined : {
       sendOnSignUp: true,
       sendVerificationEmail: ({ user: target, url }) => email(env, settings.emailProvider, target.email, 'Verify your LastCart email', url),
     },
+    ...(settings.firebase && { session: { disableSessionRefresh: true } }),
     user: { deleteUser: { enabled: true } },
-    plugins: [expo(), bearer({ requireSignature: true })],
+    plugins: [expo(), bearer({ requireSignature: true }), ...(settings.firebase ? [firebaseEmail(env)] : [])],
   })
 }

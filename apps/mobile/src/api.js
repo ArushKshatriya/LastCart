@@ -192,7 +192,7 @@ export async function signOut() {
 export const sendReset = email => call('/api/auth/request-password-reset', {
   method: 'POST', body: { email, redirectTo: origin + '/account/reset' },
 })
-export const resendVerification = email => call('/api/auth/send-verification-email', { method: 'POST', body: { email, callbackURL: origin + '/account/verified' } })
+export const resendVerification = (email, password) => call('/api/auth/send-verification-email', { method: 'POST', body: { email, password, callbackURL: origin + '/account/verified' } })
 export const merchantUrl = () => origin && origin + '/merchant'
 
 export async function registerDevice(token) {

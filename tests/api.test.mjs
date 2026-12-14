@@ -369,6 +369,62 @@ test('Brevo pauses account email requests after the daily budget is spent', asyn
   }
 })
 
+test('Firebase email requires verification before issuing a LastCart session', async t => {
+  const { DB } = await fixture(t)
+  const host = 'https://lastcart.example.test'
+  const env = { DB, BETTER_AUTH_URL: host, BETTER_AUTH_SECRET: pickupSecret, FIREBASE_WEB_API_KEY: 'test-key' }
+  const email = 'firebase@example.test'
+  let verified = false
+  const sent = []
+  t.mock.method(globalThis, 'fetch', async (url, input) => {
+    const endpoint = new URL(url)
+    assert.equal(endpoint.hostname, 'identitytoolkit.googleapis.com')
+    assert.equal(endpoint.searchParams.get('key'), 'test-key')
+    const fields = JSON.parse(input.body)
+    switch (endpoint.pathname.split(':')[1]) {
+      case 'signUp':
+      case 'signInWithPassword':
+        assert.equal(fields.email, email)
+        return Response.json({ idToken: 'firebase-id-token' })
+      case 'update':
+      case 'delete':
+        return Response.json({})
+      case 'sendOobCode':
+        sent.push(fields)
+        return Response.json({})
+      case 'lookup':
+        assert.equal(fields.idToken, 'firebase-id-token')
+        return Response.json({ users: [{ localId: 'firebase-test-uid', email, emailVerified: verified }] })
+      default:
+        throw new Error('Unexpected Firebase endpoint')
+    }
+  })
+  const post = (path, body, token) => app.request(host + '/api/auth/' + path, {
+    method: 'POST',
+    headers: { Origin: host, 'Content-Type': 'application/json', ...(token && { Authorization: 'Bearer ' + token }) },
+    body: JSON.stringify(body),
+  }, env)
+  const credentials = { email, password: 'firebase123' }
+  const signup = await post('sign-up/email', { ...credentials, name: 'Firebase Test' })
+  assert.equal(signup.status, 200, await signup.clone().text())
+  const blocked = await post('sign-in/email', credentials)
+  assert.equal(blocked.status, 403)
+  assert.equal((await blocked.json()).code, 'EMAIL_NOT_VERIFIED')
+  assert.equal((await post('send-verification-email', credentials)).status, 200)
+  assert.equal((await post('request-password-reset', { email })).status, 200)
+  assert.deepEqual(sent.map(item => item.requestType), ['VERIFY_EMAIL', 'VERIFY_EMAIL', 'PASSWORD_RESET'])
+  assert.equal(sent[2].email, email)
+  verified = true
+  const loggedIn = await post('sign-in/email', credentials)
+  assert.equal(loggedIn.status, 200, await loggedIn.clone().text())
+  const token = loggedIn.headers.get('set-auth-token')
+  assert.ok(token)
+  const account = () => app.request(host + '/v1/customer/account', { headers: { Authorization: 'Bearer ' + token } }, env)
+  assert.equal((await (await account()).json()).email, email)
+  assert.equal((await post('delete-user', { password: credentials.password }, token)).status, 200)
+  assert.equal((await account()).status, 401)
+})
+
 test('public checkout rejects unpaid reservations without changing inventory', async t => {
   const { request, guest, stock } = await fixture(t)
   const token = await guest()

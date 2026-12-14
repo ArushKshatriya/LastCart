@@ -81,6 +81,13 @@ async function accountSession(c) {
   await db(c).prepare('INSERT INTO users VALUES(?,?) ON CONFLICT(id) DO NOTHING').bind(userId, Date.now()).run()
   return { id: userId, email: account.user.email }
 }
+const firebasePaths = new Map([
+  ['/api/auth/sign-up/email', 'sign-up'],
+  ['/api/auth/sign-in/email', 'sign-in'],
+  ['/api/auth/send-verification-email', 'send-verification'],
+  ['/api/auth/request-password-reset', 'request-reset'],
+  ['/api/auth/delete-user', 'delete-user'],
+])
 const emailRequestPaths = new Set([
   '/api/auth/sign-up/email', '/api/auth/send-verification-email', '/api/auth/request-password-reset',
 ])
@@ -93,8 +100,16 @@ app.on(['GET', 'POST'], '/api/auth/*', async c => {
     )
     if (!input.success) return fail(c, 400, 'password_required')
   }
+  const settings = authSettings(c.env)
+  const firebasePath = c.req.method === 'POST' && firebasePaths.get(c.req.path)
+  if (settings.firebase && firebasePath) {
+    const auth = await authFor(c.env)
+    const url = new URL(c.req.url)
+    url.pathname = '/api/auth/firebase/' + firebasePath
+    return auth.handler(new Request(url, c.req.raw))
+  }
   if (c.req.method === 'POST' && emailRequestPaths.has(c.req.path)
-    && authSettings(c.env).emailProvider === 'brevo' && await emailBudgetExhausted(db(c))) {
+    && settings.emailProvider === 'brevo' && await emailBudgetExhausted(db(c))) {
     return fail(c, 503, authEmailPaused)
   }
   const auth = await authFor(c.env)
@@ -111,9 +126,9 @@ app.get('/account/verified', c => {
   return c.html(verifiedPage)
 })
 app.get('/v1/capabilities', c => {
-  const { accounts, email, google } = authSettings(c.env)
+  const { accounts, email, google, firebase } = authSettings(c.env)
   return c.json({
-    accounts, emailAuth: email, googleAuth: google,
+    accounts, emailAuth: email, googleAuth: google, ...(firebase && { firebaseEmailAuth: true }),
     push: c.env.ENABLE_PUSH === '1',
     merchantChallengeSiteKey: c.env.TURNSTILE_SECRET_KEY ? c.env.TURNSTILE_SITE_KEY ?? null : null,
   })
