@@ -25,6 +25,7 @@ export function resetAccountQueries(client) {
 }
 
 function authError(error) {
+  if (error.message === 'AUTH_EMAIL_PAUSED') return 'Account emails are temporarily paused. Please try again tomorrow.'
   if (error.status === 429) return 'Too many attempts. Wait a minute and try again.'
   if (error.message === 'account_not_linked') return 'This email uses another sign-in method. Sign in with that method.'
   if (error.status === 403 || error.message === 'EMAIL_NOT_VERIFIED') return 'Verify your email before signing in. You can resend the link below.'

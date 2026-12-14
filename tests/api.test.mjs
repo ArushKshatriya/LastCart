@@ -19,7 +19,7 @@ async function fixture(t) {
   const directory = await mkdtemp(join(tmpdir(), 'lastcart-tests-'))
   t.after(() => rm(directory, { recursive: true, force: true }))
   const DB = sqliteBinding(join(directory, 'market.sqlite'))
-  await DB.setup('apps/api/migrations/0001_market.sql', 'apps/api/migrations/0002_operations.sql', 'apps/api/migrations/0003_accounts_and_delivery.sql', 'apps/api/migrations/0004_account_cleanup.sql', 'apps/api/migrations/0005_merchant_address.sql', 'apps/api/migrations/0006_merchant_billing.sql', 'apps/api/migrations/0007_listing_details.sql', 'apps/api/migrations/0008_report_moderation.sql', 'apps/api/seed.sql')
+  await DB.setup('apps/api/migrations/0001_market.sql', 'apps/api/migrations/0002_operations.sql', 'apps/api/migrations/0003_accounts_and_delivery.sql', 'apps/api/migrations/0004_account_cleanup.sql', 'apps/api/migrations/0005_merchant_address.sql', 'apps/api/migrations/0006_merchant_billing.sql', 'apps/api/migrations/0007_listing_details.sql', 'apps/api/migrations/0008_report_moderation.sql', 'apps/api/migrations/0009_auth_email_budget.sql', 'apps/api/seed.sql')
   const env = { DB, ALLOW_TEST_RESERVATIONS: '1', PICKUP_SECRET: pickupSecret, MERCHANT_KEY: merchantKey, MERCHANT_SHOP_ID: shopId }
   async function request(path, { method = 'GET', token, key, payload, overrides } = {}) {
     const response = await app.request(path, {
@@ -357,6 +357,27 @@ for (const provider of ['resend', 'brevo']) {
     assert.equal((await account(newToken)).status, 401)
   })
 }
+
+test('Brevo pauses account email requests after the daily budget is spent', async t => {
+  const { DB } = await fixture(t)
+  const host = 'https://lastcart.example.test'
+  const env = {
+    DB, BETTER_AUTH_URL: host, BETTER_AUTH_SECRET: 'local-test-auth-secret-not-for-production',
+    BREVO_API_KEY: 'test-brevo-key', BREVO_SENDER_EMAIL: 'sender@example.test',
+  }
+  const { claimEmailAttempt } = await import('../apps/api/src/auth-email-budget.js')
+  await DB.prepare("INSERT INTO auth_email_budget VALUES (date('now'), 299)").run()
+  const slots = await Promise.all([claimEmailAttempt(DB), claimEmailAttempt(DB)])
+  assert.equal(slots.filter(Boolean).length, 1)
+  for (const path of ['sign-up/email', 'send-verification-email', 'request-password-reset']) {
+    const response = await app.request(host + '/api/auth/' + path, {
+      method: 'POST', headers: { Origin: host, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'sample@example.test' }),
+    }, env)
+    assert.equal(response.status, 503)
+    assert.deepEqual(await response.json(), { error: 'AUTH_EMAIL_PAUSED' })
+  }
+})
 
 test('public checkout rejects unpaid reservations without changing inventory', async t => {
   const { request, guest, stock } = await fixture(t)

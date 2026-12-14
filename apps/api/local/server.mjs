@@ -29,6 +29,8 @@ const listingMetadata = await DB.prepare("SELECT name FROM pragma_table_info('ba
 if (!listingMetadata) await DB.setup(file('../migrations/0007_listing_details.sql'))
 const alerts = await DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='moderation_alerts'").first()
 if (!alerts) await DB.setup(file('../migrations/0008_report_moderation.sql'))
+const emailBudget = await DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='auth_email_budget'").first()
+if (!emailBudget) await DB.setup(file('../migrations/0009_auth_email_budget.sql'))
 if (!existing) await DB.setup(file('../seed.sql'))
 
 const pickupSecret = process.env.PICKUP_SECRET

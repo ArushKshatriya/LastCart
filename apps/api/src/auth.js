@@ -1,3 +1,5 @@
+import { APIError } from 'better-auth/api'
+import { authEmailPaused, claimEmailAttempt } from './auth-email-budget.js'
 import { expo } from '@better-auth/expo'
 import { authSettings } from './auth-settings.js'
 import { betterAuth } from 'better-auth'
@@ -32,6 +34,9 @@ const schema = { user, session, account, verification }
 
 async function email(env, provider, address, subject, url) {
   if (provider === 'brevo') {
+    if (!await claimEmailAttempt(env.DB)) {
+      throw new APIError('SERVICE_UNAVAILABLE', { code: authEmailPaused })
+    }
     const response = await fetch('https://api.brevo.com/v3/smtp/email', {
       method: 'POST',
       headers: { 'api-key': env.BREVO_API_KEY, 'Content-Type': 'application/json' },

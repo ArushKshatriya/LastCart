@@ -1,3 +1,4 @@
+import { authEmailPaused, emailBudgetExhausted } from './auth-email-budget.js'
 import { indiaDistrictsByState, indiaStatesAndTerritories } from '@lastcart/shared'
 import { sendModerationAlerts } from './report-alerts.js'
 import { billingOverview, grantPlan } from './billing.js'
@@ -80,6 +81,9 @@ async function accountSession(c) {
   await db(c).prepare('INSERT INTO users VALUES(?,?) ON CONFLICT(id) DO NOTHING').bind(userId, Date.now()).run()
   return { id: userId, email: account.user.email }
 }
+const emailRequestPaths = new Set([
+  '/api/auth/sign-up/email', '/api/auth/send-verification-email', '/api/auth/request-password-reset',
+])
 app.on(['GET', 'POST'], '/api/auth/*', async c => {
   const limited = await limit(c, 'AUTH_LIMIT', clientAddress(c))
   if (limited) return limited
@@ -88,6 +92,10 @@ app.on(['GET', 'POST'], '/api/auth/*', async c => {
       await c.req.raw.clone().json().catch(() => null)
     )
     if (!input.success) return fail(c, 400, 'password_required')
+  }
+  if (c.req.method === 'POST' && emailRequestPaths.has(c.req.path)
+    && authSettings(c.env).emailProvider === 'brevo' && await emailBudgetExhausted(db(c))) {
+    return fail(c, 503, authEmailPaused)
   }
   const auth = await authFor(c.env)
   return auth ? auth.handler(c.req.raw) : fail(c, 503, 'accounts_not_configured')
