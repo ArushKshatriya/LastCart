@@ -16,9 +16,18 @@ export async function getOrder(db, row, secret, now = Date.now()) {
     JOIN batches b ON b.id=i.batch_id JOIN products p ON p.id=b.product_id
     WHERE i.order_id=? ORDER BY i.batch_id
   `).bind(row.id).all()
+  const ratingRow = status === 'collected' ? await db.prepare(
+    'SELECT thumb, tags_json AS tagsJson, created_at AS createdAt FROM order_ratings WHERE order_id=?'
+  ).bind(row.id).first() : null
+  const rating = ratingRow ? {
+    thumb: ratingRow.thumb,
+    tags: (() => { try { return JSON.parse(ratingRow.tagsJson) } catch { return [] } })(),
+    createdAt: ratingRow.createdAt,
+  } : null
   return {
     id: row.id, shopId: row.shop_id, status, expiresAt: row.expires_at, items,
     totalPaise: items.reduce((total, item) => total + item.pricePaise * item.quantity, 0),
+    ...(status === 'collected' ? { rating } : {}),
     ...(status === 'reserved' ? {
       pickupCode: await pickupToken(secret, row.id),
       pickupShortCode: await pickupShortCode(secret, row.id),

@@ -1,4 +1,4 @@
-import { categories } from '@lastcart/shared'
+import { categories, dietaryOptions } from '@lastcart/shared'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import * as Location from 'expo-location'
 import { useLocalSearchParams, useRouter } from 'expo-router'
@@ -17,9 +17,9 @@ import { Hero } from './hero'
 import { useShop } from './state'
 import { PlaceSearch } from './place-search'
 import { accentFill, onAccent, useTheme, themedStyles, fonts } from './theme'
-import { BrandLockup, Button, ContactShop, DirectionsButton, ExpiryCountdown, Label, pickupWindowLabel, ProductCard, ProductImage, Sheet } from './ui'
+import { BrandLockup, Button, ContactShop, DietaryChips, DirectionsButton, ExpiryCountdown, Label, pickupWindowLabel, ProductCard, ProductImage, Sheet, ShopScoreBadge } from './ui'
 
-const defaultFilters = { maxDistance: Infinity, minDiscount: 0, sort: 'nearby', listingKind: undefined }
+const defaultFilters = { maxDistance: Infinity, minDiscount: 0, sort: 'nearby', listingKind: undefined, dietary: [] }
 
 function useFollowShop(shopId) {
   const client = useQueryClient()
@@ -74,6 +74,8 @@ function MarketSheet({ sheet, close, open }) {
       <View style={{ height: 190, overflow: 'hidden' }}><ProductImage deal={deal} /></View>
       {deal.listingKind === 'surprise_bag' && <Label bold size={11} tone={color.acid}>SURPRISE BAG · CURATED SURPLUS ASSORTMENT</Label>}
       <Label>{deal.brand} · {deal.shop} · {deal.locality} · {deal.distance.toFixed(1)} km</Label>
+      <ShopScoreBadge shopRating={deal.shopRating} />
+      <DietaryChips tags={deal.dietary} />
       <View style={styles.row}>
         <Label size={40} display tone={color.acid}>{money(deal.pricePaise)}</Label>
         <Label tone={color.muted} style={styles.strike}>{money(deal.originalPaise)}</Label>
@@ -132,7 +134,17 @@ export function Explore() {
 
   const feed = useDeals(locality, category, debounced, { ...filters, maxDistance: radius }, undefined, place?.coordinates)
   const data = feed.data?.pages.flatMap(page => page.items) ?? []
-  const hasDealFilters = Boolean(debounced.trim()) || category !== 'All' || filters.minDiscount > 0 || Boolean(filters.listingKind)
+  const hasDealFilters = Boolean(debounced.trim()) || category !== 'All' || filters.minDiscount > 0 || Boolean(filters.listingKind) || Boolean(filters.dietary?.length)
+
+  function toggleExploreDietary(tagId) {
+    setFilters(current => {
+      const exists = (current.dietary ?? []).includes(tagId)
+      return {
+        ...current,
+        dietary: exists ? current.dietary.filter(id => id !== tagId) : [...(current.dietary ?? []), tagId],
+      }
+    })
+  }
 
   const header = (
     <View>
@@ -159,6 +171,13 @@ export function Explore() {
         <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled"
           contentContainerStyle={styles.chips}>
           {categories.map(item => <Button key={item} selected={item === category} onPress={() => setCategory(item)}>{item}</Button>)}
+        </ScrollView>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled"
+          contentContainerStyle={styles.chips}>
+          {dietaryOptions.map(option => (
+            <Button key={option.id} selected={(filters.dietary ?? []).includes(option.id)}
+              onPress={() => toggleExploreDietary(option.id)}>{option.label}</Button>
+          ))}
         </ScrollView>
       </View>
     </View>
@@ -397,7 +416,7 @@ export function Radar() {
         </ProfileCard>}
         {(showMap ? (store ? [store] : emptyShops) : shops).map(shop => <ProfileCard key={shop.id}>
           <ProfileRow Icon={ShoppingBag} detail={`${shop.distance.toFixed(1)} km`}
-            subtitle={`${shop.locality} · ${shop.dealCount} active ${shop.dealCount === 1 ? 'deal' : 'deals'}`}
+            subtitle={`${shop.locality} · ${shop.dealCount} active ${shop.dealCount === 1 ? 'deal' : 'deals'}${shop.shopRating?.total ? ` · ★ ${shop.shopRating.scorePercent}% (${shop.shopRating.total})` : ''}`}
             onPress={() => setSelected(store?.id === shop.id ? null : shop.id)}>
             {shop.name}
           </ProfileRow>

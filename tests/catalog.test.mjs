@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { cartTotals, changeQuantity, findDeals, savingsPercent } from '../packages/shared/catalog.mjs'
+import { cartTotals, changeQuantity, findDeals, hasDietaryConflict, savingsPercent } from '../packages/shared/catalog.mjs'
 
 const bread = { id: 'bread', name: 'Sourdough loaf', category: 'Bakery', brand: 'Local Oven',
-  shop: 'The Bakehouse', locality: 'Thane West', distance: 0.4, pricePaise: 4800, originalPaise: 12000, stock: 2 }
-const milk = { ...bread, id: 'milk', name: 'Fresh milk', category: 'Dairy', distance: 0.2, pricePaise: 2500, originalPaise: 4000 }
+  shop: 'The Bakehouse', locality: 'Thane West', distance: 0.4, pricePaise: 4800, originalPaise: 12000, stock: 2,
+  dietary: ['pure_veg', 'eggless', 'gluten'] }
+const milk = { ...bread, id: 'milk', name: 'Fresh milk', category: 'Dairy', distance: 0.2, pricePaise: 2500, originalPaise: 4000,
+  dietary: ['pure_veg', 'jain', 'dairy'] }
 const mumbai = { ...bread, id: 'mumbai', locality: 'Mumbai' }
 const filters = { locality: 'Thane West', category: 'All' }
 
@@ -36,4 +38,13 @@ test('cart caps demo quantities and removes empty lines without mutating the inp
 test('cart calculates subtotal and savings in integer paise', () => {
   assert.deepEqual(cartTotals([{ deal: bread, quantity: 2 }, { deal: milk, quantity: 1 }]),
     { subtotal: 12100, savings: 15900 })
+})
+
+test('dietary filter and conflict checks enforce valid food tags', () => {
+  assert.deepEqual(findDeals([bread, milk], { ...filters, dietary: ['pure_veg', 'jain'] }), [milk])
+  assert.deepEqual(findDeals([bread, milk], { ...filters, dietary: ['pure_veg'] }), [milk, bread])
+  assert.equal(hasDietaryConflict(['pure_veg', 'non_veg']), true)
+  assert.equal(hasDietaryConflict(['vegan', 'dairy']), true)
+  assert.equal(hasDietaryConflict(['eggless', 'contains_egg']), true)
+  assert.equal(hasDietaryConflict(['pure_veg', 'jain', 'contains_nuts']), false)
 })

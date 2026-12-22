@@ -1,4 +1,4 @@
-import { categories, indiaDistrictsByState, indiaStatesAndTerritories, TERMS_VERSION } from '@lastcart/shared'
+import { allergenOptions, categories, dietaryLabels, dietaryOptions, indiaDistrictsByState, indiaStatesAndTerritories, TERMS_VERSION } from '@lastcart/shared'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Redirect, useLocalSearchParams, useRouter } from 'expo-router'
 import { useRef, useState } from 'react'
@@ -326,7 +326,21 @@ function shiftClockForward(ms, now = Date.now()) {
   return parseIstInput(`${tomorrowDate} ${timePart}`)
 }
 
-function listingPayload(fields, category, dateType, showContact = false, listingKind = 'item') {
+function toggleDietaryList(current, id) {
+  if (current.includes(id)) return current.filter(item => item !== id)
+  const exclusive = {
+    pure_veg: ['non_veg'],
+    non_veg: ['pure_veg', 'vegan', 'jain'],
+    vegan: ['non_veg', 'contains_egg', 'dairy'],
+    jain: ['non_veg'],
+    eggless: ['contains_egg'],
+    contains_egg: ['eggless', 'vegan'],
+    dairy: ['vegan'],
+  }[id] ?? []
+  return [...current.filter(item => !exclusive.includes(item)), id]
+}
+
+function listingPayload(fields, category, dateType, showContact = false, listingKind = 'item', dietary = []) {
   const priceFormat = /^\d+(?:\.\d{1,2})?$/
   const dateAt = parseIstInput(fields.dateAt)
   const pickupUntil = parseIstInput(fields.pickupUntil)
@@ -343,6 +357,7 @@ function listingPayload(fields, category, dateType, showContact = false, listing
     notes: fields.notes?.trim(), category, dateType, dateAt, pickupUntil,
     ...(pickupFrom !== undefined && { pickupFrom }),
     listingKind,
+    dietary,
     pricePaise: parseRupeesToPaise(fields.price), originalPaise: parseRupeesToPaise(fields.original),
     stock: Number(fields.stock.trim()), showContact: Boolean(showContact), termsVersion: merchantTermsVersion,
   }
@@ -377,6 +392,7 @@ export function Shopkeeper() {
   const [category, setCategory] = useState('Bakery')
   const [dateType, setDateType] = useState('Use by')
   const [listingKind, setListingKind] = useState('item')
+  const [dietary, setDietary] = useState([])
   const [setup, setSetup] = useState(false)
   const [editingAddress, setEditingAddress] = useState(false)
   const [shopTerms, setShopTerms] = useState(false)
@@ -423,6 +439,7 @@ export function Shopkeeper() {
         setListingTerms(false)
         setShowContact(false)
         setListingKind('item')
+        setDietary([])
         setNotice('Listing submitted for review.')
       } else if (path === '/pickups/redeem') {
         setPickupCode('')
@@ -479,7 +496,7 @@ export function Shopkeeper() {
   function submitListing() {
     try {
       setNotice('')
-      change.mutate({ path: '/batches', body: listingPayload(listingForm, category, dateType, showContact, listingKind) })
+      change.mutate({ path: '/batches', body: listingPayload(listingForm, category, dateType, showContact, listingKind, dietary) })
     } catch (failure) {
       setNotice(merchantErrors[failure.message])
     }
@@ -492,6 +509,7 @@ export function Shopkeeper() {
     const expiryOffset = Math.max(0, (item.dateAt ?? item.pickupUntil) - item.pickupUntil)
     const nextDateAt = nextUntil + expiryOffset
     setListingKind(item.listingKind === 'surprise_bag' ? 'surprise_bag' : 'item')
+    setDietary(Array.isArray(item.dietary) ? item.dietary : [])
     setCategory(categories.includes(item.category) ? item.category : 'Bakery')
     setDateType(item.dateType === 'Best before' ? 'Best before' : 'Use by')
     setShowContact(Boolean(item.showContact))
@@ -545,6 +563,7 @@ export function Shopkeeper() {
           setListingTerms(false)
           setShowContact(false)
           setListingKind('item')
+          setDietary([])
           setCategory('Bakery')
           setDateType('Use by')
           setPickupCode('')
@@ -639,6 +658,20 @@ export function Shopkeeper() {
             <Button key={value} selected={dateType === value} onPress={() => setDateType(value)}>{value}</Button>
           )}</View>
           {listingFields.slice(2).map(item => field(item, listingForm, setListingForm))}
+          <Label bold>DIETARY TAGS (OPTIONAL)</Label>
+          <View style={styles.recovery}>
+            {dietaryOptions.map(option => (
+              <Button key={option.id} selected={dietary.includes(option.id)}
+                onPress={() => setDietary(current => toggleDietaryList(current, option.id))}>{option.label}</Button>
+            ))}
+          </View>
+          <Label bold>ALLERGENS (OPTIONAL)</Label>
+          <View style={styles.recovery}>
+            {allergenOptions.map(option => (
+              <Button key={option.id} selected={dietary.includes(option.id)}
+                onPress={() => setDietary(current => toggleDietaryList(current, option.id))}>{option.label}</Button>
+            ))}
+          </View>
           <Button selected={showContact} onPress={() => setShowContact(value => !value)}>
             {showContact ? '✓ SHOW SHOP PHONE ON LISTING' : 'KEEP SHOP PHONE PRIVATE'}
           </Button>
@@ -693,7 +726,7 @@ export function Shopkeeper() {
         {stock.data?.items.length === 0 && <Label>No products listed yet.</Label>}
         {stock.data?.items.map(item => <View key={item.id} style={styles.form}>
           <Label bold>{item.name}{item.listingKind === 'surprise_bag' ? ' · Surprise bag' : ''}</Label>
-          <Label tone={color.muted}>{money(item.pricePaise)} · {item.stock} left · {item.suspended ? 'Hidden' : item.moderationStatus}</Label>
+          <Label tone={color.muted}>{money(item.pricePaise)} · {item.stock} left · {item.suspended ? 'Hidden' : item.moderationStatus}{item.dietary?.length ? ` · ${item.dietary.map(tag => dietaryLabels[tag] ?? tag).join(', ')}` : ''}</Label>
           <View style={styles.recovery}>
             {!item.suspended && item.moderationStatus !== 'rejected' && <>
               <Button disabled={busy || item.stock <= 0}

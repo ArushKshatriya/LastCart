@@ -5,7 +5,7 @@ import { GestureDetector, usePanGesture } from 'react-native-gesture-handler'
 import Animated, { FadeInUp, ReduceMotion, useAnimatedStyle, useReducedMotion, useSharedValue, withSpring } from 'react-native-reanimated'
 import { scheduleOnRN } from 'react-native-worklets'
 import { SvgXml } from 'react-native-svg'
-import { savingsPercent } from '@lastcart/shared'
+import { dietaryLabels, savingsPercent } from '@lastcart/shared'
 import { imageUrl } from './api'
 import { money } from './demo'
 import { illustrations } from './illustrations'
@@ -88,6 +88,33 @@ export function pickupWindowLabel(deal) {
   return `Pickup until ${istTime(deal.pickupUntil)} IST`
 }
 
+export function ShopScoreBadge({ shopRating }) {
+  const color = useTheme()
+  if (!shopRating || !shopRating.total) return null
+  return (
+    <Label bold size={11} tone={color.acid}>
+      ★ {shopRating.scorePercent}% positive ({shopRating.total} verified {shopRating.total === 1 ? 'pickup' : 'pickups'})
+    </Label>
+  )
+}
+
+export function DietaryChips({ tags }) {
+  const color = useTheme()
+  const styles = getStyles(color)
+  if (!tags?.length) return null
+  return (
+    <View style={styles.chipRow}>
+      {tags.map(tag => (
+        <View key={tag} style={[styles.tagChip, tag === 'non_veg' || tag === 'contains_egg' || tag === 'contains_nuts' ? styles.tagWarn : null]}>
+          <Label bold size={10} tone={tag === 'non_veg' || tag === 'contains_egg' || tag === 'contains_nuts' ? color.orange : color.acid}>
+            {dietaryLabels[tag] ?? tag}
+          </Label>
+        </View>
+      ))}
+    </View>
+  )
+}
+
 export function DirectionsButton({ latitude, longitude, label = 'Directions' }) {
   if (!Number.isFinite(latitude) || !Number.isFinite(longitude) || (latitude === 0 && longitude === 0)) return null
   const url = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(`${latitude},${longitude}`)}`
@@ -126,8 +153,15 @@ export function ProductCard({ deal, onOpen, index }) {
         <Heart size={20} color={saved ? accentFill : '#F2F1E8'} fill={saved ? accentFill : 'none'} />
       </Pressable>
       <Pressable onPress={() => onOpen(deal)} accessibilityRole="button" style={styles.info}>
-        <Label size={10} tone={color.muted} numberOfLines={1}>{deal.shop.toUpperCase()} · {deal.distance.toFixed(1)} KM</Label>
+        <Label size={10} tone={color.muted} numberOfLines={1}>
+          {deal.shop.toUpperCase()} · {deal.distance.toFixed(1)} KM{deal.shopRating?.total ? ` · ★ ${deal.shopRating.scorePercent}%` : ''}
+        </Label>
         <Label bold numberOfLines={2}>{deal.name}</Label>
+        {deal.dietary?.length ? (
+          <Label size={10} tone={deal.dietary.includes('non_veg') ? color.orange : color.acid} numberOfLines={1}>
+            {deal.dietary.slice(0, 3).map(tag => dietaryLabels[tag] ?? tag).join(' · ')}
+          </Label>
+        ) : null}
         {pickupWindowLabel(deal) && <Label size={11} tone={color.acid}>{pickupWindowLabel(deal)}</Label>}
         <ExpiryCountdown deal={deal} />
         <View style={styles.productPrices}>
@@ -186,6 +220,9 @@ export function Sheet({ title, children, close, backLabel }) {
 }
 
 const getStyles = themedStyles(color => StyleSheet.create({
+  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  tagChip: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, backgroundColor: color.accentSurface, borderWidth: 1, borderColor: color.line },
+  tagWarn: { backgroundColor: color.dangerSurface },
   brandLockup: { flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 1, paddingRight: 4 },
   wordmark: { flexShrink: 1, includeFontPadding: false, letterSpacing: -0.8, transform: [{ skewX: '-11deg' }] },
   button: { backgroundColor: color.buttonFill, borderRadius: 9, overflow: 'hidden', minHeight: 44, paddingHorizontal: 12, alignItems: 'center', justifyContent: 'center' },

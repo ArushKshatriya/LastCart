@@ -8,8 +8,27 @@ export const localities = Object.keys(centers)
 
 function formatShopAddress(raw) {
   if (!raw) return null
-  const { shopNumber, street, area, city, state, pin } = JSON.parse(raw)
-  return [shopNumber, street, area, city, state, pin].filter(Boolean).join(', ')
+  try {
+    const { shopNumber, street, area, city, state, pin } = JSON.parse(raw)
+    return [shopNumber, street, area, city, state, pin].filter(Boolean).join(', ')
+  } catch {
+    return null
+  }
+}
+
+function parseJsonArray(raw) {
+  if (!raw) return []
+  try {
+    const parsed = JSON.parse(raw)
+    return Array.isArray(parsed) ? parsed : []
+  } catch {
+    return []
+  }
+}
+
+function formatShopRating(up, total) {
+  if (!total || total <= 0) return null
+  return { up: Number(up ?? 0), total: Number(total), scorePercent: Math.round(100 * Number(up ?? 0) / Number(total)) }
 }
 
 export async function listDeals(db, filters, now = Date.now()) {
@@ -53,13 +72,21 @@ export async function listDeals(db, filters, now = Date.now()) {
     clauses.push('b.listing_kind=?')
     values.push(filters.listingKind)
   }
+  if (filters.dietary?.length) {
+    for (const tag of filters.dietary) {
+      clauses.push('EXISTS (SELECT 1 FROM json_each(b.dietary_tags) WHERE value = ?)')
+      values.push(tag)
+    }
+  }
   const sort = { nearby: 'distance', price: 'pricePaise', discount: '-discount' }[filters.sort]
   const sql = `
     WITH available AS (
       SELECT b.id, b.shop_id AS shopId, p.name, p.brand, p.category, p.art, s.name AS shop, s.locality, s.longitude, s.latitude, b.image_key AS imageKey,
         b.price_paise AS pricePaise, b.original_paise AS originalPaise, b.stock, b.description, b.notes, a.address_json AS addressJson,
         CASE WHEN b.show_contact=1 THEN a.phone END AS shopPhone,
-        b.listing_kind AS listingKind, b.date_type AS dateType, b.date_at AS dateAt, b.pickup_from AS pickupFrom, b.pickup_until AS pickupUntil,
+        b.listing_kind AS listingKind, b.dietary_tags AS dietaryTags, b.date_type AS dateType, b.date_at AS dateAt, b.pickup_from AS pickupFrom, b.pickup_until AS pickupUntil,
+        (SELECT count(*) FROM order_ratings r WHERE r.shop_id=s.id) AS ratingTotal,
+        (SELECT coalesce(sum(CASE WHEN r.thumb='up' THEN 1 ELSE 0 END), 0) FROM order_ratings r WHERE r.shop_id=s.id) AS ratingUp,
         CASE WHEN b.original_paise > 0 THEN (100 * (b.original_paise-b.price_paise))/b.original_paise ELSE 0 END AS discount,
         ${hasKnownCenter ? `round(12742 * asin(min(1,sqrt(pow(sin(radians(s.latitude-?)/2),2)
           + cos(radians(s.latitude))*cos(radians(?3))*pow(sin(radians(s.longitude-?2)/2),2)))),3)` : '0'} AS distance
@@ -79,8 +106,12 @@ export async function listDeals(db, filters, now = Date.now()) {
   const page = results.slice(0, filters.limit)
   const last = page.at(-1)
   return {
-    items: page.map(({ sortKey, imageKey, addressJson, ...item }) => ({
-      ...item, imagePath: picturePath(imageKey), shopAddress: formatShopAddress(addressJson),
+    items: page.map(({ sortKey, imageKey, addressJson, dietaryTags, ratingTotal, ratingUp, ...item }) => ({
+      ...item,
+      dietary: parseJsonArray(dietaryTags),
+      shopRating: formatShopRating(ratingUp, ratingTotal),
+      imagePath: picturePath(imageKey),
+      shopAddress: formatShopAddress(addressJson),
     })),
     nextCursor: results.length > filters.limit ? JSON.stringify([last.sortKey, last.id]) : null,
   }
@@ -102,10 +133,17 @@ export async function listNearbyShops(db, { latitude, longitude, radius }, now =
     ), discounted AS (
       SELECT *, (SELECT count(*) FROM batches b WHERE b.shop_id=nearby.id
         AND b.stock>0 AND b.suspended=0 AND b.moderation_status='approved' AND b.pickup_until>?4
-        AND b.price_paise<b.original_paise) AS dealCount
+        AND b.price_paise<b.original_paise) AS dealCount,
+        (SELECT count(*) FROM order_ratings r WHERE r.shop_id=nearby.id) AS ratingTotal,
+        (SELECT coalesce(sum(CASE WHEN r.thumb='up' THEN 1 ELSE 0 END), 0) FROM order_ratings r WHERE r.shop_id=nearby.id) AS ratingUp
       FROM nearby WHERE distance<=?3
     )
     SELECT * FROM discounted WHERE dealCount>0 ORDER BY distance,id
   `).bind(latitude, longitude, radius, now, latDelta, ...(useLngBound ? [lngDelta] : [])).all()
-  return { items: results }
+  return {
+    items: results.map(({ ratingTotal, ratingUp, ...shop }) => ({
+      ...shop,
+      shopRating: formatShopRating(ratingUp, ratingTotal),
+    })),
+  }
 }

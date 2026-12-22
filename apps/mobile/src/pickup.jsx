@@ -1,9 +1,10 @@
+import { ratingTagLabels, ratingTags } from '@lastcart/shared'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useRouter } from 'expo-router'
 import { TextInput, View } from 'react-native'
 import QRCode from 'react-native-qrcode-svg'
-import { cancelOrder, connected, pickupNotifications, pickupPreferences, reportListing, reservations, updatePickupPreferences } from './api'
+import { cancelOrder, connected, pickupNotifications, pickupPreferences, rateOrder, reportListing, reservations, updatePickupPreferences } from './api'
 import { money } from './demo'
 import { Button, Label, pickupWindowLabel, Sheet } from './ui'
 import { useTheme } from './theme'
@@ -15,6 +16,9 @@ const deadline = time => new Intl.DateTimeFormat('en-IN', {
 export function OrderSheet({ order, close, backLabel }) {
   const color = useTheme()
   const client = useQueryClient()
+  const [thumb, setThumb] = useState(null)
+  const [selectedTags, setSelectedTags] = useState([])
+  const [savedRating, setSavedRating] = useState(order.rating ?? null)
   const cancel = useMutation({
     mutationFn: () => cancelOrder(order.id),
     onSuccess: () => {
@@ -24,8 +28,21 @@ export function OrderSheet({ order, close, backLabel }) {
       close()
     },
   })
+  const rate = useMutation({
+    mutationFn: () => rateOrder(order.id, thumb, selectedTags),
+    onSuccess: result => {
+      setSavedRating(result)
+      for (const key of ['reservations', 'deals', 'saved-deals', 'nearby-shops']) {
+        void client.invalidateQueries({ queryKey: [key] })
+      }
+    },
+  })
   const cancelFailed = cancel.isError
   const cancelUnavailable = cancel.error?.status === 409 || cancel.error?.status === 404
+  const rating = savedRating ?? order.rating
+  function toggleTag(id) {
+    setSelectedTags(current => current.includes(id) ? current.filter(item => item !== id) : [...current, id])
+  }
   return (
     <Sheet title="YOUR PICKUP" close={close} backLabel={backLabel}>
       <Label tone={color.acid} bold>{order.status.toUpperCase()}</Label>
@@ -34,6 +51,40 @@ export function OrderSheet({ order, close, backLabel }) {
         {pickupWindowLabel(item) && <Label size={12} tone={color.muted}>{pickupWindowLabel(item)}</Label>}
       </View>)}
       <Label bold>{money(order.totalPaise)} · Pay at pickup</Label>
+      {order.status === 'collected' && (
+        rating ? (
+          <View style={{ gap: 6, paddingTop: 6 }}>
+            <Label bold tone={color.acid}>
+              Your rating: {rating.thumb === 'up' ? '👍 Positive' : '👎 Negative'}
+            </Label>
+            {rating.tags?.length ? (
+              <Label size={12} tone={color.muted}>{rating.tags.map(tag => ratingTagLabels[tag] ?? tag).join(' · ')}</Label>
+            ) : null}
+          </View>
+        ) : (
+          <View style={{ gap: 10, paddingTop: 8 }}>
+            <Label display size={24}>HOW WAS IT?</Label>
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              <View style={{ flex: 1 }}>
+                <Button selected={thumb === 'up'} disabled={rate.isPending} onPress={() => setThumb('up')}>👍 Good</Button>
+              </View>
+              <View style={{ flex: 1 }}>
+                <Button selected={thumb === 'down'} disabled={rate.isPending} onPress={() => setThumb('down')}>👎 Bad</Button>
+              </View>
+            </View>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+              {ratingTags.map(tag => (
+                <Button key={tag.id} selected={selectedTags.includes(tag.id)} disabled={rate.isPending}
+                  onPress={() => toggleTag(tag.id)}>{tag.label}</Button>
+              ))}
+            </View>
+            {rate.isError && <Label tone={color.orange}>Could not submit rating. Try again.</Label>}
+            <Button primary disabled={!thumb || rate.isPending} onPress={() => rate.mutate()}>
+              {rate.isPending ? 'SAVING…' : 'SUBMIT RATING'}
+            </Button>
+          </View>
+        )
+      )}
       {order.pickupCode && <>
         <Label>Collect by {deadline(order.expiresAt)} IST</Label>
         <View accessible accessibilityLabel="Pickup QR code" style={{ backgroundColor: 'white', alignSelf: 'center', padding: 12 }}>
@@ -67,7 +118,7 @@ export function PickupHistory({ onOrder, Action = Button, tone }) {
   if (query.isError) return <Action onPress={() => query.refetch()}>RETRY PICKUPS</Action>
   return query.data.items.length ? query.data.items.map(order => (
     <Action key={order.id} onPress={() => onOrder(order)}>
-      {`${order.items[0]?.name ?? 'Pickup'} · ${order.status} · ${money(order.totalPaise)}`}
+      {`${order.items[0]?.name ?? 'Pickup'} · ${order.status} · ${money(order.totalPaise)}${order.status === 'collected' && !order.rating ? ' · Rate' : ''}`}
     </Action>
   )) : <Label tone={tone ?? color.muted}>Your reservations will appear here.</Label>
 }

@@ -1,6 +1,8 @@
+import { allDietaryIds, hasDietaryConflict } from '@lastcart/shared'
 import { z } from 'zod'
 
 const maxFutureMs = 5 * 366 * 86_400_000
+const dietaryEnum = z.enum(allDietaryIds)
 
 export const listingSchema = z.object({
   name: z.string().trim().min(2).max(90),
@@ -9,6 +11,7 @@ export const listingSchema = z.object({
   notes: z.string().trim().max(220).default(''),
   showContact: z.boolean().default(false),
   listingKind: z.enum(['item', 'surprise_bag']).default('item'),
+  dietary: z.array(dietaryEnum).max(allDietaryIds.length).default([]).transform(list => [...new Set(list)]),
   category: z.enum(['Bakery', 'Produce', 'Dairy', 'Pantry', 'Other']),
   pricePaise: z.number().int().min(1).max(1_000_000),
   originalPaise: z.number().int().min(1).max(1_000_000),
@@ -20,6 +23,7 @@ export const listingSchema = z.object({
 }).refine(item => item.originalPaise >= item.pricePaise
   && item.dateAt >= item.pickupUntil
   && (item.pickupFrom === undefined || item.pickupFrom < item.pickupUntil)
+  && !hasDietaryConflict(item.dietary)
   && item.dateAt <= Date.now() + maxFutureMs
   && item.pickupUntil <= Date.now() + maxFutureMs)
 
@@ -40,12 +44,13 @@ export async function createBatch(db, shop, input) {
     db.prepare('INSERT INTO products VALUES(?,?,?,?,?)')
       .bind(productId, input.name, brand, input.category, listingArt(input)),
     db.prepare(`
-      INSERT INTO batches(id,product_id,shop_id,price_paise,original_paise,stock,date_type,date_at,pickup_from,pickup_until,moderation_status,description,notes,show_contact,listing_kind)
-      VALUES(?,?,?,?,?,?,?,?,?,?,'pending',?,?,?,?)
+      INSERT INTO batches(id,product_id,shop_id,price_paise,original_paise,stock,date_type,date_at,pickup_from,pickup_until,moderation_status,description,notes,show_contact,listing_kind,dietary_tags)
+      VALUES(?,?,?,?,?,?,?,?,?,?,'pending',?,?,?,?,?)
     `).bind(
       batchId, productId, shop.id, input.pricePaise, input.originalPaise, input.stock,
       input.dateType, input.dateAt, input.pickupFrom ?? null, input.pickupUntil,
       input.description, input.notes, Number(input.showContact), input.listingKind,
+      JSON.stringify(input.dietary ?? []),
     ),
     db.prepare('INSERT INTO batch_search VALUES(?,?,?,?,?,?)')
       .bind(batchId, input.name, brand, input.category, shop.name, shop.locality),

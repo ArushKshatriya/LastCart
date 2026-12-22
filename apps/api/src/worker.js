@@ -1,4 +1,4 @@
-import { indiaDistrictsByState, indiaStatesAndTerritories } from '@lastcart/shared'
+import { allDietaryIds, indiaDistrictsByState, indiaStatesAndTerritories, ratingTagIds } from '@lastcart/shared'
 import { sendModerationAlerts } from './report-alerts.js'
 import { billingOverview, grantPlan } from './billing.js'
 import { prohibitedListing } from './listing-safety.js'
@@ -26,6 +26,12 @@ const shortCode = z.string().trim().regex(/^[2-9A-HJ-NP-Z]{6}$/i)
 const strongSecret = value => typeof value === 'string' && value.length >= 32
 const maxShopsPerAccount = 5
 
+const dietaryTag = z.enum(allDietaryIds)
+const dietaryQuerySchema = z.union([
+  z.array(dietaryTag).max(allDietaryIds.length),
+  z.string().max(200).transform(raw => raw.split(',').map(s => s.trim()).filter(Boolean)).pipe(z.array(dietaryTag).max(allDietaryIds.length)),
+]).transform(list => [...new Set(list)]).optional()
+
 const filtersSchema = z.object({
   locality: z.string().trim().min(1).max(80),
   q: z.string().max(100).default(''),
@@ -33,6 +39,7 @@ const filtersSchema = z.object({
   discounted: z.literal('1').optional(),
   category: z.enum(['Bakery', 'Produce', 'Dairy', 'Pantry', 'Other']).optional(),
   listingKind: z.enum(['item', 'surprise_bag']).optional(),
+  dietary: dietaryQuerySchema,
   sort: z.enum(['nearby', 'price', 'discount']).default('nearby'),
   radius: z.coerce.number().min(0.1).max(100).default(100),
   minDiscount: z.coerce.number().int().min(0).max(100).default(0),
@@ -262,6 +269,29 @@ app.post('/v1/reservations/:id/cancel', async c => {
   if (!row) return fail(c, 404, 'reservation_not_found')
   if (row.status === 'collected') return fail(c, 409, 'already_collected')
   return c.json(await getOrder(db(c), row, c.env.PICKUP_SECRET, now))
+})
+
+app.post('/v1/reservations/:id/rating', async c => {
+  const orderId = id.safeParse(c.req.param('id'))
+  if (!orderId.success) return fail(c, 404, 'reservation_not_found')
+  const input = await json(c, z.object({
+    thumb: z.enum(['up', 'down']),
+    tags: z.array(z.enum(ratingTagIds)).max(ratingTagIds.length).default([]).transform(list => [...new Set(list)]),
+  }))
+  if (!input.success) return fail(c, 400, 'invalid_rating')
+  const order = await db(c).prepare('SELECT id, shop_id, status FROM orders WHERE id=? AND user_id=?')
+    .bind(orderId.data, c.get('user')).first()
+  if (!order) return fail(c, 404, 'reservation_not_found')
+  if (order.status !== 'collected') return fail(c, 409, 'order_not_collected')
+  const now = Date.now()
+  const inserted = await db(c).prepare(`
+    INSERT INTO order_ratings(order_id, user_id, shop_id, thumb, tags_json, created_at)
+    VALUES(?,?,?,?,?,?)
+    ON CONFLICT(order_id) DO NOTHING
+    RETURNING thumb, tags_json AS tagsJson, created_at AS createdAt
+  `).bind(order.id, c.get('user'), order.shop_id, input.data.thumb, JSON.stringify(input.data.tags), now).first()
+  if (!inserted) return fail(c, 409, 'already_rated')
+  return c.json({ thumb: inserted.thumb, tags: input.data.tags, createdAt: inserted.createdAt }, 201)
 })
 
 app.use('/v1/customer/*', customer)
@@ -710,7 +740,7 @@ app.get('/v1/merchant/batches', async c => {
     SELECT b.id, p.name, p.brand, p.category, b.stock, b.price_paise AS pricePaise, b.original_paise AS originalPaise,
       b.date_type AS dateType, b.date_at AS dateAt, b.pickup_from AS pickupFrom, b.pickup_until AS pickupUntil,
       b.suspended, b.moderation_status AS moderationStatus, b.description, b.notes,
-      b.show_contact AS showContact, b.listing_kind AS listingKind
+      b.show_contact AS showContact, b.listing_kind AS listingKind, b.dietary_tags AS dietaryTags
     FROM batches b JOIN products p ON p.id=b.product_id
     WHERE b.shop_id=?${extra}
     ORDER BY CASE WHEN b.suspended=0 AND b.pickup_until>? AND b.moderation_status<>'rejected' THEN 0 ELSE 1 END, b.pickup_until DESC
@@ -718,7 +748,12 @@ app.get('/v1/merchant/batches', async c => {
   `
   const bindings = extra ? [c.get('shop'), now, now] : [c.get('shop'), now]
   const { results } = await db(c).prepare(sql).bind(...bindings).all()
-  return c.json({ items: results })
+  return c.json({
+    items: results.map(({ dietaryTags, ...item }) => ({
+      ...item,
+      dietary: (() => { const parsed = safeJsonParse(dietaryTags); return Array.isArray(parsed) ? parsed : [] })(),
+    })),
+  })
 })
 
 app.post('/v1/merchant/batches/:id/withdraw', async c => {

@@ -37,6 +37,8 @@ const secondPass = await DB.prepare("SELECT name FROM sqlite_master WHERE type='
 if (!secondPass) await DB.setup(file('../migrations/0011_second_pass.sql'))
 const featuresMigration = await DB.prepare("SELECT name FROM pragma_table_info('batches') WHERE name='listing_kind'").first()
 if (!featuresMigration) await DB.setup(file('../migrations/0012_marketplace_features.sql'))
+const ratingsMigration = await DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='order_ratings'").first()
+if (!ratingsMigration) await DB.setup(file('../migrations/0013_ratings_and_dietary.sql'))
 if (!existing) await DB.setup(file('../seed.sql'))
 
 const pickupSecret = process.env.PICKUP_SECRET

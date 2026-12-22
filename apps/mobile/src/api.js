@@ -61,7 +61,7 @@ function session() {
 
 export function useDeals(locality, category = 'All', query = '', filters = { sort: 'nearby', maxDistance: Infinity, minDiscount: 0 }, shopId, center) {
   return useInfiniteQuery({
-    queryKey: ['deals', locality, category, query, filters.sort, String(filters.maxDistance), filters.minDiscount, filters.discounted, filters.listingKind, shopId, center],
+    queryKey: ['deals', locality, category, query, filters.sort, String(filters.maxDistance), filters.minDiscount, filters.discounted, filters.listingKind, (filters.dietary ?? []).join(','), shopId, center],
     refetchInterval: connected ? 30_000 : false,
     initialPageParam: null,
     getNextPageParam: page => page.nextCursor ?? undefined,
@@ -73,6 +73,7 @@ export function useDeals(locality, category = 'All', query = '', filters = { sor
       const params = new URLSearchParams({ locality, q: query.trim().slice(0, 100), sort: filters.sort, minDiscount: String(filters.minDiscount) })
       if (filters.discounted) params.set('discounted', '1')
       if (filters.listingKind) params.set('listingKind', filters.listingKind)
+      if (filters.dietary?.length) params.set('dietary', filters.dietary.join(','))
       if (shopId) params.set('shopId', shopId)
       if (category !== 'All') params.set('category', category)
       if (Number.isFinite(filters.maxDistance)) params.set('radius', String(filters.maxDistance))
@@ -125,6 +126,12 @@ export async function customerStats() {
 
 export async function cancelOrder(id) {
   return call(`/v1/reservations/${encodeURIComponent(id)}/cancel`, { ...(await session()), method: 'POST' })
+}
+
+export async function rateOrder(id, thumb, tags) {
+  return call(`/v1/reservations/${encodeURIComponent(id)}/rating`, {
+    ...(await session()), method: 'POST', body: { thumb, tags },
+  })
 }
 
 export const imageUrl = path => origin && path ? origin + path : undefined

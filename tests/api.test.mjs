@@ -20,7 +20,7 @@ async function fixture(t) {
   const directory = await mkdtemp(join(tmpdir(), 'lastcart-tests-'))
   t.after(() => rm(directory, { recursive: true, force: true }))
   const DB = sqliteBinding(join(directory, 'market.sqlite'))
-  await DB.setup('apps/api/migrations/0001_market.sql', 'apps/api/migrations/0002_operations.sql', 'apps/api/migrations/0003_accounts_and_delivery.sql', 'apps/api/migrations/0004_account_cleanup.sql', 'apps/api/migrations/0005_merchant_address.sql', 'apps/api/migrations/0006_merchant_billing.sql', 'apps/api/migrations/0007_listing_details.sql', 'apps/api/migrations/0008_report_moderation.sql', 'apps/api/migrations/0009_integrity_fixes.sql', 'apps/api/migrations/0010_improvements.sql', 'apps/api/migrations/0011_second_pass.sql', 'apps/api/migrations/0012_marketplace_features.sql', 'apps/api/seed.sql')
+  await DB.setup('apps/api/migrations/0001_market.sql', 'apps/api/migrations/0002_operations.sql', 'apps/api/migrations/0003_accounts_and_delivery.sql', 'apps/api/migrations/0004_account_cleanup.sql', 'apps/api/migrations/0005_merchant_address.sql', 'apps/api/migrations/0006_merchant_billing.sql', 'apps/api/migrations/0007_listing_details.sql', 'apps/api/migrations/0008_report_moderation.sql', 'apps/api/migrations/0009_integrity_fixes.sql', 'apps/api/migrations/0010_improvements.sql', 'apps/api/migrations/0011_second_pass.sql', 'apps/api/migrations/0012_marketplace_features.sql', 'apps/api/migrations/0013_ratings_and_dietary.sql', 'apps/api/seed.sql')
   const env = { DB, ALLOW_TEST_RESERVATIONS: '1', PICKUP_SECRET: pickupSecret, MERCHANT_KEY: merchantKey, MERCHANT_SHOP_ID: shopId }
   async function request(path, { method = 'GET', token, key, payload, overrides } = {}) {
     const response = await app.request(path, {
@@ -880,4 +880,87 @@ test('marketplace features: surprise bags, pickup window separation, duplicate m
   assert.equal((await request(`/v1/customer/follows/${shopId}`, { method: 'DELETE', token: followerNear })).status, 200)
   assert.equal((await request('/v1/customer/follows', { token: followerNear })).body.items.length, 0)
   assert.ok(users.results.length >= 3)
+})
+
+test('post-pickup ratings build verified shop score and dietary/allergen chips filter deals cleanly', async t => {
+  const { DB, request, guest, reserve } = await fixture(t)
+  const now = Date.now()
+  const basePayload = {
+    name: 'Jain Methi Khakhra', brand: 'Bakehouse', category: 'Pantry',
+    pricePaise: 5000, originalPaise: 10000, stock: 5, dateType: 'Best before',
+    pickupUntil: now + 3_600_000, dateAt: now + 7_200_000, termsVersion: '2026-12-09',
+  }
+
+  // Contradictory dietary tags are rejected
+  assert.equal((await request('/v1/merchant/batches', {
+    method: 'POST', token: merchantKey, payload: { ...basePayload, dietary: ['pure_veg', 'non_veg'] },
+  })).status, 400)
+  assert.equal((await request('/v1/merchant/batches', {
+    method: 'POST', token: merchantKey, payload: { ...basePayload, dietary: ['vegan', 'dairy'] },
+  })).status, 400)
+
+  // Valid dietary + allergen tags save and filter cleanly
+  const batch = await request('/v1/merchant/batches', {
+    method: 'POST', token: merchantKey,
+    payload: { ...basePayload, dietary: ['pure_veg', 'jain', 'eggless', 'contains_nuts'] },
+  })
+  assert.equal(batch.status, 201)
+  await DB.prepare("UPDATE batches SET moderation_status='approved' WHERE id=?").bind(batch.body.id).run()
+
+  const inv = await request('/v1/merchant/batches', { token: merchantKey })
+  const invItem = inv.body.items.find(item => item.id === batch.body.id)
+  assert.deepEqual(invItem.dietary, ['pure_veg', 'jain', 'eggless', 'contains_nuts'])
+
+  const filtered = await request('/v1/deals?locality=Thane%20West&dietary=pure_veg,jain')
+  assert.equal(filtered.status, 200)
+  assert.deepEqual(filtered.body.items.map(item => item.id), [batch.body.id])
+  assert.deepEqual(filtered.body.items[0].dietary, ['pure_veg', 'jain', 'eggless', 'contains_nuts'])
+  assert.equal(filtered.body.items[0].shopRating, null)
+
+  // Post-pickup ratings require collected order, ownership, and allow only 1 rating
+  const [buyer1, buyer2, stranger] = await Promise.all([guest(), guest(), guest()])
+  const order1 = (await reserve(buyer1, 'rate-1', [{ batchId: 'local-1', quantity: 1 }])).body
+  const order2 = (await reserve(buyer2, 'rate-2', [{ batchId: 'local-1', quantity: 1 }])).body
+
+  // Uncollected order cannot be rated
+  assert.equal((await request(`/v1/reservations/${order1.id}/rating`, {
+    method: 'POST', token: buyer1, payload: { thumb: 'up', tags: ['fresh'] },
+  })).status, 409)
+
+  // Collect both orders
+  for (const code of [order1.pickupShortCode, order2.pickupShortCode]) {
+    assert.equal((await request('/v1/merchant/pickups/redeem', {
+      method: 'POST', token: merchantKey, payload: { code },
+    })).status, 200)
+  }
+
+  // Stranger cannot rate someone else's order
+  assert.equal((await request(`/v1/reservations/${order1.id}/rating`, {
+    method: 'POST', token: stranger, payload: { thumb: 'down', tags: ['wrong_item'] },
+  })).status, 404)
+
+  // Valid ratings: 1 up, 1 down -> 50% positive across 2 verified pickups
+  const r1 = await request(`/v1/reservations/${order1.id}/rating`, {
+    method: 'POST', token: buyer1, payload: { thumb: 'up', tags: ['good_value', 'fresh'] },
+  })
+  assert.equal(r1.status, 201)
+  assert.equal((await request(`/v1/reservations/${order1.id}/rating`, {
+    method: 'POST', token: buyer1, payload: { thumb: 'down', tags: [] },
+  })).status, 409)
+  assert.equal((await request(`/v1/reservations/${order2.id}/rating`, {
+    method: 'POST', token: buyer2, payload: { thumb: 'down', tags: ['wrong_item'] },
+  })).status, 201)
+
+  const fetched = await request(`/v1/reservations/${order1.id}`, { token: buyer1 })
+  assert.equal(fetched.body.rating.thumb, 'up')
+  assert.deepEqual(fetched.body.rating.tags, ['good_value', 'fresh'])
+
+  const dealsAfter = await request('/v1/deals?locality=Thane%20West&shopId=thane-bakehouse')
+  assert.deepEqual(dealsAfter.body.items[0].shopRating, { up: 1, total: 2, scorePercent: 50 })
+
+  const nearbyAfter = await request('/v1/shops/nearby', {
+    method: 'POST', payload: { latitude: 19.218, longitude: 72.976, radius: 3 },
+  })
+  const bakehouse = nearbyAfter.body.items.find(shop => shop.id === shopId)
+  assert.deepEqual(bakehouse.shopRating, { up: 1, total: 2, scorePercent: 50 })
 })
