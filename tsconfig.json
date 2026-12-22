@@ -1,0 +1,28 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "jsx": "react-jsx",
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    "noImplicitAny": false,
+    "strictNullChecks": false,
+    "skipLibCheck": true,
+    "resolveJsonModule": true,
+    "isolatedModules": true
+  },
+  "include": [
+    "types.d.ts",
+    "packages/**/*.mjs",
+    "apps/api/src/**/*.js",
+    "apps/mobile/src/**/*.js",
+    "apps/mobile/src/**/*.jsx",
+    "apps/mobile/app/**/*.jsx"
+  ],
+  "exclude": [
+    "node_modules",
+    "apps/api/.wrangler"
+  ]
+}

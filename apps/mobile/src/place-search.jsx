@@ -1,6 +1,8 @@
+import { localities } from '@lastcart/shared'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { ActivityIndicator, Keyboard, Pressable, StyleSheet, TextInput, View } from 'react-native'
+import { useT } from './i18n'
 import { Map, Search, X } from './icons'
 import { useShop } from './state'
 import { fonts, themedStyles, useTheme } from './theme'
@@ -28,9 +30,13 @@ async function searchPlaces(query, signal) {
 export function PlaceSearch() {
   const color = useTheme()
   const styles = getStyles(color)
+  const { t } = useT()
   const place = useShop(state => state.place)
   const locality = useShop(state => state.locality)
   const setPlace = useShop(state => state.setPlace)
+  const setLocality = useShop(state => state.setLocality)
+  const recentPlaces = useShop(state => state.recentPlaces)
+  const clearRecentPlaces = useShop(state => state.clearRecentPlaces)
   const [query, setQuery] = useState('')
   const [debounced, setDebounced] = useState('')
   useEffect(() => {
@@ -51,9 +57,9 @@ export function PlaceSearch() {
   return <View style={styles.container}>
     <View style={styles.field}>
       <Search size={18} color={color.input.hint} />
-      <TextInput accessibilityLabel="Search for a street or address" style={styles.input}
+      <TextInput accessibilityLabel={t('placePlaceholder')} style={styles.input}
         value={query} onChangeText={setQuery} autoCorrect={false} maxLength={120}
-        placeholder="Search street, address, or place" placeholderTextColor={color.input.hint} underlineColorAndroid="transparent" />
+        placeholder={t('placePlaceholder')} placeholderTextColor={color.input.hint} underlineColorAndroid="transparent" />
       {query ? <Pressable accessibilityRole="button" accessibilityLabel="Clear search" onPress={() => { setQuery(''); setDebounced('') }} style={styles.clear}>
         <X size={17} color={color.input.hint} />
       </Pressable> : null}
@@ -74,6 +80,37 @@ export function PlaceSearch() {
       </Pressable>)}
       {results.isSuccess && <Label size={10} tone={color.muted} style={styles.attribution}>Place data © OpenStreetMap contributors</Label>}
     </View>}
+    <View style={styles.presetBlock}>
+      <Label size={10} tone={color.muted} bold style={styles.presetHeading}>{t('quickAreas')}</Label>
+      <View style={styles.chipRow}>
+        {localities.map(area => {
+          const active = !place && locality === area
+          return <Pressable key={area} accessibilityRole="button" accessibilityLabel={area}
+            onPress={() => { setLocality(area); Keyboard.dismiss() }}
+            style={[styles.chip, active && styles.chipActive]}>
+            <Label size={11} bold tone={active ? color.ink : color.text}>{area}</Label>
+          </Pressable>
+        })}
+      </View>
+    </View>
+    {recentPlaces.length > 0 && <View style={styles.presetBlock}>
+      <View style={styles.presetHeader}>
+        <Label size={10} tone={color.muted} bold style={styles.presetHeading}>{t('recentAreas')}</Label>
+        <Pressable accessibilityRole="button" onPress={clearRecentPlaces}>
+          <Label size={11} bold tone={color.muted}>{t('clear')}</Label>
+        </Pressable>
+      </View>
+      <View style={styles.chipRow}>
+        {recentPlaces.map(saved => {
+          const active = place?.label === saved.label
+          return <Pressable key={saved.label} accessibilityRole="button" accessibilityLabel={saved.label}
+            onPress={() => { setPlace(saved); Keyboard.dismiss() }}
+            style={[styles.chip, active && styles.chipActive]}>
+            <Label size={11} bold numberOfLines={1} tone={active ? color.ink : color.text}>{saved.label}</Label>
+          </Pressable>
+        })}
+      </View>
+    </View>}
     <View style={styles.selection} accessibilityLiveRegion="polite">
       <Map size={15} color={color.acid} />
       <Label bold size={12} style={styles.resultText}>{place?.label ?? locality}</Label>
@@ -90,6 +127,12 @@ const getStyles = themedStyles(color => StyleSheet.create({
   field: { flexDirection: 'row', alignItems: 'center', gap: 9, borderRadius: 14, backgroundColor: color.input.fill, paddingLeft: 12, minHeight: 46 },
   input: { color: color.input.text, flex: 1, fontFamily: fonts.body, minHeight: 44, paddingRight: 8 },
   clear: { width: 42, height: 44, alignItems: 'center', justifyContent: 'center' },
+  presetBlock: { gap: 5 },
+  presetHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  presetHeading: { letterSpacing: 1 },
+  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  chip: { borderWidth: 1, borderColor: color.line, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6, backgroundColor: color.panel, maxWidth: '100%' },
+  chipActive: { backgroundColor: color.acid, borderColor: color.acid },
   selection: { flexDirection: 'row', alignItems: 'center', gap: 7 },
   results: { borderWidth: 1, borderRadius: 10, borderColor: color.line, backgroundColor: color.panel },
   result: { flexDirection: 'row', alignItems: 'center', gap: 9, minHeight: 48, paddingHorizontal: 11, paddingVertical: 8 },

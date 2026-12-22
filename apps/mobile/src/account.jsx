@@ -13,7 +13,7 @@ import { money } from './demo'
 import { accentFill, onAccent, useTheme, themedStyles } from './theme'
 import { Button, Label, Sheet } from './ui'
 
-export function ProfileRow({ children, onPress, detail, subtitle, disabled, Icon = User, destructive = false, divided = false }) {
+export function ProfileRow({ children, onPress, detail = undefined, subtitle = undefined, disabled = false, Icon = User, destructive = false, divided = false }) {
   const color = useTheme()
   const styles = getStyles(color)
   const change = detail === 'Change'
@@ -49,7 +49,7 @@ export function ProfileSectionLabel({ children }) {
   return <Label accessibilityRole="header" size={11} tone={color.muted} style={styles.sectionLabel}>{children}</Label>
 }
 
-export function AccountPanel({ children, completed, savings }) {
+export function AccountPanel({ children, completed = undefined, savings = 0 }) {
   const color = useTheme()
   const styles = getStyles(color)
   const client = useQueryClient()
@@ -61,7 +61,7 @@ export function AccountPanel({ children, completed, savings }) {
   const [deleteConfirm, setDeleteConfirm] = useState('')
   const [notice, setNotice] = useState('')
   const act = useMutation({
-    mutationFn: next => next === 'exit' ? signOut() : deleteAccount(password),
+    mutationFn: /** @param {string} next */ next => next === 'exit' ? signOut() : deleteAccount(password),
     onSuccess: () => {
       resetAccountQueries(client)
       useShop.getState().setEntryRole(null)
@@ -70,7 +70,7 @@ export function AccountPanel({ children, completed, savings }) {
     onError: () => client.invalidateQueries({ queryKey: ['account'] }),
   })
   const push = useMutation({
-    mutationFn: async enable => {
+    mutationFn: /** @param {boolean} enable */ async enable => {
       if (!enable) return unregisterDevice()
       const projectId = process.env.EXPO_PUBLIC_EAS_PROJECT_ID || Constants.easConfig?.projectId
       if (!projectId || Constants.executionEnvironment === 'storeClient') throw new Error('development_build_required')

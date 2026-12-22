@@ -1,9 +1,12 @@
+import { pickupShortCode } from './crypto.js'
+
 const copy = {
   reserved: 'Your pickup has been reserved.',
   collected: 'Your pickup was marked collected.',
   cancelled: 'Your pickup has been cancelled.',
   expired: 'Your pickup reservation has expired.',
 }
+const expiryLeadMs = 10 * 60_000
 export const pushToken = /^(ExponentPushToken|ExpoPushToken)\[[A-Za-z0-9_-]{8,160}\]$/
 const maxAttempts = 5
 
@@ -68,6 +71,22 @@ async function dispatchDevices(env, { deliveryTable, fkColumn, recordId, userId,
   }
 }
 
+export async function enqueueExpiryReminders(db, now = Date.now()) {
+  const { results } = await db.prepare(`
+    INSERT INTO notifications(user_id, order_id, event, created_at)
+    SELECT o.user_id, o.id, 'expiring_soon', ?
+    FROM orders o
+    WHERE o.status='reserved'
+      AND o.expires_at > ?
+      AND o.expires_at <= ?
+      AND COALESCE((SELECT pickup_updates FROM notification_preferences WHERE user_id=o.user_id), 1)=1
+      AND EXISTS (SELECT 1 FROM push_devices d WHERE d.user_id=o.user_id AND d.updated_at<=?)
+    ON CONFLICT(order_id, event) DO NOTHING
+    RETURNING id
+  `).bind(now, now, now + expiryLeadMs, now).all()
+  return results.length
+}
+
 export async function sendPendingPush(env, now = Date.now()) {
   if (env.ENABLE_PUSH !== '1') return
   const lease = now + 120_000
@@ -78,6 +97,30 @@ export async function sendPendingPush(env, now = Date.now()) {
     RETURNING id,user_id,order_id,event,created_at,push_attempts AS pushAttempts
   `).bind(lease, now).all()
   for (const event of events) {
+    let title = 'LastCart'
+    let body = copy[event.event] ?? 'Your pickup status has updated.'
+    let data = { orderId: event.order_id, event: event.event, type: event.event }
+    if (event.event === 'expiring_soon') {
+      const info = await env.DB.prepare(`
+        SELECT o.status, o.expires_at AS expiresAt,
+          (SELECT p.name FROM order_items i JOIN batches b ON b.id=i.batch_id JOIN products p ON p.id=b.product_id
+            WHERE i.order_id=o.id ORDER BY i.batch_id LIMIT 1) AS firstItemName,
+          (SELECT count(*) FROM order_items i WHERE i.order_id=o.id) AS itemCount
+        FROM orders o WHERE o.id=?
+      `).bind(event.order_id).first()
+      if (!info || info.status !== 'reserved' || info.expiresAt <= now) {
+        await env.DB.prepare("UPDATE notifications SET push_state='skipped' WHERE id=? AND push_lease_until=?")
+          .bind(event.id, lease).run()
+        continue
+      }
+      const minsLeft = Math.max(1, Math.min(10, Math.ceil((info.expiresAt - now) / 60_000)))
+      const shortCode = env.PICKUP_SECRET ? await pickupShortCode(env.PICKUP_SECRET, event.order_id) : ''
+      const itemLabel = info.itemCount > 1
+        ? `${info.firstItemName || 'LastCart'} (+${info.itemCount - 1} more)`
+        : (info.firstItemName || 'LastCart')
+      title = 'LastCart pickup reminder'
+      body = `Your ${itemLabel} pickup expires in ${minsLeft} min${shortCode ? ` — show code ${shortCode}` : ''}`
+    }
     const { results: registered } = await env.DB.prepare(`
       SELECT token FROM push_devices WHERE user_id=? AND updated_at<=?
       AND COALESCE((SELECT pickup_updates FROM notification_preferences WHERE user_id=?),1)=1
@@ -96,8 +139,7 @@ export async function sendPendingPush(env, now = Date.now()) {
     `).bind(event.id, maxAttempts, event.user_id, event.user_id).all()
     const retryable = devices.length ? await dispatchDevices(env, {
       deliveryTable: 'push_deliveries', fkColumn: 'notification_id', recordId: event.id,
-      userId: event.user_id, title: 'LastCart', body: copy[event.event],
-      data: { orderId: event.order_id }, devices,
+      userId: event.user_id, title, body, data, devices,
     }) : false
     const remaining = await env.DB.prepare(
       "SELECT count(*) AS count FROM push_deliveries WHERE notification_id=? AND state='pending'"

@@ -1,5 +1,6 @@
 import { localities } from '@lastcart/shared'
 
+/** @type {Array<[string, string, string, number, number, number, number, string, string, number, string, string[]]>} */
 const products = [
   ['Sourdough loaf', 'The Bakehouse', 'Bakery', 48, 120, 0.4, 6, 'bread', 'Best before', 1, 'item', ['pure_veg', 'eggless', 'vegan', 'gluten']],
   ['Evening Surprise Bag', 'The Bakehouse', 'Bakery', 99, 300, 0.4, 4, 'bag', 'Best before', 1, 'surprise_bag', ['pure_veg', 'gluten']],
@@ -11,11 +12,16 @@ const products = [
 ]
 
 export const deals = localities.flatMap((locality, cityIndex) => products.map(
-  ([name, shop, category, price, original, distance, stock, art, dateType, days, listingKind, dietary], index) => ({
-    id: `demo-${cityIndex}-${index}`, name, shop, brand: shop, category, locality,
-    distance: distance + cityIndex * 0.2, pricePaise: price * 100, originalPaise: original * 100,
-    stock, art, dateType, days, listingKind, dietary,
-  }),
+  ([name, shop, category, price, original, distance, stock, art, dateType, days, listingKind, dietary], index) => {
+    const base = Date.now()
+    return {
+      id: `demo-${cityIndex}-${index}`, name, shop, brand: shop, category, locality,
+      distance: distance + cityIndex * 0.2, pricePaise: price * 100, originalPaise: original * 100,
+      stock, art, dateType, days, listingKind, dietary,
+      pickupUntil: base + days * 86_400_000 - 3_600_000,
+      createdAt: base - index * 600_000,
+    }
+  },
 ))
 
 export const money = paise => `₹${(paise / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`

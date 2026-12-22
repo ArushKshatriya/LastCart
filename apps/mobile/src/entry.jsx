@@ -2,17 +2,18 @@ import { allergenOptions, categories, dietaryLabels, dietaryOptions, indiaDistri
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Redirect, useLocalSearchParams, useRouter } from 'expo-router'
 import { useRef, useState } from 'react'
-import { Alert, Keyboard, KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native'
+import { Alert, Keyboard, KeyboardAvoidingView, Linking, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import Svg, { Path } from 'react-native-svg'
 import { capabilities, connected, currentAccount, merchantApplications, registerShop, resendVerification, sendReset, shopRequest, signIn, signInWithGoogle, signOut, signUp } from './api'
 import { termsUrl } from './config'
 import { isExpoGo, supportsNativeGoogle } from './google-auth'
 import { ArrowUpRight, ShoppingBag, User } from './icons'
+import { languages, useT } from './i18n'
 import { QrScanner } from './qr-scanner'
 import { useEntryRole, useShop } from './state'
 import { useTheme, themedStyles, fonts } from './theme'
-import { BrandLockup, Button, Label, Sheet } from './ui'
+import { BrandLockup, Button, Label, OfflineBanner, Sheet } from './ui'
 
 const roles = [
   { id: 'customer', title: 'I’M SHOPPING', copy: 'Find nearby deals and buy in store.', Icon: User },
@@ -21,7 +22,7 @@ const roles = [
 const modes = { login: 'SIGN IN', register: 'CREATE ACCOUNT', reset: 'RESET PASSWORD', verify: 'RESEND VERIFICATION' }
 
 export function resetAccountQueries(client) {
-  for (const key of ['account', 'reservations', 'customer-stats', 'followed-shops', 'pickup-preferences', 'pickup-notifications', 'shop-applications', 'merchant-stock', 'merchant-billing']) {
+  for (const key of ['account', 'reservations', 'customer-stats', 'followed-shops', 'pickup-preferences', 'pickup-notifications', 'shop-applications', 'merchant-stock', 'merchant-billing', 'merchant-analytics']) {
     void client.resetQueries({ queryKey: [key] })
   }
 }
@@ -36,13 +37,13 @@ function authError(error) {
   return 'Could not complete the request. Check your connection and try again.'
 }
 
-function Panel({ children, footer, scrollRef }) {
+function Panel({ children, footer = undefined, scrollRef = undefined, refreshControl = undefined }) {
   const color = useTheme()
   const styles = getStyles(color)
   return (
     <SafeAreaView style={styles.safe}>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <ScrollView ref={scrollRef} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.scroll}>
+        <ScrollView ref={scrollRef} keyboardShouldPersistTaps="handled" refreshControl={refreshControl} contentContainerStyle={styles.scroll}>
           <View style={styles.brand}>
             <BrandLockup />
           </View>
@@ -106,14 +107,16 @@ function EntryField({ label, ...props }) {
 export function Welcome() {
   const color = useTheme()
   const styles = getStyles(color)
+  const { t, lang, setLanguage } = useT()
   const router = useRouter()
   const client = useQueryClient()
   const setEntryRole = useShop(state => state.setEntryRole)
   const features = useQuery({ queryKey: ['capabilities'], queryFn: capabilities, enabled: connected, retry: 1 })
   const account = useQuery({ queryKey: ['account'], queryFn: currentAccount, enabled: connected })
   const params = useLocalSearchParams()
+  const paramMode = Array.isArray(params.mode) ? params.mode[0] : params.mode
   const [role, setRole] = useState(() => params.role === 'customer' ? roles[0] : null)
-  const [mode, setMode] = useState(() => ['register', 'reset'].includes(params.mode) ? params.mode : 'login')
+  const [mode, setMode] = useState(() => paramMode === 'register' || paramMode === 'reset' ? paramMode : 'login')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [name, setName] = useState('')
@@ -126,7 +129,7 @@ export function Welcome() {
   }
 
   const auth = useMutation({
-    mutationFn: action => {
+    mutationFn: /** @param {string} action */ action => {
       const address = email.trim().toLowerCase()
       if (action === 'google') return signInWithGoogle()
       if (action === 'register') return signUp(address, password, name.trim())
@@ -166,9 +169,18 @@ export function Welcome() {
   if (!role) return (
     <Panel>
       {profileBackButton}
+      <View style={styles.recovery}>
+        {languages.map(item => (
+          <Button key={item.id} selected={lang === item.id} onPress={() => setLanguage(item.id)}>{item.label}</Button>
+        ))}
+      </View>
       <Masthead first="GOOD FOOD." second="LAST CALL." outline />
-      <Label display size={32}>HOW WILL YOU USE LASTCART?</Label>
-      <View style={styles.roles}>{roles.map(option => <RoleCard key={option.id} role={option} select={setRole} />)}</View>
+      <Label display size={32}>{t('rolePrompt')}</Label>
+      <View style={styles.roles}>{roles.map(option => <RoleCard key={option.id} role={{
+        ...option,
+        title: option.id === 'customer' ? t('roleCustomerTitle') : t('roleShopTitle'),
+        copy: option.id === 'customer' ? t('roleCustomerCopy') : t('roleShopCopy'),
+      }} select={setRole} />)}</View>
     </Panel>
   )
 
@@ -183,7 +195,7 @@ export function Welcome() {
     <Panel>
       {profileBackButton}
       <Pressable accessibilityRole="button" disabled={auth.isPending} onPress={() => { changeMode('login'); setRole(null) }} style={styles.back}>
-        <Label bold tone={color.acid}>‹ CHANGE ROLE</Label>
+        <Label bold tone={color.acid}>‹ {t('changeRole')}</Label>
       </Pressable>
       <Masthead first={role.id === 'customer' ? 'SHOP' : 'SELL'} second="SMARTER." outline />
       <Label display size={35}>{modes[mode]}</Label>
@@ -250,15 +262,19 @@ const getStyles = themedStyles(color => StyleSheet.create({
   field: { paddingHorizontal: 14, minHeight: 49, borderRadius: 14, backgroundColor: color.input.fill, color: color.input.text, fontFamily: fonts.body },
   textAction: { minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start', backgroundColor: color.buttonFill, borderRadius: 9, paddingHorizontal: 12 },
   recovery: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
+  statsGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  statCard: { flexBasis: '48%', flexGrow: 1, minWidth: 140, padding: 12, borderRadius: 12, borderWidth: 1, borderColor: color.line, backgroundColor: color.panel, gap: 4 },
   footer: { width: '100%', maxWidth: 520, alignSelf: 'center', paddingHorizontal: 16, paddingVertical: 10, gap: 6, backgroundColor: color.background },
 }))
 
 const merchantTermsVersion = TERMS_VERSION
+/** @type {Array<[string, string, number, import('react-native').KeyboardTypeOptions?]>} */
 const shopFields = [
   ['name', 'Shop name', 80], ['city', 'City', 80], ['area', 'Area / neighbourhood (optional)', 80],
   ['street', 'Street / road', 120], ['shopNumber', 'Shop number / building', 50],
   ['pin', 'PIN code', 12, 'number-pad'], ['phone', 'Contact phone', 28, 'phone-pad'],
 ]
+/** @type {Array<[string, string, number, import('react-native').KeyboardTypeOptions?]>} */
 const listingFields = [
   ['name', 'Product name', 90], ['brand', 'Brand', 60],
   ['price', 'Discounted price (₹)', 8, 'decimal-pad'], ['original', 'MRP (₹)', 8, 'decimal-pad'],
@@ -377,6 +393,7 @@ function confirmAction(title, message, confirmLabel, onConfirm) {
 export function Shopkeeper() {
   const color = useTheme()
   const styles = getStyles(color)
+  const { t, lang, setLanguage } = useT()
   const router = useRouter()
   const client = useQueryClient()
   const { ready, role } = useEntryRole()
@@ -384,9 +401,10 @@ export function Shopkeeper() {
   const applications = useQuery({ queryKey: ['shop-applications'], queryFn: merchantApplications, enabled: Boolean(account.data) })
   const features = useQuery({ queryKey: ['capabilities'], queryFn: capabilities, enabled: connected })
   const [selectedShop, setSelectedShop] = useState(null)
-  const [shopForm, setShopForm] = useState({})
-  const [shopPicker, setShopPicker] = useState(null)
-  const [listingForm, setListingForm] = useState({})
+  const [shopTab, setShopTab] = useState('desk')
+  const [shopForm, setShopForm] = useState(/** @type {Record<string, string>} */ ({}))
+  const [shopPicker, setShopPicker] = useState(/** @type {'state' | 'district' | null} */ (null))
+  const [listingForm, setListingForm] = useState(/** @type {Record<string, string>} */ ({}))
   const [pickupCode, setPickupCode] = useState('')
   const [scanningQr, setScanningQr] = useState(false)
   const [category, setCategory] = useState('Bakery')
@@ -411,6 +429,9 @@ export function Shopkeeper() {
   const billing = useQuery({
     queryKey: ['merchant-billing', shopId], queryFn: () => shopRequest(shopId, '/billing'), enabled: Boolean(shopId),
   })
+  const analytics = useQuery({
+    queryKey: ['merchant-analytics', shopId], queryFn: () => shopRequest(shopId, '/analytics'), enabled: Boolean(shopId),
+  })
   const registration = useMutation({
     mutationFn: () => editingAddress
       ? shopRequest(shopId, '/location', { method: 'PATCH', body: {
@@ -432,7 +453,7 @@ export function Shopkeeper() {
     },
   })
   const change = useMutation({
-    mutationFn: ({ path, method = 'POST', body }) => shopRequest(shopId, path, { method, body }),
+    mutationFn: /** @param {{ path: string, method?: string, body?: unknown }} req */ ({ path, method = 'POST', body }) => shopRequest(shopId, path, { method, body }),
     onSuccess: (_data, { path, method }) => {
       if (path === '/batches') {
         setListingForm({})
@@ -453,6 +474,7 @@ export function Shopkeeper() {
       }
       void stock.refetch()
       void billing.refetch()
+      void analytics.refetch()
       void applications.refetch()
     },
   })
@@ -498,7 +520,7 @@ export function Shopkeeper() {
       setNotice('')
       change.mutate({ path: '/batches', body: listingPayload(listingForm, category, dateType, showContact, listingKind, dietary) })
     } catch (failure) {
-      setNotice(merchantErrors[failure.message])
+      setNotice(merchantErrors[/** @type {Error} */ (failure)?.message])
     }
   }
   function duplicateBatch(item) {
@@ -530,14 +552,33 @@ export function Shopkeeper() {
     setNotice(`Loaded template from "${item.name}". Confirm stock, times, and terms below.`)
     panelScroll.current?.scrollTo({ y: listingOffset.current, animated: true })
   }
-  const field = ([key, label, maxLength, keyboardType], values, setValues) => (
+  const field = ([key, label, maxLength, keyboardType = undefined], values, setValues) => (
     <EntryField key={key} label={label} maxLength={maxLength} keyboardType={keyboardType}
       value={values[key] ?? ''} onChangeText={value => setValues(current => ({ ...current, [key]: value }))} />
   )
   const money = paise => '₹' + (paise / 100).toFixed(paise % 100 ? 2 : 0)
 
+  function refreshShop() {
+    void applications.refetch()
+    if (shopId) {
+      void stock.refetch()
+      void billing.refetch()
+      void analytics.refetch()
+    }
+  }
+
   return (
-    <Panel scrollRef={panelScroll} footer={canShowCreateShop ? <>
+    <Panel
+      scrollRef={panelScroll}
+      refreshControl={
+        <RefreshControl
+          refreshing={applications.isRefetching || stock.isRefetching || analytics.isRefetching}
+          onRefresh={refreshShop}
+          tintColor={color.acid}
+          colors={[color.acid]}
+        />
+      }
+      footer={canShowCreateShop ? <>
       {(shopValidation || registration.isError) && <Label size={12} tone={color.orange} accessibilityLiveRegion="polite">
         {shopValidation || merchantErrors[registration.error?.message] || 'Could not create the shop. Try again.'}
       </Label>}
@@ -548,7 +589,16 @@ export function Shopkeeper() {
       </Button>
     </> : null}>
       <Masthead first="THE SHOP" second="DESK." outline />
-      <Label display size={34}>SHOPKEEPER DASHBOARD</Label>
+      <OfflineBanner
+        visible={connected && (applications.isError || stock.isError || billing.isError || analytics.isError)}
+        onRetry={refreshShop}
+      />
+      <View style={styles.recovery}>
+        {languages.map(item => (
+          <Button key={item.id} selected={lang === item.id} onPress={() => setLanguage(item.id)}>{item.label}</Button>
+        ))}
+      </View>
+      <Label display size={34}>{t('shopDashboard')}</Label>
       {account.data && <Label tone={color.muted}>Signed in as {account.data.email}</Label>}
       {applications.isPending && <Label tone={color.muted}>Loading shops…</Label>}
       {applications.isError && <Button onPress={() => applications.refetch()}>RETRY LOADING SHOPS</Button>}
@@ -559,6 +609,7 @@ export function Shopkeeper() {
       {shops.length > 1 && <View style={styles.recovery}>{shops.map(item =>
         <Button key={item.shopId} selected={shopId === item.shopId} disabled={busy} onPress={() => {
           setSelectedShop(item.shopId)
+          setShopTab('desk')
           setListingForm({})
           setListingTerms(false)
           setShowContact(false)
@@ -588,10 +639,10 @@ export function Shopkeeper() {
             <Label tone={color.muted}>Shop registration requires a security check that is not available in the mobile app on this server.</Label>
           </> : <>
             {!editingAddress && field(shopFields[0], shopForm, setShopForm)}
-            {[
+            {/** @type {Array<['state' | 'district', string, boolean]>} */ ([
               ['state', 'State / Union Territory', false],
               ['district', 'District', !shopForm.state],
-            ].map(([key, label, disabled]) => (
+            ]).map(([key, label, disabled]) => (
               <View key={key} style={styles.fieldGroup}>
                 <Label bold size={12} tone={color.muted}>{label.toUpperCase()}</Label>
                 <Pressable accessibilityRole="button" accessibilityLabel={shopForm[key] || label}
@@ -614,6 +665,49 @@ export function Shopkeeper() {
       </View>}
       {shop && !showSetup && <>
         <Label display size={28}>{shop.name}</Label>
+        <View style={styles.recovery}>
+          <View style={{ flex: 1 }}>
+            <Button selected={shopTab === 'desk'} onPress={() => setShopTab('desk')}>{t('deskTab')}</Button>
+          </View>
+          <View style={{ flex: 1 }}>
+            <Button selected={shopTab === 'analytics'} onPress={() => setShopTab('analytics')}>{t('analyticsTab')}</Button>
+          </View>
+        </View>
+        {shopTab === 'analytics' ? (
+          <View style={styles.form}>
+            <Label display size={24}>{t('analyticsSummaryTitle')}</Label>
+            {analytics.isPending && <Label tone={color.muted}>Loading analytics…</Label>}
+            {analytics.isError && <Button onPress={() => analytics.refetch()}>{t('retryNow')}</Button>}
+            {analytics.data && (
+              <View style={styles.statsGrid}>
+                <View style={styles.statCard}>
+                  <Label size={11} bold tone={color.muted}>{t('itemsListedLabel').toUpperCase()}</Label>
+                  <Label display size={34} tone={color.acid}>{analytics.data.itemsListed}</Label>
+                </View>
+                <View style={styles.statCard}>
+                  <Label size={11} bold tone={color.muted}>{t('pickupsCompletedLabel').toUpperCase()}</Label>
+                  <Label display size={34} tone={color.acid}>{analytics.data.pickupsCompleted}</Label>
+                  {analytics.data.unitsRescued > 0 && (
+                    <Label size={11} tone={color.muted}>{analytics.data.unitsRescued} units rescued</Label>
+                  )}
+                </View>
+                <View style={styles.statCard}>
+                  <Label size={11} bold tone={color.muted}>{t('cancelledExpiredLabel').toUpperCase()}</Label>
+                  <Label display size={34} tone={color.orange}>{analytics.data.cancelledOrExpired}</Label>
+                </View>
+                <View style={styles.statCard}>
+                  <Label size={11} bold tone={color.muted}>{t('peakRescueHourLabel').toUpperCase()}</Label>
+                  <Label bold size={16} tone={analytics.data.peakRescueHour ? color.acid : color.muted}>
+                    {analytics.data.peakRescueHour?.label ?? t('noPickupsYet')}
+                  </Label>
+                  {analytics.data.peakRescueHour && (
+                    <Label size={11} tone={color.muted}>{analytics.data.peakRescueHour.count} collected</Label>
+                  )}
+                </View>
+              </View>
+            )}
+          </View>
+        ) : <>
         {shop.locationMatched === 0 && <View style={styles.recovery}>
           <Button disabled={busy} onPress={() => change.mutate({ path: '/location' })}>
             RETRY ADDRESS MATCH
@@ -631,7 +725,7 @@ export function Shopkeeper() {
         </View>}
         {billing.isError && <Button onPress={() => billing.refetch()}>RETRY BILLING</Button>}
         <View style={styles.form} onLayout={event => { listingOffset.current = event.nativeEvent.layout.y }}>
-          <Label display size={28}>LIST A PRODUCT</Label>
+          <Label display size={28}>{t('listProduct')}</Label>
           <Label bold>LISTING TYPE</Label>
           <View style={styles.recovery}>
             {[['item', 'Single item'], ['surprise_bag', 'Surprise bag']].map(([kind, title]) => (
@@ -686,11 +780,11 @@ export function Shopkeeper() {
             <Label size={12} tone={color.muted}>Accept the listing terms above to enable submission.</Label>
           )}
           <Button primary disabled={busy || !listingTerms || shop.locationMatched === 0} onPress={submitListing}>
-            {change.isPending && change.variables?.path === '/batches' ? 'SUBMITTING…' : 'SUBMIT FOR REVIEW'}
+            {change.isPending && change.variables?.path === '/batches' ? 'SUBMITTING…' : t('submitReview')}
           </Button>
         </View>
         <View style={styles.form}>
-          <Label display size={28}>VERIFY A PICKUP</Label>
+          <Label display size={28}>{t('verifyPickup')}</Label>
           <EntryField label="6-char code or full QR code" value={pickupCode} onChangeText={setPickupCode}
             maxLength={64} autoCapitalize="characters" autoCorrect={false} />
           {pickupCode.trim().length > 0 && !/^([2-9A-HJ-NP-Z]{6}|[a-f0-9]{64})$/i.test(pickupCode.trim()) && (
@@ -702,11 +796,11 @@ export function Shopkeeper() {
                 setNotice('')
                 const code = pickupCode.trim()
                 change.mutate({ path: '/pickups/redeem', body: { code: code.length === 6 ? code.toUpperCase() : code.toLowerCase() } })
-              }}>REDEEM PICKUP</Button>
+              }}>{t('redeemPickup')}</Button>
             </View>
             <View style={{ flex: 1 }}>
               <Button disabled={busy} onPress={() => setScanningQr(value => !value)}>
-                {scanningQr ? 'CLOSE CAMERA' : 'SCAN QR'}
+                {scanningQr ? t('closeCamera') : t('scanQr')}
               </Button>
             </View>
           </View>
@@ -720,7 +814,7 @@ export function Shopkeeper() {
             }}
           />}
         </View>
-        <Label display size={28}>INVENTORY</Label>
+        <Label display size={28}>{t('inventory')}</Label>
         {stock.isPending && <Label>Loading inventory…</Label>}
         {stock.isError && <Button onPress={() => stock.refetch()}>RETRY INVENTORY</Button>}
         {stock.data?.items.length === 0 && <Label>No products listed yet.</Label>}
@@ -735,19 +829,20 @@ export function Shopkeeper() {
                 onPress={() => change.mutate({ path: '/batches/' + encodeURIComponent(item.id), method: 'PATCH', body: { delta: 1 } })}>+1 STOCK</Button>
               {item.moderationStatus === 'pending' && <Button disabled={busy}
                 onPress={() => confirmAction('Withdraw listing?', 'This removes the pending listing and refunds your listing credit.', 'Withdraw',
-                  () => change.mutate({ path: '/batches/' + encodeURIComponent(item.id) + '/withdraw' }))}>WITHDRAW</Button>}
+                  () => change.mutate({ path: '/batches/' + encodeURIComponent(item.id) + '/withdraw' }))}>{t('withdraw')}</Button>}
               <Button primary disabled={busy}
                 onPress={() => confirmAction('Mark sold out?', 'Remove this batch from shoppers and cancel any outstanding pickups?', 'Mark sold out',
-                  () => change.mutate({ path: '/batches/' + encodeURIComponent(item.id) + '/sold-out' }))}>MARK SOLD OUT</Button>
+                  () => change.mutate({ path: '/batches/' + encodeURIComponent(item.id) + '/sold-out' }))}>{t('markSoldOut')}</Button>
             </>}
             {item.moderationStatus !== 'rejected' && (
-              <Button disabled={busy} onPress={() => duplicateBatch(item)}>DUPLICATE / RELIST</Button>
+              <Button disabled={busy} onPress={() => duplicateBatch(item)}>{t('duplicateRelist')}</Button>
             )}
           </View>
         </View>)}
+        </>}
       </>}
-      <Button disabled={busy} onPress={() => { useShop.getState().setEntryRole(null); router.replace('/welcome') }}>CHANGE ROLE</Button>
-      <Button disabled={busy || exit.isPending} onPress={() => exit.mutate()}>SIGN OUT</Button>
+      <Button disabled={busy} onPress={() => { useShop.getState().setEntryRole(null); router.replace('/welcome') }}>{t('changeRole')}</Button>
+      <Button disabled={busy || exit.isPending} onPress={() => exit.mutate()}>{t('signOut')}</Button>
       {shopPicker && <Sheet title={shopPicker === 'state' ? 'STATE / UNION TERRITORY' : 'DISTRICT'} close={() => setShopPicker(null)}>
         {(shopPicker === 'state' ? indiaStatesAndTerritories : indiaDistrictsByState[shopForm.state] ?? []).map(value =>
           <Button key={value} selected={shopForm[shopPicker] === value} onPress={() => {

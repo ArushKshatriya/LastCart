@@ -8,11 +8,12 @@ import { SvgXml } from 'react-native-svg'
 import { dietaryLabels, savingsPercent } from '@lastcart/shared'
 import { imageUrl } from './api'
 import { money } from './demo'
+import { useT } from './i18n'
 import { illustrations } from './illustrations'
 import { useShop } from './state'
 import { accentFill, onAccent, useTheme, themedStyles, fonts } from './theme'
 
-export function Label({ children, size = 13, tone, bold, display, style, ...props }) {
+export function Label({ children, size = 13, tone = undefined, bold = false, display = false, style = undefined, ...props }) {
   const color = useTheme()
   return <Text {...props} style={[
     { color: tone ?? color.text, fontSize: size, fontFamily: display ? fonts.display : bold ? fonts.bold : fonts.body }, style,
@@ -32,7 +33,7 @@ export function BrandLockup({ compact = false }) {
   </View>
 }
 
-export function Button({ children, onPress, primary = false, selected = false, disabled = false, label }) {
+export function Button({ children, onPress, primary = false, selected = false, disabled = false, label = undefined }) {
   const color = useTheme()
   const styles = getStyles(color)
   return (
@@ -174,7 +175,7 @@ export function ProductCard({ deal, onOpen, index }) {
   )
 }
 
-export function Sheet({ title, children, close, backLabel }) {
+export function Sheet({ title, children, close, backLabel = undefined }) {
   const color = useTheme()
   const styles = getStyles(color)
   const translate = useSharedValue(550)
@@ -219,6 +220,23 @@ export function Sheet({ title, children, close, backLabel }) {
   )
 }
 
+export function OfflineBanner({ visible, onRetry = undefined, message = undefined }) {
+  const color = useTheme()
+  const styles = getStyles(color)
+  const { t } = useT()
+  if (!visible) return null
+  return (
+    <View accessibilityRole="alert" style={styles.offlineBanner}>
+      <Label size={12} bold tone={color.orange} style={{ flex: 1 }}>{message || t('offlineBannerText')}</Label>
+      {onRetry && (
+        <Pressable accessibilityRole="button" onPress={onRetry} style={styles.offlineRetry}>
+          <Label size={12} bold tone={color.acid}>{t('retryNow')}</Label>
+        </Pressable>
+      )}
+    </View>
+  )
+}
+
 const getStyles = themedStyles(color => StyleSheet.create({
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   tagChip: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, backgroundColor: color.accentSurface, borderWidth: 1, borderColor: color.line },
@@ -240,4 +258,10 @@ const getStyles = themedStyles(color => StyleSheet.create({
   sheetHeader: { paddingTop: 10, paddingBottom: 12 },
   handle: { width: 36, height: 4, borderRadius: 3, backgroundColor: color.muted, alignSelf: 'center', marginBottom: 8 },
   close: { width: 44, height: 44, backgroundColor: color.buttonFill, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+  offlineBanner: {
+    flexDirection: 'row', alignItems: 'center', gap: 10, marginHorizontal: 16, marginTop: 8, marginBottom: 4,
+    paddingHorizontal: 12, paddingVertical: 9, borderRadius: 12, borderWidth: 1,
+    borderColor: color.orange, backgroundColor: color.dangerSurface,
+  },
+  offlineRetry: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8, backgroundColor: color.buttonFill },
 }))

@@ -56,6 +56,8 @@ export function findDeals(deals, { locality, category, query = '', maxDistance =
   }).sort((a, b) => {
     if (sort === 'price') return a.pricePaise - b.pricePaise
     if (sort === 'discount') return savingsPercent(b) - savingsPercent(a)
+    if (sort === 'ending_soon') return (a.pickupUntil ?? Infinity) - (b.pickupUntil ?? Infinity)
+    if (sort === 'newest') return (b.createdAt ?? 0) - (a.createdAt ?? 0)
     return a.distance - b.distance
   })
 }

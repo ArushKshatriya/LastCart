@@ -1,5 +1,5 @@
 import { sendModerationAlerts } from '../apps/api/src/report-alerts.js'
-import { sendPendingDropAlerts, sendPendingPush } from '../apps/api/src/push.js'
+import { enqueueExpiryReminders, sendPendingDropAlerts, sendPendingPush } from '../apps/api/src/push.js'
 import assert from 'node:assert/strict'
 import { webcrypto } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -20,7 +20,7 @@ async function fixture(t) {
   const directory = await mkdtemp(join(tmpdir(), 'lastcart-tests-'))
   t.after(() => rm(directory, { recursive: true, force: true }))
   const DB = sqliteBinding(join(directory, 'market.sqlite'))
-  await DB.setup('apps/api/migrations/0001_market.sql', 'apps/api/migrations/0002_operations.sql', 'apps/api/migrations/0003_accounts_and_delivery.sql', 'apps/api/migrations/0004_account_cleanup.sql', 'apps/api/migrations/0005_merchant_address.sql', 'apps/api/migrations/0006_merchant_billing.sql', 'apps/api/migrations/0007_listing_details.sql', 'apps/api/migrations/0008_report_moderation.sql', 'apps/api/migrations/0009_integrity_fixes.sql', 'apps/api/migrations/0010_improvements.sql', 'apps/api/migrations/0011_second_pass.sql', 'apps/api/migrations/0012_marketplace_features.sql', 'apps/api/migrations/0013_ratings_and_dietary.sql', 'apps/api/seed.sql')
+  await DB.setup('apps/api/migrations/0001_market.sql', 'apps/api/migrations/0002_operations.sql', 'apps/api/migrations/0003_accounts_and_delivery.sql', 'apps/api/migrations/0004_account_cleanup.sql', 'apps/api/migrations/0005_merchant_address.sql', 'apps/api/migrations/0006_merchant_billing.sql', 'apps/api/migrations/0007_listing_details.sql', 'apps/api/migrations/0008_report_moderation.sql', 'apps/api/migrations/0009_integrity_fixes.sql', 'apps/api/migrations/0010_improvements.sql', 'apps/api/migrations/0011_second_pass.sql', 'apps/api/migrations/0012_marketplace_features.sql', 'apps/api/migrations/0013_ratings_and_dietary.sql', 'apps/api/migrations/0014_ux_and_discovery.sql', 'apps/api/seed.sql')
   const env = { DB, ALLOW_TEST_RESERVATIONS: '1', PICKUP_SECRET: pickupSecret, MERCHANT_KEY: merchantKey, MERCHANT_SHOP_ID: shopId }
   async function request(path, { method = 'GET', token, key, payload, overrides } = {}) {
     const response = await app.request(path, {
@@ -963,4 +963,133 @@ test('post-pickup ratings build verified shop score and dietary/allergen chips f
   })
   const bakehouse = nearbyAfter.body.items.find(shop => shop.id === shopId)
   assert.deepEqual(bakehouse.shopRating, { up: 1, total: 2, scorePercent: 50 })
+})
+
+test('ending_soon and newest sorts work with cursor pagination and orders include shop and savings metadata', async t => {
+  const { DB, request, guest, reserve } = await fixture(t)
+  const now = Date.now()
+  const firstBatch = await request('/v1/merchant/batches', {
+    method: 'POST', token: merchantKey,
+    payload: {
+      name: 'Morning Croissant Box', brand: 'Bakehouse', category: 'Bakery',
+      pricePaise: 6000, originalPaise: 15000, stock: 4, dateType: 'Use by',
+      pickupUntil: now + 7_200_000, dateAt: now + 10_800_000, termsVersion: '2026-12-09',
+    },
+  })
+  assert.equal(firstBatch.status, 201)
+  const secondBatch = await request('/v1/merchant/batches', {
+    method: 'POST', token: merchantKey,
+    payload: {
+      name: 'Urgent Sourdough', brand: 'Bakehouse', category: 'Bakery',
+      pricePaise: 4000, originalPaise: 10000, stock: 3, dateType: 'Use by',
+      pickupUntil: now + 1_800_000, dateAt: now + 5_400_000, termsVersion: '2026-12-09',
+    },
+  })
+  assert.equal(secondBatch.status, 201)
+  await DB.prepare("UPDATE batches SET created_at=1000 WHERE id=?").bind(firstBatch.body.id).run()
+  await DB.prepare("UPDATE batches SET created_at=2000 WHERE id=?").bind(secondBatch.body.id).run()
+  await DB.prepare("UPDATE batches SET moderation_status='approved' WHERE id IN (?, ?)").bind(firstBatch.body.id, secondBatch.body.id).run()
+
+  const endingSoon = await request('/v1/deals?locality=Thane%20West&sort=ending_soon&shopId=thane-bakehouse')
+  assert.equal(endingSoon.status, 200)
+  const urgentIdx = endingSoon.body.items.findIndex(item => item.id === secondBatch.body.id)
+  const laterIdx = endingSoon.body.items.findIndex(item => item.id === firstBatch.body.id)
+  assert.ok(urgentIdx >= 0 && laterIdx > urgentIdx)
+
+  const page1 = await request('/v1/deals?locality=Thane%20West&sort=newest&limit=1')
+  assert.equal(page1.status, 200)
+  assert.equal(page1.body.items[0].id, secondBatch.body.id)
+  const page2 = await request(`/v1/deals?locality=Thane%20West&sort=newest&limit=1&cursor=${encodeURIComponent(page1.body.nextCursor)}`)
+  assert.equal(page2.status, 200)
+  assert.equal(page2.body.items[0].id, firstBatch.body.id)
+
+  const buyer = await guest()
+  const order = await reserve(buyer, 'enriched-order', [{ batchId: secondBatch.body.id, quantity: 2 }])
+  assert.equal(order.status, 201)
+  assert.equal(order.body.shopName, 'The Bakehouse')
+  assert.equal(order.body.shopLocality, 'Thane West')
+  assert.equal(order.body.savingsPaise, 12000)
+  assert.ok(order.body.createdAt > 0)
+  assert.equal(order.body.items[0].art, 'bread')
+  assert.equal(order.body.items[0].listingKind, 'item')
+
+  const list = await request('/v1/reservations', { token: buyer })
+  assert.equal(list.status, 200)
+  assert.equal(list.body.items[0].shopName, 'The Bakehouse')
+  assert.equal(list.body.items[0].savingsPaise, 12000)
+})
+
+test('expiry push reminders fire once at 10 minutes left and shop analytics summarizes 7-day impact', async t => {
+  const { DB, request, guest, reserve } = await fixture(t)
+  const [shopper, optedOutShopper] = await Promise.all([guest(), guest()])
+  assert.equal((await request('/v1/customer/push-device', {
+    method: 'PUT', token: shopper, payload: { token: 'ExponentPushToken[expiry-device-001]' }, overrides: { ENABLE_PUSH: '1' },
+  })).status, 200)
+  assert.equal((await request('/v1/customer/push-device', {
+    method: 'PUT', token: optedOutShopper, payload: { token: 'ExponentPushToken[expiry-device-002]' }, overrides: { ENABLE_PUSH: '1' },
+  })).status, 200)
+  assert.equal((await request('/v1/customer/preferences', {
+    method: 'PATCH', token: optedOutShopper, payload: { pickupUpdates: false },
+  })).status, 200)
+
+  const order1 = (await reserve(shopper, 'exp-1', [{ batchId: 'local-1', quantity: 1 }])).body
+  const order2 = (await reserve(optedOutShopper, 'exp-2', [{ batchId: 'local-1', quantity: 1 }])).body
+  const order3 = (await reserve(optedOutShopper, 'exp-3', [{ batchId: 'local-1', quantity: 1 }])).body
+
+  // Outside 10-minute window: nothing enqueued yet
+  assert.equal(await enqueueExpiryReminders(DB, order1.expiresAt - 12 * 60_000), 0)
+  // Inside 10-minute window: only opted-in shopper receives reminder, and repeat cron is idempotent
+  const reminderAt = order1.expiresAt - 10 * 60_000
+  assert.equal(await enqueueExpiryReminders(DB, reminderAt), 1)
+  assert.equal(await enqueueExpiryReminders(DB, order1.expiresAt - 5 * 60_000), 0)
+
+  // Dispatch push and capture message sent to Expo
+  const dispatched = []
+  const realFetch = globalThis.fetch
+  globalThis.fetch = async (url, init) => {
+    dispatched.push({ url, payload: JSON.parse(init.body) })
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ data: [{ status: 'ok', id: 'ticket-exp-1' }] }),
+    }
+  }
+  try {
+    await sendPendingPush({ DB, ENABLE_PUSH: '1', PICKUP_SECRET: pickupSecret }, reminderAt)
+  } finally {
+    globalThis.fetch = realFetch
+  }
+  const expiryPush = dispatched.flatMap(entry => entry.payload).find(msg => msg.data?.type === 'expiring_soon')
+  assert.ok(expiryPush)
+  assert.equal(expiryPush.to, 'ExponentPushToken[expiry-device-001]')
+  assert.equal(expiryPush.body, `Your Sourdough loaf pickup expires in 10 min — show code ${order1.pickupShortCode}`)
+
+  // Redeem order1, cancel order2, force order3 past expiry without running expireOrders, and add a new batch
+  const beforeAnalytics = await request('/v1/merchant/analytics', { token: merchantKey })
+  assert.equal(beforeAnalytics.status, 200)
+  assert.equal((await request('/v1/merchant/pickups/redeem', {
+    method: 'POST', token: merchantKey, payload: { code: order1.pickupShortCode },
+  })).status, 200)
+  assert.equal((await request(`/v1/reservations/${order2.id}/cancel`, { method: 'POST', token: optedOutShopper })).status, 200)
+  await DB.prepare('UPDATE orders SET created_at=?, expires_at=? WHERE id=?').bind(Date.now() - 20_000, Date.now() - 1000, order3.id).run()
+  const createdBatch = await request('/v1/merchant/batches', {
+    method: 'POST', token: merchantKey,
+    payload: {
+      name: 'Fresh Sourdough', brand: 'Bakehouse', category: 'Bakery',
+      pricePaise: 5000, originalPaise: 10000, stock: 2, dateType: 'Use by',
+      pickupUntil: Date.now() + 3_600_000, dateAt: Date.now() + 7_200_000, termsVersion: '2026-12-09',
+    },
+  })
+  assert.equal(createdBatch.status, 201)
+
+  assert.equal((await request('/v1/merchant/analytics', { token: shopper })).status, 401)
+  const analytics = await request('/v1/merchant/analytics', { token: merchantKey })
+  assert.equal(analytics.status, 200)
+  assert.equal(analytics.body.windowDays, 7)
+  assert.equal(analytics.body.itemsListed, beforeAnalytics.body.itemsListed + 1)
+  assert.equal(analytics.body.pickupsCompleted, 1)
+  assert.equal(analytics.body.cancelledOrExpired, 2)
+  assert.equal(analytics.body.unitsRescued, 1)
+  assert.equal(analytics.body.peakRescueHour?.count, 1)
+  assert.match(analytics.body.peakRescueHour?.label, /IST$/)
 })

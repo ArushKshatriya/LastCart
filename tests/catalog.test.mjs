@@ -48,3 +48,10 @@ test('dietary filter and conflict checks enforce valid food tags', () => {
   assert.equal(hasDietaryConflict(['eggless', 'contains_egg']), true)
   assert.equal(hasDietaryConflict(['pure_veg', 'jain', 'contains_nuts']), false)
 })
+
+test('ending_soon and newest sorts order deals by urgency and drop time', () => {
+  const olderSoon = { ...bread, id: 'old-soon', pickupUntil: 1000, createdAt: 100 }
+  const newerLater = { ...milk, id: 'new-later', pickupUntil: 3000, createdAt: 500 }
+  assert.deepEqual(findDeals([newerLater, olderSoon], { ...filters, sort: 'ending_soon' }).map(item => item.id), ['old-soon', 'new-later'])
+  assert.deepEqual(findDeals([olderSoon, newerLater], { ...filters, sort: 'newest' }).map(item => item.id), ['new-later', 'old-soon'])
+})

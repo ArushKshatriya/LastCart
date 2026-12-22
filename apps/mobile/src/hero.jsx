@@ -160,7 +160,7 @@ const tickerPhrases = [
 ]
 const tickerLabel = tickerPhrases.map(phrase => phrase.text).join('. ')
 
-function TickerSegment({ phrase, index, compact }) {
+function TickerSegment({ phrase, index, compact = false }) {
   const styles = getStyles(useTheme())
   return <View style={[styles.tickerSegment, { backgroundColor: phrase.fill }, compact && styles.tickerCompact]}>
     <Label display size={compact ? 22 : 37} tone={onAccent}

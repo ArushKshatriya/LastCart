@@ -10,23 +10,35 @@ const byKey = (db, user, key) => db.prepare(
 
 export async function getOrder(db, row, secret, now = Date.now()) {
   const status = row.status === 'reserved' && row.expires_at <= now ? 'expired' : row.status
-  const { results: items } = await db.prepare(`
-    SELECT i.batch_id AS batchId, p.name, i.quantity, i.price_paise AS pricePaise,
-      i.original_paise AS originalPaise, b.pickup_from AS pickupFrom, b.pickup_until AS pickupUntil FROM order_items i
-    JOIN batches b ON b.id=i.batch_id JOIN products p ON p.id=b.product_id
-    WHERE i.order_id=? ORDER BY i.batch_id
-  `).bind(row.id).all()
-  const ratingRow = status === 'collected' ? await db.prepare(
-    'SELECT thumb, tags_json AS tagsJson, created_at AS createdAt FROM order_ratings WHERE order_id=?'
-  ).bind(row.id).first() : null
+  const [{ results: items }, shop, ratingRow] = await Promise.all([
+    db.prepare(`
+      SELECT i.batch_id AS batchId, p.name, p.art, i.quantity, i.price_paise AS pricePaise,
+        i.original_paise AS originalPaise, b.listing_kind AS listingKind, b.pickup_from AS pickupFrom, b.pickup_until AS pickupUntil
+      FROM order_items i
+      JOIN batches b ON b.id=i.batch_id JOIN products p ON p.id=b.product_id
+      WHERE i.order_id=? ORDER BY i.batch_id
+    `).bind(row.id).all(),
+    db.prepare('SELECT name, locality, latitude, longitude FROM shops WHERE id=?').bind(row.shop_id).first(),
+    status === 'collected' ? db.prepare(
+      'SELECT thumb, tags_json AS tagsJson, created_at AS createdAt FROM order_ratings WHERE order_id=?'
+    ).bind(row.id).first() : Promise.resolve(null),
+  ])
   const rating = ratingRow ? {
     thumb: ratingRow.thumb,
     tags: (() => { try { return JSON.parse(ratingRow.tagsJson) } catch { return [] } })(),
     createdAt: ratingRow.createdAt,
   } : null
+  const totalPaise = items.reduce((total, item) => total + item.pricePaise * item.quantity, 0)
+  const totalOriginalPaise = items.reduce((total, item) => total + item.originalPaise * item.quantity, 0)
   return {
-    id: row.id, shopId: row.shop_id, status, expiresAt: row.expires_at, items,
-    totalPaise: items.reduce((total, item) => total + item.pricePaise * item.quantity, 0),
+    id: row.id, shopId: row.shop_id,
+    shopName: shop?.name ?? 'Local shop',
+    shopLocality: shop?.locality ?? '',
+    shopLatitude: shop?.latitude ?? null,
+    shopLongitude: shop?.longitude ?? null,
+    status, createdAt: row.created_at, expiresAt: row.expires_at, items,
+    totalPaise,
+    savingsPaise: Math.max(0, totalOriginalPaise - totalPaise),
     ...(status === 'collected' ? { rating } : {}),
     ...(status === 'reserved' ? {
       pickupCode: await pickupToken(secret, row.id),
@@ -76,6 +88,6 @@ export async function placeOrder(db, user, key, request, secret, now = Date.now(
   }
   return {
     status: 201,
-    body: await getOrder(db, { id, shop_id: request.shopId, status: 'reserved', expires_at: expiresAt }, secret, now),
+    body: await getOrder(db, { id, shop_id: request.shopId, status: 'reserved', created_at: now, expires_at: expiresAt }, secret, now),
   }
 }

@@ -1,9 +1,9 @@
 import Svg, { Path } from 'react-native-svg'
 
 function icon(path) {
-  return function Icon({ color = 'currentColor', size = 24, strokeWidth = 2 }) {
+  return function Icon({ color = 'currentColor', size = 24, strokeWidth = 2, fill = 'none' }) {
     return <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" accessible={false}>
-      <Path d={path} stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" />
+      <Path d={path} fill={fill} stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" />
     </Svg>
   }
 }

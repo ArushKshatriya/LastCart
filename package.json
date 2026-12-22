@@ -8,6 +8,7 @@
   "scripts": {
     "mobile": "npm run start -w @lastcart/mobile --",
     "test": "node --test",
+    "typecheck": "tsc --noEmit",
     "check:reference": "node --test tests/reference.test.mjs",
     "api:local": "node apps/api/local/server.mjs",
     "api": "npm run start -w @lastcart/api"
@@ -15,5 +16,8 @@
   "overrides": {
     "react-native": "0.88.2",
     "react-native-screens": "~4.31.0"
+  },
+  "devDependencies": {
+    "typescript": "^7.1.2"
   }
 }

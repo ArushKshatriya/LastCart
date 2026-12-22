@@ -6,15 +6,32 @@ import { createJSONStorage, persist } from 'zustand/middleware'
 
 export const useShop = create(persist(set => ({
   appearance: 'dark',
+  language: 'en',
   shopperTermsVersion: null,
   acceptShopperTerms: shopperTermsVersion => set({ shopperTermsVersion }),
   setAppearance: appearance => set({ appearance }),
+  setLanguage: language => set({ language }),
   entryRole: null,
   setEntryRole: entryRole => set({ entryRole }),
   locality: localities[0],
+  setLocality: locality => set({ locality, place: null }),
   place: null,
   radius: 3,
-  setPlace: place => set({ place }),
+  recentPlaces: [],
+  recentSearches: [],
+  setPlace: place => set(state => {
+    if (!place || place.gps) return { place }
+    const filtered = state.recentPlaces.filter(item => item.label !== place.label)
+    return { place, recentPlaces: [{ label: place.label, coordinates: place.coordinates }, ...filtered].slice(0, 5) }
+  }),
+  clearRecentPlaces: () => set({ recentPlaces: [] }),
+  addRecentSearch: raw => set(state => {
+    const term = raw.trim()
+    if (term.length < 2) return state
+    const filtered = state.recentSearches.filter(item => item.toLowerCase() !== term.toLowerCase())
+    return { recentSearches: [term, ...filtered].slice(0, 6) }
+  }),
+  clearRecentSearches: () => set({ recentSearches: [] }),
   setRadius: radius => set({ radius }),
   saved: [],
   listings: {},
@@ -30,7 +47,9 @@ export const useShop = create(persist(set => ({
 }), {
   name: 'lastcart-demo-v1',
   storage: createJSONStorage(() => AsyncStorage),
-  partialize: ({ shopperTermsVersion, appearance, entryRole, locality, place, radius, saved, listings }) => ({ shopperTermsVersion, appearance, entryRole, locality, place, radius, saved, listings }),
+  partialize: ({ shopperTermsVersion, appearance, language, entryRole, locality, place, radius, recentPlaces, recentSearches, saved, listings }) => ({
+    shopperTermsVersion, appearance, language, entryRole, locality, place, radius, recentPlaces, recentSearches, saved, listings,
+  }),
 }))
 
 function subscribeToHydration(notify) {

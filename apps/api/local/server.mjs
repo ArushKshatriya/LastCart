@@ -4,6 +4,7 @@ import { mkdir, stat } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { app } from '../src/worker.js'
 import { expireOrders } from '../src/orders.js'
+import { enqueueExpiryReminders, sendPendingPush } from '../src/push.js'
 import { sqliteBinding } from './sqlite.mjs'
 
 globalThis.crypto ??= webcrypto
@@ -39,6 +40,8 @@ const featuresMigration = await DB.prepare("SELECT name FROM pragma_table_info('
 if (!featuresMigration) await DB.setup(file('../migrations/0012_marketplace_features.sql'))
 const ratingsMigration = await DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='order_ratings'").first()
 if (!ratingsMigration) await DB.setup(file('../migrations/0013_ratings_and_dietary.sql'))
+const uxMigration = await DB.prepare("SELECT name FROM pragma_table_info('batches') WHERE name='created_at'").first()
+if (!uxMigration) await DB.setup(file('../migrations/0014_ux_and_discovery.sql'))
 if (!existing) await DB.setup(file('../seed.sql'))
 
 const pickupSecret = process.env.PICKUP_SECRET
@@ -99,4 +102,10 @@ server.listen(port, host, () => {
   console.log(`Operator console: http://${host}:${port}/operator`)
   if (!process.env.MERCHANT_KEY) console.log(`Temporary merchant key: ${merchantKey}`)
 })
-setInterval(() => void expireOrders(DB).catch(() => console.error('Reservation expiry failed')), 30_000).unref()
+setInterval(() => {
+  const now = Date.now()
+  void expireOrders(DB, now)
+    .then(() => enqueueExpiryReminders(DB, now))
+    .then(() => sendPendingPush(env, now))
+    .catch(() => console.error('Reservation expiry tick failed'))
+}, 30_000).unref()

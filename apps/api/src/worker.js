@@ -6,7 +6,7 @@ import { termsPage, termsVersion } from './terms.js'
 import { accountRequestHeaders, authSettings } from './auth-settings.js'
 import { verifyApplicationChallenge } from './challenge.js'
 import { resetPage, verifiedPage } from './account-page.js'
-import { pushToken, sendPendingDropAlerts, sendPendingPush } from './push.js'
+import { enqueueExpiryReminders, pushToken, sendPendingDropAlerts, sendPendingPush } from './push.js'
 import { validImageKey } from './images.js'
 import { clientAddress, discoveryResponse, limit } from './platform.js'
 import { Hono } from 'hono'
@@ -14,11 +14,12 @@ import { bodyLimit } from 'hono/body-limit'
 import { z } from 'zod'
 import { listDeals, listNearbyShops, localities } from './catalog.js'
 import { digest, equalSecrets, sessionToken, shortCodeHash } from './crypto.js'
-import { createBatch, listingSchema, suspendBatch } from './merchant.js'
+import { createBatch, listingSchema, shopAnalytics, suspendBatch } from './merchant.js'
 import { operatorPage } from './operator-page.js'
 import { locateShopAddress } from './shop-address.js'
 import { expireOrders, getOrder, placeOrder } from './orders.js'
 
+/** @type {import('hono').Hono<{ Bindings: Record<string, any>, Variables: Record<string, any> }>} */
 const app = new Hono()
 const id = z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/)
 const hex = z.string().regex(/^[0-9a-f]{64}$/)
@@ -40,7 +41,7 @@ const filtersSchema = z.object({
   category: z.enum(['Bakery', 'Produce', 'Dairy', 'Pantry', 'Other']).optional(),
   listingKind: z.enum(['item', 'surprise_bag']).optional(),
   dietary: dietaryQuerySchema,
-  sort: z.enum(['nearby', 'price', 'discount']).default('nearby'),
+  sort: z.enum(['nearby', 'price', 'discount', 'ending_soon', 'newest']).default('nearby'),
   radius: z.coerce.number().min(0.1).max(100).default(100),
   minDiscount: z.coerce.number().int().min(0).max(100).default(0),
   limit: z.coerce.number().int().min(1).max(50).default(24),
@@ -239,7 +240,7 @@ app.post('/v1/reservations', async c => {
   const key = id.safeParse(c.req.header('Idempotency-Key'))
   if (!request.success || !key.success) return fail(c, 400, 'invalid_reservation')
   const result = await placeOrder(db(c), c.get('user'), key.data, request.data, c.env.PICKUP_SECRET)
-  return c.json(result.body, result.status)
+  return c.json(result.body, /** @type {import('hono/utils/http-status').ContentfulStatusCode} */ (result.status))
 })
 
 app.get('/v1/reservations', async c => {
@@ -680,6 +681,7 @@ app.use('/v1/merchant/*', async (c, next) => {
 })
 
 app.get('/v1/merchant/billing', async c => c.json(await billingOverview(db(c), c.get('shop'))))
+app.get('/v1/merchant/analytics', async c => c.json(await shopAnalytics(db(c), c.get('shop'))))
 
 app.post('/v1/merchant/location', async c => {
   const capped = await limit(c, 'SIGNUP_LIMIT', `geo:${c.get('shop')}`)
@@ -844,7 +846,12 @@ export { app }
 export default {
   fetch: app.fetch,
   scheduled(_event, env, context) {
-    context.waitUntil(expireOrders(env.DB).then(() => Promise.all([sendPendingPush(env), sendPendingDropAlerts(env)])))
+    const now = Date.now()
+    context.waitUntil(
+      expireOrders(env.DB, now)
+        .then(() => enqueueExpiryReminders(env.DB, now))
+        .then(() => Promise.all([sendPendingPush(env, now), sendPendingDropAlerts(env, now)])),
+    )
     context.waitUntil(sendModerationAlerts(env))
   },
 }

@@ -19,6 +19,19 @@ async function readStoredJson(key) {
   }
 }
 
+/**
+ * @typedef {Object} CallOptions
+ * @property {string} [token]
+ * @property {string} [cookie]
+ * @property {string} [key]
+ * @property {string} [shopId]
+ * @property {unknown} [body]
+ * @property {string} [method]
+ * @property {AbortSignal} [signal]
+ * @property {boolean} [includeToken]
+ */
+
+/** @param {string} path @param {CallOptions} [options] @returns {Promise<any>} */
 async function call(path, { token, cookie, key, shopId, body, method = 'GET', signal, includeToken = false } = {}) {
   if (!origin) throw new Error('api_not_configured')
   const response = await fetch(origin + path, {
@@ -36,6 +49,7 @@ async function call(path, { token, cookie, key, shopId, body, method = 'GET', si
   })
   const data = await response.json().catch(() => null)
   if (!response.ok) {
+    /** @type {Error & { status?: number }} */
     const error = new Error(data?.code || data?.error || 'request_failed')
     error.status = response.status
     throw error
@@ -59,7 +73,15 @@ function session() {
   return pendingSession
 }
 
-export function useDeals(locality, category = 'All', query = '', filters = { sort: 'nearby', maxDistance: Infinity, minDiscount: 0 }, shopId, center) {
+/**
+ * @param {string} locality
+ * @param {string} [category]
+ * @param {string} [query]
+ * @param {{ sort?: string, maxDistance?: number, minDiscount?: number, discounted?: boolean, listingKind?: string, dietary?: string[] }} [filters]
+ * @param {string} [shopId]
+ * @param {[number, number]} [center]
+ */
+export function useDeals(locality, category = 'All', query = '', filters = { sort: 'nearby', maxDistance: Infinity, minDiscount: 0 }, shopId = undefined, center = undefined) {
   return useInfiniteQuery({
     queryKey: ['deals', locality, category, query, filters.sort, String(filters.maxDistance), filters.minDiscount, filters.discounted, filters.listingKind, (filters.dietary ?? []).join(','), shopId, center],
     refetchInterval: connected ? 30_000 : false,
@@ -100,6 +122,19 @@ export function useSavedDeals(ids) {
       const pages = await Promise.all(groups.map(group => call('/v1/deals/saved', { method: 'POST', body: { ids: group }, signal })))
       const byId = new Map(pages.flatMap(page => page.items).map(item => [item.id, item]))
       return ids.flatMap(id => byId.get(id) ?? [])
+    },
+  })
+}
+
+export function useDeal(id) {
+  return useQuery({
+    queryKey: ['deal', id],
+    enabled: Boolean(id),
+    queryFn: async ({ signal }) => {
+      if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(id)) return null
+      if (!connected) return deals.find(item => item.id === id) ?? null
+      const page = await call('/v1/deals/saved', { method: 'POST', body: { ids: [id] }, signal })
+      return page.items?.[0] ?? null
     },
   })
 }
@@ -248,7 +283,7 @@ export async function unregisterDevice() {
   try {
     await call('/v1/customer/push-device', { ...(await session()), method: 'DELETE', body: { token } })
   } catch (error) {
-    if (error.status !== 401) throw error
+    if (/** @type {{ status?: number }} */ (error)?.status !== 401) throw error
   }
   await SecureStore.deleteItemAsync('lastcart-push-device')
 }

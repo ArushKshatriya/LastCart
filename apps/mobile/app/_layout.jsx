@@ -8,7 +8,11 @@ import { ActivityIndicator } from 'react-native'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 import { AppThemeProvider, useTheme } from '../src/theme'
 
-const queryClient = new QueryClient()
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: { retry: 1 },
+  },
+})
 
 export default function Layout() {
   return <AppThemeProvider><AppLayout /></AppThemeProvider>
@@ -31,7 +35,7 @@ function AppLayout() {
             ...navigation.colors, background: color.background, card: color.panel,
             text: color.text, border: color.line, primary: color.acid,
           } }}>
-            <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: color.background } }} />
+            <Stack id={undefined} screenOptions={{ headerShown: false, contentStyle: { backgroundColor: color.background } }} />
           </ThemeProvider>
         </QueryClientProvider>
       ) : <ActivityIndicator color={color.acid} style={{ flex: 1 }} />}

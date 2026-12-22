@@ -48,6 +48,8 @@ jobs:
           worker=$!
           trap 'kill "$worker" 2>/dev/null || true' EXIT
           node tests/worker-smoke.mjs || { cat /tmp/lastcart-worker.log; exit 1; }
+      - name: Run type-check
+        run: npm run typecheck
       - name: Run integration and unit tests
         run: npm test
       - name: Check Expo dependencies
