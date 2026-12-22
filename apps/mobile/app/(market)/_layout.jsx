@@ -1,13 +1,14 @@
 import { Compass, Heart, Map, User } from '../../src/icons'
 import { Redirect, Tabs } from 'expo-router'
+import { TERMS_VERSION } from '@lastcart/shared'
 import { useEntryRole, useShop } from '../../src/state'
 import { fonts, useTheme } from '../../src/theme'
-import { Linking } from 'react-native'
+import { Alert, Linking } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
+import { termsUrl } from '../../src/config'
 import { Button, Label } from '../../src/ui'
 
-const termsVersion = '2026-12-09'
-const termsUrl = (process.env.EXPO_PUBLIC_API_URL || 'https://lastcart.arush-kshatriya.workers.dev').replace(/\/$/, '') + '/terms'
+const termsVersion = TERMS_VERSION
 
 const tabs = [
   ['index', 'Explore', Compass], ['radar', 'Radar', Map], ['saved', 'Saved', Heart],
@@ -25,8 +26,9 @@ export default function MarketLayout() {
     <SafeAreaView style={{ flex: 1, justifyContent: 'center', padding: 24, gap: 14, backgroundColor: color.background }}>
       <Label display size={42}>Marketplace terms</Label>
       <Label>Independent shops sell the food and handle purchases. Please check ingredients, allergens and dates with the shop before buying.</Label>
-      <Button onPress={() => Linking.openURL(termsUrl).catch(() => {})}>Read LastCart terms</Button>
+      <Button onPress={() => Linking.openURL(termsUrl).catch(() => Alert.alert('Could not open terms', 'Visit ' + termsUrl + ' in your browser.'))}>Read LastCart terms</Button>
       <Button primary onPress={() => accept(termsVersion)}>Agree and continue</Button>
+      <Button onPress={() => useShop.getState().setEntryRole(null)}>Back to role chooser</Button>
     </SafeAreaView>
   )
   return (

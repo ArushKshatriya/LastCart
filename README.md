@@ -1,37 +1,59 @@
 # LastCart
 
-LastCart is a pickup-first marketplace for surplus and near-expiry food in Thane, Mumbai and Navi Mumbai. This MVP includes a native Expo customer client, a Hono Worker API, a D1 migration and a browser merchant console.
+LastCart is a pickup-first marketplace for surplus and near-expiry food, with a native Expo customer & shopkeeper app, a Hono Cloudflare Worker API, D1 SQL migrations, and an operator review console (`/operator`).
 
 ## Run locally
 
-Use Node 22.13 or newer on the Node 22 LTS line, npm and Python 3. The mobile app uses Expo SDK 58. From the project root:
+Use Node 22.13+ (built-in `node:sqlite` is used automatically for local dev and tests, with a Python 3 `sqlite3` fallback). The mobile app uses Expo SDK 58.
+
+From the repository root:
 
 ```sh
-npm install
+npm ci
 npm test
-export PICKUP_SECRET="$(openssl rand -hex 32)"
-export MERCHANT_KEY="$(openssl rand -hex 24)"
+```
+
+Start the local API server (PowerShell):
+
+```powershell
+$env:PICKUP_SECRET = (node -e "console.log(require('crypto').randomBytes(32).toString('hex'))")
+$env:MERCHANT_KEY = (node -e "console.log(require('crypto').randomBytes(24).toString('hex'))")
+$env:OPERATOR_KEY = (node -e "console.log(require('crypto').randomBytes(24).toString('hex'))")
+# Optional: enable unpaid test reservations locally
+$env:ALLOW_TEST_RESERVATIONS = "1"
 npm run api:local
 ```
 
-Keep the same pickup secret across restarts for existing reservations. The local API uses SQLite, loads seeded inventory on first start and listens at http://localhost:8787. Visit http://localhost:8787/merchant and use the merchant key from your shell. The default merchant shop is The Bakehouse in Thane West. Scan a customer pickup QR on a browser with BarcodeDetector and camera support, or enter the code manually.
+Keep the same `PICKUP_SECRET` across restarts for existing reservations. The local API uses SQLite (`apps/api/.wrangler/preview.sqlite`), applies all migrations (`0001`–`0010`), loads seeded inventory on first start, and listens at `http://localhost:8787`.
 
-For the native client, open a second terminal:
+- Health check: `http://localhost:8787/health`
+- Operator console: `http://localhost:8787/operator` (review pending listings, merchant applications, suspend shops, and view/revoke merchant keys)
+
+Start the Expo mobile app in a second terminal:
 
 ```sh
 cd apps/mobile
-printf 'EXPO_PUBLIC_API_URL=http://127.0.0.1:8787\n' > .env.local
-npx expo install --check
+# Set EXPO_PUBLIC_API_URL=http://127.0.0.1:8787 (or http://10.0.2.2:8787 for Android emulator)
 npx expo start
 ```
 
-Use `http://10.0.2.2:8787` for the Android emulator. For a physical device on a trusted LAN, set `LASTCART_LOCAL_HOST=0.0.0.0` for the local API and use the workstation LAN IP in the app. Without the API URL, the app opens its offline demo. Retain the native client dependencies by committing the lockfile after the first successful install.
+For a physical device on a trusted LAN, set `LASTCART_LOCAL_HOST=0.0.0.0` for the local API and use your workstation LAN IP in `EXPO_PUBLIC_API_URL`. Without `EXPO_PUBLIC_API_URL`, the app opens with offline demo data.
 
-## Exercise the flow
+## Flow overview
 
-1. Pick Thane West, search for Sourdough loaf and add it to cart.
-2. Reserve that shop’s cart, inspect the total and pickup deadline, and open the QR from the pickup sheet or history.
-3. Open the merchant console, check stock and redeem the code. A second redemption should fail.
-4. Make another reservation and cancel it or suspend that batch from the merchant console. Verify that checkout history updates and reserved stock is released.
+1. **Discover deals** by preset locality, address search, or GPS radius on Explore and Radar (filter by Single items or Surprise bags, see pickup windows vs. expiry, follow favourite shops for instant drop alerts, and open Google Maps Directions).
+2. **Inspect a deal** in the detail sheet (full description, pickup window, expiry countdown, directions, follow toggle, notes, address, optional shop phone, report button).
+3. **Shopkeeper onboarding & listings** inside the in-app Shopkeeper dashboard (list single items or Surprise bags with separate pickup open/close times and expiry, duplicate/relist previous batches in one tap, redeem pickups via 6-char code or native QR camera scan, and edit unmatched addresses).
+4. **Operator review** via `/operator` to approve/reject pending listings and manage or revoke merchant API keys.
+5. **Pickup redemption** supports either the 64-char HMAC QR hex code or the short 6-character alphanumeric pickup code.
 
-`npm test` runs the original reference checksum, client domain tests and HTTP-handler integration tests against SQLite. The Expo binary and Wrangler D1 runtime still need verification on an environment with npm registry access. [Roadmap](ROADMAP.md) · [Deployment](DEPLOYMENT.md)
+## Tests & docs
+
+`npm test` runs the canonical reference HTML checksum, shared catalog tests, and full Hono/SQLite API integration tests.
+
+- [Roadmap](ROADMAP.md)
+- [Architecture](ARCHITECTURE.md)
+- [API](API.md)
+- [Database](DATABASE.md)
+- [Security](SECURITY.md)
+- [Deployment](DEPLOYMENT.md)

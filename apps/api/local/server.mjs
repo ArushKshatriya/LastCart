@@ -29,6 +29,14 @@ const listingMetadata = await DB.prepare("SELECT name FROM pragma_table_info('ba
 if (!listingMetadata) await DB.setup(file('../migrations/0007_listing_details.sql'))
 const alerts = await DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='moderation_alerts'").first()
 if (!alerts) await DB.setup(file('../migrations/0008_report_moderation.sql'))
+const integrity = await DB.prepare("SELECT sql FROM sqlite_master WHERE type='trigger' AND name='auth_account_cleanup'").first()
+if (!integrity?.sql?.includes('merchant_credentials')) await DB.setup(file('../migrations/0009_integrity_fixes.sql'))
+const improvements = await DB.prepare("SELECT name FROM pragma_table_info('orders') WHERE name='pickup_short_hash'").first()
+if (!improvements) await DB.setup(file('../migrations/0010_improvements.sql'))
+const secondPass = await DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='merchant_billing_owners'").first()
+if (!secondPass) await DB.setup(file('../migrations/0011_second_pass.sql'))
+const featuresMigration = await DB.prepare("SELECT name FROM pragma_table_info('batches') WHERE name='listing_kind'").first()
+if (!featuresMigration) await DB.setup(file('../migrations/0012_marketplace_features.sql'))
 if (!existing) await DB.setup(file('../seed.sql'))
 
 const pickupSecret = process.env.PICKUP_SECRET
@@ -38,7 +46,20 @@ if (!pickupSecret || pickupSecret.length < 32) {
 }
 const host = process.env.LASTCART_LOCAL_HOST ?? '127.0.0.1'
 const port = Number(process.env.LASTCART_LOCAL_PORT ?? 8787)
-const env = { DB, PICKUP_SECRET: pickupSecret, MERCHANT_KEY: merchantKey, MERCHANT_SHOP_ID: 'thane-bakehouse' }
+const env = {
+  DB,
+  PICKUP_SECRET: pickupSecret,
+  MERCHANT_KEY: merchantKey,
+  MERCHANT_SHOP_ID: process.env.MERCHANT_SHOP_ID ?? 'thane-bakehouse',
+  ...(process.env.OPERATOR_KEY && { OPERATOR_KEY: process.env.OPERATOR_KEY }),
+  ...(process.env.ALLOW_TEST_RESERVATIONS === '1' && { ALLOW_TEST_RESERVATIONS: '1' }),
+  ...(process.env.ENABLE_PUSH === '1' && { ENABLE_PUSH: '1' }),
+  ...(process.env.BETTER_AUTH_URL && { BETTER_AUTH_URL: process.env.BETTER_AUTH_URL }),
+  ...(process.env.BETTER_AUTH_SECRET && { BETTER_AUTH_SECRET: process.env.BETTER_AUTH_SECRET }),
+  ...(process.env.RESEND_API_KEY && { RESEND_API_KEY: process.env.RESEND_API_KEY }),
+  ...(process.env.AUTH_EMAIL_FROM && { AUTH_EMAIL_FROM: process.env.AUTH_EMAIL_FROM }),
+  ...(process.env.REPORT_ALERT_EMAIL && { REPORT_ALERT_EMAIL: process.env.REPORT_ALERT_EMAIL }),
+}
 
 const server = createServer(async (incoming, outgoing) => {
   try {
@@ -73,7 +94,7 @@ const server = createServer(async (incoming, outgoing) => {
 
 server.listen(port, host, () => {
   console.log(`LastCart local API: http://${host}:${port}/health`)
-  console.log(`Merchant console: http://${host}:${port}/merchant`)
+  console.log(`Operator console: http://${host}:${port}/operator`)
   if (!process.env.MERCHANT_KEY) console.log(`Temporary merchant key: ${merchantKey}`)
 })
 setInterval(() => void expireOrders(DB).catch(() => console.error('Reservation expiry failed')), 30_000).unref()

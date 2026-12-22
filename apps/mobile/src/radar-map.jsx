@@ -3,8 +3,9 @@ import { Linking, Platform, View } from 'react-native'
 import { Label, Button } from './ui'
 import { useTheme } from './theme'
 
-const baseUrl = process.env.EXPO_PUBLIC_API_URL || 'https://lastcart.arush-kshatriya.workers.dev'
-const mapOrigin = new URL(baseUrl).origin
+import { publicBaseOrigin } from './config'
+
+const mapOrigin = publicBaseOrigin
 
 function mapDocument(center, radius, shops, showPosition) {
   const pins = shops.map(({ id, name, latitude, longitude }) => [id, name, longitude, latitude])
@@ -72,7 +73,7 @@ export function RadarMap({ center, radius, shops, showPosition, select }) {
   const { WebView } = require('react-native-webview')
   return <View style={{ gap: 6, marginTop: 12 }}>
     <View style={{ height: 310, overflow: 'hidden', borderRadius: 12, backgroundColor: color.panel }}>
-      <WebView key={revision} source={source} originWhitelist={['*']} style={{ backgroundColor: color.panel }}
+      <WebView key={revision} source={source} originWhitelist={['about:blank', mapOrigin]} style={{ backgroundColor: color.panel }}
         applicationNameForUserAgent="LastCart/1.0 (lastcart.arush-kshatriya.workers.dev)"
         scrollEnabled={false} setSupportMultipleWindows={false} sharedCookiesEnabled={false}
         onShouldStartLoadWithRequest={({ url }) => {

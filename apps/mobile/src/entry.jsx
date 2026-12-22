@@ -1,13 +1,15 @@
-import { categories, indiaDistrictsByState, indiaStatesAndTerritories } from '@lastcart/shared'
+import { categories, indiaDistrictsByState, indiaStatesAndTerritories, TERMS_VERSION } from '@lastcart/shared'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Redirect, useLocalSearchParams, useRouter } from 'expo-router'
-import { useState } from 'react'
-import { Keyboard, KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native'
+import { useRef, useState } from 'react'
+import { Alert, Keyboard, KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import Svg, { Path } from 'react-native-svg'
-import { capabilities, connected, currentAccount, merchantApplications, merchantUrl, registerShop, resendVerification, sendReset, shopRequest, signIn, signInWithGoogle, signOut, signUp } from './api'
+import { capabilities, connected, currentAccount, merchantApplications, registerShop, resendVerification, sendReset, shopRequest, signIn, signInWithGoogle, signOut, signUp } from './api'
+import { termsUrl } from './config'
 import { isExpoGo, supportsNativeGoogle } from './google-auth'
 import { ArrowUpRight, ShoppingBag, User } from './icons'
+import { QrScanner } from './qr-scanner'
 import { useEntryRole, useShop } from './state'
 import { useTheme, themedStyles, fonts } from './theme'
 import { BrandLockup, Button, Label, Sheet } from './ui'
@@ -19,7 +21,7 @@ const roles = [
 const modes = { login: 'SIGN IN', register: 'CREATE ACCOUNT', reset: 'RESET PASSWORD', verify: 'RESEND VERIFICATION' }
 
 export function resetAccountQueries(client) {
-  for (const key of ['account', 'reservations', 'pickup-preferences', 'pickup-notifications', 'shop-applications', 'merchant-stock', 'merchant-billing']) {
+  for (const key of ['account', 'reservations', 'customer-stats', 'followed-shops', 'pickup-preferences', 'pickup-notifications', 'shop-applications', 'merchant-stock', 'merchant-billing']) {
     void client.resetQueries({ queryKey: [key] })
   }
 }
@@ -34,13 +36,13 @@ function authError(error) {
   return 'Could not complete the request. Check your connection and try again.'
 }
 
-function Panel({ children, footer }) {
+function Panel({ children, footer, scrollRef }) {
   const color = useTheme()
   const styles = getStyles(color)
   return (
     <SafeAreaView style={styles.safe}>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.scroll}>
+        <ScrollView ref={scrollRef} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.scroll}>
           <View style={styles.brand}>
             <BrandLockup />
           </View>
@@ -185,7 +187,7 @@ export function Welcome() {
       </Pressable>
       <Masthead first={role.id === 'customer' ? 'SHOP' : 'SELL'} second="SMARTER." outline />
       <Label display size={35}>{modes[mode]}</Label>
-      {account.data && <Button primary onPress={() => enter(role.id)}>CONTINUE AS {account.data.email}</Button>}
+      {account.data && mode !== 'reset' && <Button primary onPress={() => enter(role.id)}>CONTINUE AS {account.data.email}</Button>}
       {!connected && <Label tone={color.muted}>This preview is using demo data. A LastCart server is required for accounts.</Label>}
       {connected && features.isPending && <Label tone={color.muted}>Checking available sign-in options…</Label>}
       {features.isError && <Button onPress={() => features.refetch()}>RETRY CONNECTION</Button>}
@@ -198,10 +200,6 @@ export function Welcome() {
           ? 'Google sign-in opens in an installed LastCart build.'
           : 'Google sign-in is available in the installed LastCart app.'}
       </Label>}
-      {role.id === 'shopkeeper' && passwordForm && (!googleEnabled || !supportsNativeGoogle) &&
-        <Button onPress={() => Linking.openURL('https://lastcart.arush-kshatriya.workers.dev/merchant').catch(
-          () => setNotice('Could not open the merchant portal.'),
-        )}>GOOGLE SIGN-IN ON WEB</Button>}
       {emailEnabled && <View style={styles.form}>
         {mode === 'register' && <EntryField label="Name" value={name} onChangeText={setName} autoComplete="name" maxLength={80} />}
         <EntryField label="Email" value={email} onChangeText={setEmail} keyboardType="email-address" autoCapitalize="none" autoCorrect={false} autoComplete="email" maxLength={254} />
@@ -255,7 +253,7 @@ const getStyles = themedStyles(color => StyleSheet.create({
   footer: { width: '100%', maxWidth: 520, alignSelf: 'center', paddingHorizontal: 16, paddingVertical: 10, gap: 6, backgroundColor: color.background },
 }))
 
-const merchantTermsVersion = '2026-12-09'
+const merchantTermsVersion = TERMS_VERSION
 const shopFields = [
   ['name', 'Shop name', 80], ['city', 'City', 80], ['area', 'Area / neighbourhood (optional)', 80],
   ['street', 'Street / road', 120], ['shopNumber', 'Shop number / building', 50],
@@ -264,7 +262,10 @@ const shopFields = [
 const listingFields = [
   ['name', 'Product name', 90], ['brand', 'Brand', 60],
   ['price', 'Discounted price (₹)', 8, 'decimal-pad'], ['original', 'MRP (₹)', 8, 'decimal-pad'],
-  ['stock', 'Inventory (whole pieces)', 4, 'number-pad'], ['dateAt', 'Expiry (YYYY-MM-DD HH:MM IST)', 16],
+  ['stock', 'Inventory (whole pieces)', 4, 'number-pad'],
+  ['pickupFrom', 'Pickup opens (YYYY-MM-DD HH:MM IST, optional)', 16],
+  ['pickupUntil', 'Pickup closes (YYYY-MM-DD HH:MM IST)', 16],
+  ['dateAt', 'Expiry date/time (YYYY-MM-DD HH:MM IST)', 16],
   ['description', 'Description (optional)', 420], ['notes', 'Notes for shoppers (optional)', 220],
 ]
 const merchantErrors = {
@@ -280,33 +281,82 @@ const merchantErrors = {
   invalid_shop_terms: 'Accept the current shopkeeper terms and try again.',
 
   invalid_application: 'Check the shop address, PIN code and phone number.',
-  invalid_batch: 'Check the required fields, prices, inventory and expiry.',
-  invalid_listing_details: 'Enter the product name, brand, both prices, whole-piece inventory and a future expiry in YYYY-MM-DD HH:MM format.',
-  discount_too_low: 'The discount must round up to at least 15%.',
+  invalid_batch: 'Check the required fields, prices, inventory, pickup window and expiry.',
+  invalid_listing_details: 'Enter valid prices, stock, pickup window (closes before expiry) and future IST times in YYYY-MM-DD HH:MM format.',
+  discount_too_low: 'The discount must be at least 15% off MRP.',
+  shop_limit_reached: 'You’ve reached the maximum number of shops for this account.',
+  invalid_pickup_code: 'Enter a valid 6-char code (no 0, O, 1, or I) or 64-char QR hex.',
+  rate_limited: 'Too many attempts. Wait a minute and try again.',
+  batch_not_pending: 'Only pending listings can be withdrawn.',
+  application_not_found: 'No shop application was found for this shop.',
+  account_required: 'Sign in with the shop owner account to update the address.',
   listing_plan_required: 'You’ve used all your available listing credits.',
   prohibited_listing: 'This item cannot be listed under the marketplace rules.',
   shop_address_not_matched: 'The shop address could not be matched. Check the registered address before listing.',
   merchant_required: 'Merchant access expired. Sign out and sign in again.',
-  challenge_failed: 'Complete shop registration in the web portal to pass the security check.',
+  challenge_failed: 'Security verification is required on this server and is unavailable in the app right now.',
 }
 
-function listingPayload(fields, category, dateType) {
+function parseRupeesToPaise(raw) {
+  const [rupees, paise = ''] = String(raw).trim().split('.')
+  return Number(rupees) * 100 + Number(paise.padEnd(2, '0'))
+}
+
+function formatPaiseInput(paise) {
+  return (paise / 100).toFixed(paise % 100 ? 2 : 0)
+}
+
+function formatIstInput(ms) {
+  return new Date(ms + 19_800_000).toISOString().slice(0, 16).replace('T', ' ')
+}
+
+function parseIstInput(raw) {
+  const text = raw?.trim()
+  if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(text || '')) return NaN
+  const ms = Date.parse(text.replace(' ', 'T') + ':00+05:30')
+  return Number.isFinite(ms) && formatIstInput(ms) === text ? ms : NaN
+}
+
+function shiftClockForward(ms, now = Date.now()) {
+  const timePart = formatIstInput(ms).slice(11)
+  const todayDate = formatIstInput(now).slice(0, 10)
+  const todayCandidate = parseIstInput(`${todayDate} ${timePart}`)
+  if (Number.isFinite(todayCandidate) && todayCandidate > now + 60_000) return todayCandidate
+  const tomorrowDate = formatIstInput(now + 86_400_000).slice(0, 10)
+  return parseIstInput(`${tomorrowDate} ${timePart}`)
+}
+
+function listingPayload(fields, category, dateType, showContact = false, listingKind = 'item') {
   const priceFormat = /^\d+(?:\.\d{1,2})?$/
-  const expiry = fields.dateAt?.trim()
-  const dateAt = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(expiry || '')
-    ? Date.parse(expiry.replace(' ', 'T') + ':00+05:30') : NaN
-  if (!fields.name?.trim() || !fields.brand?.trim() || !priceFormat.test(fields.price || '') ||
-    !priceFormat.test(fields.original || '') || !/^[1-9]\d{0,3}$/.test(fields.stock || '') ||
-    !Number.isFinite(dateAt) || dateAt <= Date.now() ||
-    new Date(dateAt + 19_800_000).toISOString().slice(0, 16).replace('T', ' ') !== expiry) {
+  const dateAt = parseIstInput(fields.dateAt)
+  const pickupUntil = parseIstInput(fields.pickupUntil)
+  const hasFrom = Boolean(fields.pickupFrom?.trim())
+  const pickupFrom = hasFrom ? parseIstInput(fields.pickupFrom) : undefined
+  if (!fields.name?.trim() || !fields.brand?.trim() || !priceFormat.test(fields.price?.trim() || '') ||
+    !priceFormat.test(fields.original?.trim() || '') || !/^[1-9]\d{0,3}$/.test(fields.stock?.trim() || '') ||
+    !Number.isFinite(dateAt) || !Number.isFinite(pickupUntil) || pickupUntil <= Date.now() || dateAt < pickupUntil ||
+    (hasFrom && (!Number.isFinite(pickupFrom) || pickupFrom >= pickupUntil))) {
     throw new Error('invalid_listing_details')
   }
   return {
     name: fields.name.trim(), brand: fields.brand.trim(), description: fields.description?.trim(),
-    notes: fields.notes?.trim(), category, dateType, dateAt, pickupUntil: dateAt,
-    pricePaise: Math.round(Number(fields.price) * 100), originalPaise: Math.round(Number(fields.original) * 100),
-    stock: Number(fields.stock), showContact: true, termsVersion: merchantTermsVersion,
+    notes: fields.notes?.trim(), category, dateType, dateAt, pickupUntil,
+    ...(pickupFrom !== undefined && { pickupFrom }),
+    listingKind,
+    pricePaise: parseRupeesToPaise(fields.price), originalPaise: parseRupeesToPaise(fields.original),
+    stock: Number(fields.stock.trim()), showContact: Boolean(showContact), termsVersion: merchantTermsVersion,
   }
+}
+
+function confirmAction(title, message, confirmLabel, onConfirm) {
+  if (Platform.OS === 'web') {
+    if (typeof window !== 'undefined' && window.confirm(`${title}\n\n${message}`)) onConfirm()
+    return
+  }
+  Alert.alert(title, message, [
+    { text: 'Cancel', style: 'cancel' },
+    { text: confirmLabel, style: 'destructive', onPress: onConfirm },
+  ])
 }
 
 export function Shopkeeper() {
@@ -323,13 +373,19 @@ export function Shopkeeper() {
   const [shopPicker, setShopPicker] = useState(null)
   const [listingForm, setListingForm] = useState({})
   const [pickupCode, setPickupCode] = useState('')
+  const [scanningQr, setScanningQr] = useState(false)
   const [category, setCategory] = useState('Bakery')
   const [dateType, setDateType] = useState('Use by')
+  const [listingKind, setListingKind] = useState('item')
   const [setup, setSetup] = useState(false)
+  const [editingAddress, setEditingAddress] = useState(false)
   const [shopTerms, setShopTerms] = useState(false)
   const [shopValidation, setShopValidation] = useState('')
   const [listingTerms, setListingTerms] = useState(false)
+  const [showContact, setShowContact] = useState(false)
   const [notice, setNotice] = useState('')
+  const panelScroll = useRef(null)
+  const listingOffset = useRef(0)
   const shops = applications.data?.items.filter(item => item.status === 'approved') ?? []
   const shop = shops.find(item => item.shopId === selectedShop) ?? shops[0]
   const shopId = shop?.shopId
@@ -340,27 +396,41 @@ export function Shopkeeper() {
     queryKey: ['merchant-billing', shopId], queryFn: () => shopRequest(shopId, '/billing'), enabled: Boolean(shopId),
   })
   const registration = useMutation({
-    mutationFn: () => registerShop({ ...shopForm, termsVersion: merchantTermsVersion }),
+    mutationFn: () => editingAddress
+      ? shopRequest(shopId, '/location', { method: 'PATCH', body: {
+          shopNumber: shopForm.shopNumber, street: shopForm.street, area: shopForm.area,
+          city: shopForm.city, state: shopForm.state, district: shopForm.district, pin: shopForm.pin,
+        } })
+      : registerShop({ ...shopForm, termsVersion: merchantTermsVersion }),
     onSuccess: result => {
-      setSelectedShop(result.shopId)
+      if (!editingAddress) setSelectedShop(result.shopId)
       setShopForm({})
       setShopTerms(false)
       setShopValidation('')
       setSetup(false)
-      setNotice(result.locationMatched ? 'Shop created.' : 'Shop created. Match its address before listing items.')
+      setEditingAddress(false)
+      setNotice(result.locationMatched
+        ? (editingAddress ? 'Shop address updated and matched.' : 'Shop created.')
+        : 'Shop saved. Its address still could not be matched.')
       void applications.refetch()
     },
   })
   const change = useMutation({
-    mutationFn: ({ path, body }) => shopRequest(shopId, path, { method: 'POST', body }),
-    onSuccess: (_data, { path }) => {
+    mutationFn: ({ path, method = 'POST', body }) => shopRequest(shopId, path, { method, body }),
+    onSuccess: (_data, { path, method }) => {
       if (path === '/batches') {
         setListingForm({})
         setListingTerms(false)
+        setShowContact(false)
+        setListingKind('item')
         setNotice('Listing submitted for review.')
       } else if (path === '/pickups/redeem') {
         setPickupCode('')
         setNotice('Pickup marked collected.')
+      } else if (path.endsWith('/withdraw')) {
+        setNotice('Listing withdrawn and credit refunded.')
+      } else if (method === 'PATCH') {
+        setNotice('Stock updated.')
       } else {
         setNotice(path === '/location' ? 'Shop location matched.' : 'Item marked sold out.')
       }
@@ -382,17 +452,18 @@ export function Shopkeeper() {
   if (role !== 'shopkeeper') return <Redirect href="/welcome" />
   if (!connected || (!account.isPending && !account.data)) return <Redirect href="/welcome" />
 
-  const showSetup = setup || Boolean(applications.data && !shop)
+  const showSetup = setup || editingAddress || Boolean(applications.data && !shop)
   const busy = registration.isPending || change.isPending
-  const canShowCreateShop = showSetup && features.isSuccess && !features.data?.merchantChallengeSiteKey
+  const canShowCreateShop = showSetup && (editingAddress || (features.isSuccess && !features.data?.merchantChallengeSiteKey))
   function submitShop() {
     Keyboard.dismiss()
     registration.reset()
-    const missing = shopFields.filter(([key]) => key !== 'area' && !shopForm[key]?.trim())
+    const requiredFields = editingAddress ? shopFields.slice(1, -1) : shopFields.filter(([key]) => key !== 'area')
+    const missing = requiredFields.filter(([key]) => key !== 'area' && !shopForm[key]?.trim())
       .map(([, label]) => label)
     if (!shopForm.state) missing.push('State / Union Territory')
     if (!shopForm.district) missing.push('District')
-    if (!shopTerms) {
+    if (!editingAddress && !shopTerms) {
       setShopValidation('Accept the shopkeeper terms to continue.')
     } else if (missing.length) {
       setShopValidation('Complete the required fields: ' + missing.join(', ') + '.')
@@ -402,18 +473,44 @@ export function Shopkeeper() {
       registration.mutate()
     }
   }
-  const openWeb = path => {
-    const portal = merchantUrl()
-    if (portal) Linking.openURL(path === '/terms' ? portal.replace(/\/merchant$/, '/terms') : portal)
-      .catch(() => setNotice('Could not open the link.'))
+  const openTerms = () => {
+    Linking.openURL(termsUrl).catch(() => Alert.alert('Could not open terms', 'Visit ' + termsUrl + ' in your browser.'))
   }
   function submitListing() {
     try {
       setNotice('')
-      change.mutate({ path: '/batches', body: listingPayload(listingForm, category, dateType) })
+      change.mutate({ path: '/batches', body: listingPayload(listingForm, category, dateType, showContact, listingKind) })
     } catch (failure) {
       setNotice(merchantErrors[failure.message])
     }
+  }
+  function duplicateBatch(item) {
+    const now = Date.now()
+    const nextUntil = shiftClockForward(item.pickupUntil, now)
+    const durationFromTo = item.pickupFrom ? Math.max(60_000, item.pickupUntil - item.pickupFrom) : 0
+    const nextFrom = durationFromTo ? nextUntil - durationFromTo : undefined
+    const expiryOffset = Math.max(0, (item.dateAt ?? item.pickupUntil) - item.pickupUntil)
+    const nextDateAt = nextUntil + expiryOffset
+    setListingKind(item.listingKind === 'surprise_bag' ? 'surprise_bag' : 'item')
+    setCategory(categories.includes(item.category) ? item.category : 'Bakery')
+    setDateType(item.dateType === 'Best before' ? 'Best before' : 'Use by')
+    setShowContact(Boolean(item.showContact))
+    setListingTerms(false)
+    setListingForm({
+      name: item.name ?? '',
+      brand: item.brand ?? shop?.name ?? '',
+      price: formatPaiseInput(item.pricePaise),
+      original: item.originalPaise ? formatPaiseInput(item.originalPaise) : '',
+      stock: item.stock > 0 ? String(item.stock) : '1',
+      pickupFrom: nextFrom ? formatIstInput(nextFrom) : '',
+      pickupUntil: formatIstInput(nextUntil),
+      dateAt: formatIstInput(nextDateAt),
+      description: item.description ?? '',
+      notes: item.notes ?? '',
+    })
+    change.reset()
+    setNotice(`Loaded template from "${item.name}". Confirm stock, times, and terms below.`)
+    panelScroll.current?.scrollTo({ y: listingOffset.current, animated: true })
   }
   const field = ([key, label, maxLength, keyboardType], values, setValues) => (
     <EntryField key={key} label={label} maxLength={maxLength} keyboardType={keyboardType}
@@ -422,12 +519,14 @@ export function Shopkeeper() {
   const money = paise => '₹' + (paise / 100).toFixed(paise % 100 ? 2 : 0)
 
   return (
-    <Panel footer={canShowCreateShop ? <>
+    <Panel scrollRef={panelScroll} footer={canShowCreateShop ? <>
       {(shopValidation || registration.isError) && <Label size={12} tone={color.orange} accessibilityLiveRegion="polite">
         {shopValidation || merchantErrors[registration.error?.message] || 'Could not create the shop. Try again.'}
       </Label>}
       <Button primary disabled={busy} onPress={submitShop}>
-        {registration.isPending ? 'CREATING SHOP…' : 'CREATE SHOP'}
+        {registration.isPending
+          ? (editingAddress ? 'UPDATING ADDRESS…' : 'CREATING SHOP…')
+          : (editingAddress ? 'SAVE ADDRESS' : 'CREATE SHOP')}
       </Button>
     </> : null}>
       <Masthead first="THE SHOP" second="DESK." outline />
@@ -444,23 +543,32 @@ export function Shopkeeper() {
           setSelectedShop(item.shopId)
           setListingForm({})
           setListingTerms(false)
+          setShowContact(false)
+          setListingKind('item')
+          setCategory('Bakery')
+          setDateType('Use by')
           setPickupCode('')
+          setScanningQr(false)
           change.reset()
           setNotice('')
         }}>{item.name}</Button>
       )}</View>}
-      {shop && <Button disabled={busy} onPress={() => { registration.reset(); setSetup(value => !value) }}>
+      {shop && <Button disabled={busy} onPress={() => {
+        registration.reset()
+        setShopValidation('')
+        setEditingAddress(false)
+        setSetup(value => editingAddress ? false : !value)
+      }}>
         {showSetup ? 'BACK TO SHOP' : 'SET UP ANOTHER SHOP'}
       </Button>}
       {showSetup && <View style={styles.form}>
-        <Label display size={28}>SET UP YOUR SHOP</Label>
-        {features.isPending ? <Label>Checking registration options…</Label>
-          : features.isError ? <Button onPress={() => features.refetch()}>RETRY REGISTRATION OPTIONS</Button>
-          : features.data?.merchantChallengeSiteKey ? <>
-            <Label>Shop registration requires a browser security check on this server.</Label>
-            <Button onPress={() => openWeb('/merchant')}>COMPLETE SECURITY CHECK ON WEB</Button>
+        <Label display size={28}>{editingAddress ? 'EDIT SHOP ADDRESS' : 'SET UP YOUR SHOP'}</Label>
+        {!editingAddress && features.isPending ? <Label>Checking registration options…</Label>
+          : !editingAddress && features.isError ? <Button onPress={() => features.refetch()}>RETRY REGISTRATION OPTIONS</Button>
+          : !editingAddress && features.data?.merchantChallengeSiteKey ? <>
+            <Label tone={color.muted}>Shop registration requires a security check that is not available in the mobile app on this server.</Label>
           </> : <>
-            {field(shopFields[0], shopForm, setShopForm)}
+            {!editingAddress && field(shopFields[0], shopForm, setShopForm)}
             {[
               ['state', 'State / Union Territory', false],
               ['district', 'District', !shopForm.state],
@@ -476,25 +584,51 @@ export function Shopkeeper() {
                 </Pressable>
               </View>
             ))}
-            {shopFields.slice(1).map(item => field(item, shopForm, setShopForm))}
-            <Button onPress={() => openWeb('/terms')}>READ SHOPKEEPER TERMS</Button>
-            <Button selected={shopTerms} onPress={() => { setShopValidation(''); setShopTerms(value => !value) }}>
-              {shopTerms ? '✓ TERMS ACCEPTED' : 'ACCEPT SHOPKEEPER TERMS'}
-            </Button>
+            {(editingAddress ? shopFields.slice(1, -1) : shopFields.slice(1)).map(item => field(item, shopForm, setShopForm))}
+            {!editingAddress && <>
+              <Button onPress={openTerms}>READ SHOPKEEPER TERMS</Button>
+              <Button selected={shopTerms} onPress={() => { setShopValidation(''); setShopTerms(value => !value) }}>
+                {shopTerms ? '✓ TERMS ACCEPTED' : 'ACCEPT SHOPKEEPER TERMS'}
+              </Button>
+            </>}
           </>}
       </View>}
       {shop && !showSetup && <>
         <Label display size={28}>{shop.name}</Label>
-        {shop.locationMatched === 0 && <Button disabled={busy} onPress={() => change.mutate({ path: '/location' })}>
-          RETRY SHOP ADDRESS MATCH
-        </Button>}
+        {shop.locationMatched === 0 && <View style={styles.recovery}>
+          <Button disabled={busy} onPress={() => change.mutate({ path: '/location' })}>
+            RETRY ADDRESS MATCH
+          </Button>
+          <Button disabled={busy} onPress={() => {
+            registration.reset()
+            setShopValidation('')
+            setShopForm({})
+            setEditingAddress(true)
+          }}>EDIT ADDRESS</Button>
+        </View>}
         {billing.data && <View style={styles.form}>
           <Label bold>{billing.data.pro ? 'Pro plan · Unlimited listings' : `${billing.data.freeRemaining} free listings · ${billing.data.credits} paid credits`}</Label>
           <Label tone={color.muted}>Monthly {money(billing.data.plans.monthly.pricePaise)} · Yearly {money(billing.data.plans.yearly.pricePaise)} · Per item {money(billing.data.plans.item.pricePaise)}</Label>
         </View>}
         {billing.isError && <Button onPress={() => billing.refetch()}>RETRY BILLING</Button>}
-        <View style={styles.form}>
+        <View style={styles.form} onLayout={event => { listingOffset.current = event.nativeEvent.layout.y }}>
           <Label display size={28}>LIST A PRODUCT</Label>
+          <Label bold>LISTING TYPE</Label>
+          <View style={styles.recovery}>
+            {[['item', 'Single item'], ['surprise_bag', 'Surprise bag']].map(([kind, title]) => (
+              <Button key={kind} selected={listingKind === kind} onPress={() => {
+                setListingKind(kind)
+                if (kind === 'surprise_bag') {
+                  setListingForm(current => ({
+                    ...current,
+                    brand: current.brand || shop.name,
+                    name: current.name || 'Evening Surprise Bag',
+                    description: current.description || 'Assorted fresh surplus items packed before closing.',
+                  }))
+                }
+              }}>{title}</Button>
+            ))}
+          </View>
           {listingFields.slice(0, 2).map(item => field(item, listingForm, setListingForm))}
           <Label bold>CATEGORY</Label>
           <View style={styles.recovery}>{categories.slice(1).map(value =>
@@ -505,35 +639,81 @@ export function Shopkeeper() {
             <Button key={value} selected={dateType === value} onPress={() => setDateType(value)}>{value}</Button>
           )}</View>
           {listingFields.slice(2).map(item => field(item, listingForm, setListingForm))}
-          <Button onPress={() => openWeb('/terms')}>READ LISTING TERMS</Button>
+          <Button selected={showContact} onPress={() => setShowContact(value => !value)}>
+            {showContact ? '✓ SHOW SHOP PHONE ON LISTING' : 'KEEP SHOP PHONE PRIVATE'}
+          </Button>
+          <Button onPress={openTerms}>READ LISTING TERMS</Button>
           <Button selected={listingTerms} onPress={() => setListingTerms(value => !value)}>
             {listingTerms ? '✓ LISTING TERMS ACCEPTED' : 'CONFIRM LAWFUL FOOD AND ACCEPT TERMS'}
           </Button>
+          {shop.locationMatched === 0 && (
+            <Label size={12} tone={color.orange}>Match or edit your shop address above before submitting listings.</Label>
+          )}
+          {shop.locationMatched !== 0 && !listingTerms && (
+            <Label size={12} tone={color.muted}>Accept the listing terms above to enable submission.</Label>
+          )}
           <Button primary disabled={busy || !listingTerms || shop.locationMatched === 0} onPress={submitListing}>
             {change.isPending && change.variables?.path === '/batches' ? 'SUBMITTING…' : 'SUBMIT FOR REVIEW'}
           </Button>
         </View>
         <View style={styles.form}>
           <Label display size={28}>VERIFY A PICKUP</Label>
-          <EntryField label="Pickup code" value={pickupCode} onChangeText={setPickupCode}
-            maxLength={64} autoCapitalize="none" autoCorrect={false} />
-          <Button disabled={busy || !/^[a-f0-9]{64}$/i.test(pickupCode.trim())} onPress={() => {
-            setNotice('')
-            change.mutate({ path: '/pickups/redeem', body: { code: pickupCode.trim() } })
-          }}>REDEEM PICKUP</Button>
+          <EntryField label="6-char code or full QR code" value={pickupCode} onChangeText={setPickupCode}
+            maxLength={64} autoCapitalize="characters" autoCorrect={false} />
+          {pickupCode.trim().length > 0 && !/^([2-9A-HJ-NP-Z]{6}|[a-f0-9]{64})$/i.test(pickupCode.trim()) && (
+            <Label size={12} tone={color.orange}>Use the 6-char code (letters/digits 2–9, no 0/O/1/I) or full 64-char QR hex.</Label>
+          )}
+          <View style={styles.recovery}>
+            <View style={{ flex: 1 }}>
+              <Button primary disabled={busy || !/^([2-9A-HJ-NP-Z]{6}|[a-f0-9]{64})$/i.test(pickupCode.trim())} onPress={() => {
+                setNotice('')
+                const code = pickupCode.trim()
+                change.mutate({ path: '/pickups/redeem', body: { code: code.length === 6 ? code.toUpperCase() : code.toLowerCase() } })
+              }}>REDEEM PICKUP</Button>
+            </View>
+            <View style={{ flex: 1 }}>
+              <Button disabled={busy} onPress={() => setScanningQr(value => !value)}>
+                {scanningQr ? 'CLOSE CAMERA' : 'SCAN QR'}
+              </Button>
+            </View>
+          </View>
+          {scanningQr && <QrScanner
+            onClose={() => setScanningQr(false)}
+            onScan={code => {
+              setScanningQr(false)
+              setPickupCode(code)
+              setNotice('')
+              change.mutate({ path: '/pickups/redeem', body: { code } })
+            }}
+          />}
         </View>
         <Label display size={28}>INVENTORY</Label>
         {stock.isPending && <Label>Loading inventory…</Label>}
         {stock.isError && <Button onPress={() => stock.refetch()}>RETRY INVENTORY</Button>}
         {stock.data?.items.length === 0 && <Label>No products listed yet.</Label>}
         {stock.data?.items.map(item => <View key={item.id} style={styles.form}>
-          <Label bold>{item.name}</Label>
+          <Label bold>{item.name}{item.listingKind === 'surprise_bag' ? ' · Surprise bag' : ''}</Label>
           <Label tone={color.muted}>{money(item.pricePaise)} · {item.stock} left · {item.suspended ? 'Hidden' : item.moderationStatus}</Label>
-          {!item.suspended && item.stock > 0 && <Button primary disabled={busy}
-            onPress={() => change.mutate({ path: '/batches/' + item.id + '/sold-out' })}>MARK SOLD OUT</Button>}
+          <View style={styles.recovery}>
+            {!item.suspended && item.moderationStatus !== 'rejected' && <>
+              <Button disabled={busy || item.stock <= 0}
+                onPress={() => change.mutate({ path: '/batches/' + encodeURIComponent(item.id), method: 'PATCH', body: { delta: -1 } })}>−1 STOCK</Button>
+              <Button disabled={busy || item.stock >= 9999}
+                onPress={() => change.mutate({ path: '/batches/' + encodeURIComponent(item.id), method: 'PATCH', body: { delta: 1 } })}>+1 STOCK</Button>
+              {item.moderationStatus === 'pending' && <Button disabled={busy}
+                onPress={() => confirmAction('Withdraw listing?', 'This removes the pending listing and refunds your listing credit.', 'Withdraw',
+                  () => change.mutate({ path: '/batches/' + encodeURIComponent(item.id) + '/withdraw' }))}>WITHDRAW</Button>}
+              <Button primary disabled={busy}
+                onPress={() => confirmAction('Mark sold out?', 'Remove this batch from shoppers and cancel any outstanding pickups?', 'Mark sold out',
+                  () => change.mutate({ path: '/batches/' + encodeURIComponent(item.id) + '/sold-out' }))}>MARK SOLD OUT</Button>
+            </>}
+            {item.moderationStatus !== 'rejected' && (
+              <Button disabled={busy} onPress={() => duplicateBatch(item)}>DUPLICATE / RELIST</Button>
+            )}
+          </View>
         </View>)}
       </>}
-      <Button disabled={busy} onPress={() => router.push('/welcome')}>CHANGE ROLE</Button>
+      <Button disabled={busy} onPress={() => { useShop.getState().setEntryRole(null); router.replace('/welcome') }}>CHANGE ROLE</Button>
       <Button disabled={busy || exit.isPending} onPress={() => exit.mutate()}>SIGN OUT</Button>
       {shopPicker && <Sheet title={shopPicker === 'state' ? 'STATE / UNION TERRITORY' : 'DISTRICT'} close={() => setShopPicker(null)}>
         {(shopPicker === 'state' ? indiaStatesAndTerritories : indiaDistrictsByState[shopForm.state] ?? []).map(value =>

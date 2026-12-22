@@ -1,8 +1,8 @@
 import { Heart, X } from './icons'
 import { useEffect, useState } from 'react'
-import { Image, Linking, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
+import { Alert, Image, Linking, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler'
-import Animated, { cancelAnimation, FadeInUp, ReduceMotion, useAnimatedStyle, useReducedMotion, useSharedValue, withRepeat, withSpring, withTiming } from 'react-native-reanimated'
+import Animated, { FadeInUp, ReduceMotion, useAnimatedStyle, useReducedMotion, useSharedValue, withSpring } from 'react-native-reanimated'
 import { scheduleOnRN } from 'react-native-worklets'
 import { SvgXml } from 'react-native-svg'
 import { savingsPercent } from '@lastcart/shared'
@@ -39,27 +39,25 @@ export function Button({ children, onPress, primary = false, selected = false, d
     <Pressable accessibilityRole="button" accessibilityLabel={label}
       accessibilityState={{ disabled, selected }} disabled={disabled} onPress={onPress}
       android_ripple={{ color: '#80808025' }}
-      style={[styles.button, (primary || selected) && styles.selected, disabled && { opacity: 0.45 }]}>
-      <Label bold tone={primary || selected ? onAccent : color.text}>{children}</Label>
+      style={({ pressed }) => [
+        styles.button,
+        (primary || selected) && styles.selected,
+        disabled && { opacity: 0.45 },
+        pressed && !disabled && { opacity: 0.72 },
+      ]}>
+      <Label bold style={{ textAlign: 'center' }} tone={primary || selected ? onAccent : color.text}>{children}</Label>
     </Pressable>
   )
 }
 
 export function ProductImage({ deal }) {
   const [failedUrl, setFailedUrl] = useState(null)
-  const reduced = useReducedMotion()
-  const scale = useSharedValue(1)
-  const motion = useAnimatedStyle(() => ({ transform: [{ scale: scale.value }] }))
-  useEffect(() => {
-    scale.value = reduced ? 1 : withRepeat(withTiming(1.06, { duration: 2600 }), -1, true)
-    return () => cancelAnimation(scale)
-  }, [reduced, scale])
   const uri = imageUrl(deal.imagePath)
-  return <Animated.View style={[StyleSheet.absoluteFill, motion]}>
+  return <View style={StyleSheet.absoluteFill}>
     {uri && failedUrl !== uri
       ? <Image source={{ uri }} onError={() => setFailedUrl(uri)} resizeMode="cover" style={StyleSheet.absoluteFill} />
       : <SvgXml xml={illustrations[deal.art] ?? illustrations.bread} width="100%" height="100%" preserveAspectRatio="xMidYMid slice" />}
-  </Animated.View>
+  </View>
 }
 
 export function ExpiryCountdown({ deal }) {
@@ -80,6 +78,22 @@ export function ExpiryCountdown({ deal }) {
   </Label>
 }
 
+const istTime = ms => new Intl.DateTimeFormat('en-IN', {
+  timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit',
+}).format(new Date(ms))
+
+export function pickupWindowLabel(deal) {
+  if (!deal?.pickupUntil) return null
+  if (deal.pickupFrom) return `Pickup ${istTime(deal.pickupFrom)} – ${istTime(deal.pickupUntil)} IST`
+  return `Pickup until ${istTime(deal.pickupUntil)} IST`
+}
+
+export function DirectionsButton({ latitude, longitude, label = 'Directions' }) {
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude) || (latitude === 0 && longitude === 0)) return null
+  const url = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(`${latitude},${longitude}`)}`
+  return <Button onPress={() => Linking.openURL(url).catch(() => Alert.alert('Could not open maps', `Coordinates: ${latitude}, ${longitude}`))}>{label}</Button>
+}
+
 export function ContactShop({ phone }) {
   const color = useTheme()
   const [failed, setFailed] = useState(false)
@@ -90,7 +104,7 @@ export function ContactShop({ phone }) {
   </>
 }
 
-export function ProductCard({ deal, onOpen, onReport, index }) {
+export function ProductCard({ deal, onOpen, index }) {
   const color = useTheme()
   const styles = getStyles(color)
   const saved = useShop(state => state.saved.includes(deal.id))
@@ -102,30 +116,26 @@ export function ProductCard({ deal, onOpen, onReport, index }) {
       <Pressable accessibilityRole="button" accessibilityLabel={`View ${deal.name}`}
         onPress={() => onOpen(deal)} style={styles.photo}>
         <ProductImage deal={deal} />
-        <Label display size={23} tone={onAccent} style={styles.discount}>−{savingsPercent(deal)}%</Label>
+        {savingsPercent(deal) > 0 && <Label display size={23} tone={onAccent} style={styles.discount}>−{savingsPercent(deal)}%</Label>}
+        {deal.listingKind === 'surprise_bag' && (
+          <Label bold size={10} tone={color.acid} style={styles.bagBadge}>SURPRISE BAG</Label>
+        )}
       </Pressable>
       <Pressable accessibilityRole="button" accessibilityLabel={saved ? `Unsave ${deal.name}` : `Save ${deal.name}`}
         onPress={() => toggle(deal)} style={styles.heart}>
         <Heart size={20} color={saved ? accentFill : '#F2F1E8'} fill={saved ? accentFill : 'none'} />
       </Pressable>
-      <View style={styles.info}>
+      <Pressable onPress={() => onOpen(deal)} accessibilityRole="button" style={styles.info}>
         <Label size={10} tone={color.muted} numberOfLines={1}>{deal.shop.toUpperCase()} · {deal.distance.toFixed(1)} KM</Label>
-        <Pressable onPress={() => onOpen(deal)} accessibilityRole="button" style={{ minHeight: 44, justifyContent: 'center' }}>
-          <Label bold>{deal.name} ↗</Label>
-        </Pressable>
+        <Label bold numberOfLines={2}>{deal.name}</Label>
+        {pickupWindowLabel(deal) && <Label size={11} tone={color.acid}>{pickupWindowLabel(deal)}</Label>}
         <ExpiryCountdown deal={deal} />
-        {deal.description ? <Label size={12} numberOfLines={3}>{deal.description}</Label> : null}
-        {deal.notes ? <Label size={11} tone={color.muted} numberOfLines={3}>{deal.notes}</Label> : null}
         <View style={styles.productPrices}>
           <Label display size={31} tone={color.acid}>{money(deal.pricePaise)}</Label>
           <Label size={11} tone={color.muted} style={{ textDecorationLine: 'line-through' }}>MRP {money(deal.originalPaise)}</Label>
         </View>
-        <Label size={11} tone={color.muted} numberOfLines={2}>{deal.shopAddress || deal.locality}</Label>
-        <Button primary onPress={() => onOpen(deal)}>View deal</Button>
-        <ContactShop phone={deal.shopPhone} />
-        {deal.shopId && onReport && <Button onPress={() => onReport({ reportBatchId: deal.id })}>Report</Button>}
-        <Label size={10} tone={color.muted}>{deal.stock} available{deal.shopId ? '' : ' · demo'}</Label>
-      </View>
+        <Label size={10} tone={color.muted}>{deal.stock} left{deal.shopId ? '' : ' · demo'}</Label>
+      </Pressable>
     </Animated.View>
   )
 }
@@ -140,7 +150,7 @@ export function Sheet({ title, children, close, backLabel }) {
   }, [translate, reduced])
   const motion = useAnimatedStyle(() => ({ transform: [{ translateY: translate.value }] }))
   const dismiss = usePanGesture({
-    activeOffsetY: 8,
+    activeOffsetY: 16,
     onUpdate: event => {
       translate.value = Math.max(0, event.translationY)
     },
@@ -183,6 +193,7 @@ const getStyles = themedStyles(color => StyleSheet.create({
   card: { flex: 1, minWidth: 0, borderColor: color.line, borderWidth: 1, backgroundColor: color.panel, overflow: 'hidden' },
   photo: { height: 132, overflow: 'hidden' },
   discount: { position: 'absolute', left: 0, top: 0, paddingHorizontal: 6, backgroundColor: accentFill },
+  bagBadge: { position: 'absolute', left: 6, bottom: 6, paddingHorizontal: 7, paddingVertical: 3, borderRadius: 6, backgroundColor: '#080908E0' },
   heart: { position: 'absolute', right: 4, top: 4, width: 44, height: 44, backgroundColor: '#080908DB', alignItems: 'center', justifyContent: 'center', borderRadius: 22 },
   info: { padding: 9, gap: 4 },
   priceRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 5 },

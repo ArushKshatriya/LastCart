@@ -1,0 +1,10 @@
+* text=auto eol=lf
+LastCart-v3.html binary
+LastCart.html binary
+*.sql text eol=lf
+*.mjs text eol=lf
+*.js text eol=lf
+*.jsx text eol=lf
+*.json text eol=lf
+*.yml text eol=lf
+*.md text eol=lf

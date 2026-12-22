@@ -6,23 +6,25 @@ import { termsPage, termsVersion } from './terms.js'
 import { accountRequestHeaders, authSettings } from './auth-settings.js'
 import { verifyApplicationChallenge } from './challenge.js'
 import { resetPage, verifiedPage } from './account-page.js'
-import { pushToken, sendPendingPush } from './push.js'
+import { pushToken, sendPendingDropAlerts, sendPendingPush } from './push.js'
 import { validImageKey } from './images.js'
 import { clientAddress, discoveryResponse, limit } from './platform.js'
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { z } from 'zod'
 import { listDeals, listNearbyShops, localities } from './catalog.js'
-import { digest, equalSecrets, sessionToken } from './crypto.js'
+import { digest, equalSecrets, sessionToken, shortCodeHash } from './crypto.js'
 import { createBatch, listingSchema, suspendBatch } from './merchant.js'
-import { merchantPage } from './merchant-page.js'
+import { operatorPage } from './operator-page.js'
 import { locateShopAddress } from './shop-address.js'
 import { expireOrders, getOrder, placeOrder } from './orders.js'
 
 const app = new Hono()
 const id = z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/)
 const hex = z.string().regex(/^[0-9a-f]{64}$/)
+const shortCode = z.string().trim().regex(/^[2-9A-HJ-NP-Z]{6}$/i)
 const strongSecret = value => typeof value === 'string' && value.length >= 32
+const maxShopsPerAccount = 5
 
 const filtersSchema = z.object({
   locality: z.string().trim().min(1).max(80),
@@ -30,6 +32,7 @@ const filtersSchema = z.object({
   shopId: id.optional(),
   discounted: z.literal('1').optional(),
   category: z.enum(['Bakery', 'Produce', 'Dairy', 'Pantry', 'Other']).optional(),
+  listingKind: z.enum(['item', 'surprise_bag']).optional(),
   sort: z.enum(['nearby', 'price', 'discount']).default('nearby'),
   radius: z.coerce.number().min(0.1).max(100).default(100),
   minDiscount: z.coerce.number().int().min(0).max(100).default(0),
@@ -50,13 +53,23 @@ const reservationSchema = z.object({
 const fail = (c, status, error) => c.json({ error }, status)
 const bearer = c => (c.req.header('Authorization') ?? '').match(/^Bearer ([^ ]{1,256})$/i)?.[1] ?? ''
 const json = async (c, schema) => schema.safeParse(await c.req.json().catch(() => null))
+const safeJsonParse = raw => { try { return JSON.parse(raw) } catch { return null } }
 const db = c => c.env.DB
 
 const smallBody = bodyLimit({ maxSize: 8192, onError: c => fail(c, 413, 'request_too_large') })
-app.use('*', (c, next) => c.req.method === 'PUT' && c.req.path.endsWith('/image') ? next() : smallBody(c, next))
+app.use('*', smallBody)
 app.use('*', async (c, next) => {
   c.header('Cache-Control', 'no-store')
   c.header('X-Content-Type-Options', 'nosniff')
+  c.header('X-Frame-Options', 'DENY')
+  c.header('Referrer-Policy', 'no-referrer')
+  c.header('Permissions-Policy', 'camera=(), microphone=(), geolocation=()')
+  c.header('Cross-Origin-Resource-Policy', 'same-origin')
+  c.header('Cross-Origin-Opener-Policy', 'same-origin')
+  c.header('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'")
+  if (c.req.url.startsWith('https://')) {
+    c.header('Strict-Transport-Security', 'max-age=63072000; includeSubDomains')
+  }
   await next()
 })
 app.onError((_error, c) => {
@@ -116,16 +129,18 @@ app.get('/terms', c => {
   return c.html(termsPage)
 })
 app.get('/health', c => c.json({ ok: true }))
-app.get('/merchant', c => {
+app.get('/operator', c => {
   c.header('Referrer-Policy', 'no-referrer')
-  c.header('Content-Security-Policy', "default-src 'none'; img-src data:; base-uri 'none'; frame-ancestors 'none'; connect-src 'self'; script-src 'unsafe-inline' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; style-src 'unsafe-inline'")
-  return c.html(merchantPage)
+  c.header('Content-Security-Policy', "default-src 'none'; img-src data:; base-uri 'none'; frame-ancestors 'none'; connect-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'")
+  return c.html(operatorPage)
 })
 
 app.get('/v1/deals', async c => {
+  const capped = await limit(c, 'MERCHANT_LIMIT', `discover:${clientAddress(c)}`)
+  if (capped) return capped
   const filters = filtersSchema.safeParse(c.req.query())
-  if (!filters.success || (!filters.data.shopId && !localities.includes(filters.data.locality))) return fail(c, 400, 'invalid_filters')
-  return discoveryResponse(c, c.req.query(), () => listDeals(db(c), filters.data))
+  if (!filters.success) return fail(c, 400, 'invalid_filters')
+  return discoveryResponse(c, filters.data, () => listDeals(db(c), filters.data))
 })
 
 const nearbySchema = z.object({
@@ -134,13 +149,16 @@ const nearbySchema = z.object({
   radius: z.number().min(0.1).max(25),
 })
 
-const nearbyDealsSchema = filtersSchema.extend({
+const nearbyDealsSchema = filtersSchema.omit({ locality: true }).extend({
+  locality: z.string().trim().min(1).max(80).default('Thane West'),
   latitude: nearbySchema.shape.latitude,
   longitude: nearbySchema.shape.longitude,
   radius: nearbySchema.shape.radius,
 })
 
 app.post('/v1/deals/nearby', async c => {
+  const capped = await limit(c, 'MERCHANT_LIMIT', `discover:${clientAddress(c)}`)
+  if (capped) return capped
   const input = await json(c, nearbyDealsSchema)
   if (!input.success) return fail(c, 400, 'invalid_filters')
   const { latitude, longitude, ...filters } = input.data
@@ -148,6 +166,8 @@ app.post('/v1/deals/nearby', async c => {
 })
 
 app.post('/v1/deals/saved', async c => {
+  const capped = await limit(c, 'MERCHANT_LIMIT', `discover:${clientAddress(c)}`)
+  if (capped) return capped
   const input = await json(c, z.object({ ids: z.array(id).min(1).max(50) }))
   if (!input.success) return fail(c, 400, 'invalid_deal_ids')
   return c.json(await listDeals(db(c), {
@@ -156,6 +176,8 @@ app.post('/v1/deals/saved', async c => {
 })
 
 app.post('/v1/shops/nearby', async c => {
+  const capped = await limit(c, 'MERCHANT_LIMIT', `discover:${clientAddress(c)}`)
+  if (capped) return capped
   const input = await json(c, nearbySchema)
   if (!input.success) return fail(c, 400, 'invalid_location')
   return c.json(await listNearbyShops(db(c), input.data))
@@ -220,14 +242,18 @@ app.get('/v1/reservations', async c => {
 })
 
 app.get('/v1/reservations/:id', async c => {
+  const orderId = id.safeParse(c.req.param('id'))
+  if (!orderId.success) return fail(c, 404, 'reservation_not_found')
   const row = await db(c).prepare('SELECT * FROM orders WHERE id=? AND user_id=?')
-    .bind(c.req.param('id'), c.get('user')).first()
+    .bind(orderId.data, c.get('user')).first()
   if (!row) return fail(c, 404, 'reservation_not_found')
   return c.json(await getOrder(db(c), row, c.env.PICKUP_SECRET))
 })
 
 app.post('/v1/reservations/:id/cancel', async c => {
-  const params = [c.req.param('id'), c.get('user')]
+  const orderId = id.safeParse(c.req.param('id'))
+  if (!orderId.success) return fail(c, 404, 'reservation_not_found')
+  const params = [orderId.data, c.get('user')]
   const now = Date.now()
   const row = await db(c).prepare(`
     UPDATE orders SET status=CASE WHEN expires_at<=? THEN 'expired' ELSE 'cancelled' END
@@ -240,18 +266,68 @@ app.post('/v1/reservations/:id/cancel', async c => {
 
 app.use('/v1/customer/*', customer)
 app.get('/v1/customer/preferences', async c => {
-  const row = await db(c).prepare('SELECT pickup_updates FROM notification_preferences WHERE user_id=?')
+  const row = await db(c).prepare('SELECT pickup_updates, drop_alerts FROM notification_preferences WHERE user_id=?')
     .bind(c.get('user')).first()
-  return c.json({ pickupUpdates: row ? Boolean(row.pickup_updates) : true })
+  return c.json({
+    pickupUpdates: row ? Boolean(row.pickup_updates) : true,
+    dropAlerts: row ? Boolean(row.drop_alerts) : true,
+  })
 })
 app.patch('/v1/customer/preferences', async c => {
-  const request = await json(c, z.object({ pickupUpdates: z.boolean() }))
+  const request = await json(c, z.object({
+    pickupUpdates: z.boolean().optional(),
+    dropAlerts: z.boolean().optional(),
+  }).refine(data => data.pickupUpdates !== undefined || data.dropAlerts !== undefined))
   if (!request.success) return fail(c, 400, 'invalid_preferences')
+  const existing = await db(c).prepare('SELECT pickup_updates, drop_alerts FROM notification_preferences WHERE user_id=?')
+    .bind(c.get('user')).first()
+  const pickupUpdates = request.data.pickupUpdates ?? (existing ? Boolean(existing.pickup_updates) : true)
+  const dropAlerts = request.data.dropAlerts ?? (existing ? Boolean(existing.drop_alerts) : true)
   await db(c).prepare(`
-    INSERT INTO notification_preferences VALUES(?,?)
-    ON CONFLICT(user_id) DO UPDATE SET pickup_updates=excluded.pickup_updates
-  `).bind(c.get('user'), Number(request.data.pickupUpdates)).run()
-  return c.json(request.data)
+    INSERT INTO notification_preferences(user_id, pickup_updates, drop_alerts) VALUES(?,?,?)
+    ON CONFLICT(user_id) DO UPDATE SET pickup_updates=excluded.pickup_updates, drop_alerts=excluded.drop_alerts
+  `).bind(c.get('user'), Number(pickupUpdates), Number(dropAlerts)).run()
+  return c.json({ pickupUpdates, dropAlerts })
+})
+app.get('/v1/customer/follows', async c => {
+  const { results } = await db(c).prepare(`
+    SELECT f.shop_id AS shopId, s.name, s.locality, s.latitude, s.longitude,
+      f.radius_km AS radiusKm, f.created_at AS createdAt
+    FROM shop_follows f JOIN shops s ON s.id=f.shop_id
+    WHERE f.user_id=? AND s.verified=1 ORDER BY f.created_at DESC LIMIT 50
+  `).bind(c.get('user')).all()
+  return c.json({ items: results })
+})
+app.put('/v1/customer/follows/:shopId', async c => {
+  const shopId = id.safeParse(c.req.param('shopId'))
+  if (!shopId.success) return fail(c, 404, 'shop_not_found')
+  const capped = await limit(c, 'BOOKING_LIMIT', c.get('user'))
+  if (capped) return capped
+  const input = await json(c, z.object({
+    latitude: z.number().min(-90).max(90).optional(),
+    longitude: z.number().min(-180).max(180).optional(),
+    radiusKm: z.number().min(0.5).max(100).optional(),
+  }).optional().transform(val => val ?? {}))
+  if (!input.success) return fail(c, 400, 'invalid_follow_request')
+  const shop = await db(c).prepare('SELECT id FROM shops WHERE id=? AND verified=1').bind(shopId.data).first()
+  if (!shop) return fail(c, 404, 'shop_not_found')
+  const count = await db(c).prepare('SELECT count(*) AS count FROM shop_follows WHERE user_id=?').bind(c.get('user')).first()
+  const existing = await db(c).prepare('SELECT 1 AS ok FROM shop_follows WHERE user_id=? AND shop_id=?').bind(c.get('user'), shop.id).first()
+  if (!existing && (count?.count ?? 0) >= 50) return fail(c, 403, 'follow_limit_reached')
+  const { latitude, longitude, radiusKm } = input.data
+  const hasCoords = latitude !== undefined && longitude !== undefined && radiusKm !== undefined
+  await db(c).prepare(`
+    INSERT INTO shop_follows(user_id,shop_id,latitude,longitude,radius_km,created_at) VALUES(?,?,?,?,?,?)
+    ON CONFLICT(user_id,shop_id) DO UPDATE SET
+      latitude=excluded.latitude, longitude=excluded.longitude, radius_km=excluded.radius_km
+  `).bind(c.get('user'), shop.id, hasCoords ? latitude : null, hasCoords ? longitude : null, hasCoords ? radiusKm : null, Date.now()).run()
+  return c.json({ following: true, shopId: shop.id })
+})
+app.delete('/v1/customer/follows/:shopId', async c => {
+  const shopId = id.safeParse(c.req.param('shopId'))
+  if (!shopId.success) return fail(c, 404, 'shop_not_found')
+  await db(c).prepare('DELETE FROM shop_follows WHERE user_id=? AND shop_id=?').bind(c.get('user'), shopId.data).run()
+  return c.json({ following: false, shopId: shopId.data })
 })
 app.get('/v1/customer/notifications', async c => {
   const { results } = await db(c).prepare(`
@@ -269,7 +345,7 @@ app.post('/v1/customer/reports', async c => {
   if (!request.success) return fail(c, 400, 'invalid_report')
   const account = c.get('account')
   if (!account && !['date_mismatch','unsafe_product'].includes(request.data.reason)) return fail(c, 403, 'verified_account_required')
-  const capped = await limit(c, 'SIGNUP_LIMIT', c.get('user'))
+  const capped = await limit(c, 'SIGNUP_LIMIT', account ? c.get('user') : `guest-report:${clientAddress(c)}`)
   if (capped) return capped
   const { batchId, reason, details, target } = request.data
   const batch = await db(c).prepare('SELECT id FROM batches WHERE id=? AND moderation_status=\'approved\'').bind(batchId).first()
@@ -281,7 +357,35 @@ app.post('/v1/customer/reports', async c => {
   return c.json({ received: true }, result ? 201 : 200)
 })
 
+app.get('/v1/customer/stats', async c => {
+  const row = await db(c).prepare(`
+    SELECT
+      count(DISTINCT o.id) AS completedOrders,
+      coalesce(sum((i.original_paise - i.price_paise) * i.quantity), 0) AS totalSavedPaise
+    FROM orders o
+    LEFT JOIN order_items i ON i.order_id = o.id
+    WHERE o.user_id = ? AND o.status = 'collected'
+  `).bind(c.get('user')).first()
+  return c.json({
+    completedOrders: Number(row?.completedOrders ?? 0),
+    totalSavedPaise: Number(row?.totalSavedPaise ?? 0),
+  })
+})
+
 app.get('/v1/customer/account', c => c.json({ email: c.get('account')?.email ?? null }))
+app.delete('/v1/customer/account', async c => {
+  const account = c.get('account')
+  if (!account) return fail(c, 401, 'sign_in_required')
+  const input = await json(c, z.object({ confirm: z.literal('DELETE') }))
+  if (!input.success) return fail(c, 400, 'confirmation_required')
+  const authUserId = account.id.slice(5)
+  const passwordAccount = await db(c).prepare(
+    "SELECT id FROM auth_account WHERE user_id=? AND provider_id='credential' AND password IS NOT NULL LIMIT 1"
+  ).bind(authUserId).first()
+  if (passwordAccount) return fail(c, 409, 'password_required')
+  const deleted = await db(c).prepare('DELETE FROM auth_user WHERE id=? RETURNING id').bind(authUserId).first()
+  return deleted ? c.json({ deleted: true }) : fail(c, 404, 'account_not_found')
+})
 app.put('/v1/customer/push-device', async c => {
   if (c.env.ENABLE_PUSH !== '1') return fail(c, 503, 'push_not_configured')
   const input = await json(c, z.object({ token: z.string().regex(pushToken) }))
@@ -299,21 +403,24 @@ app.delete('/v1/customer/push-device', async c => {
   await db(c).prepare('DELETE FROM push_devices WHERE token=? AND user_id=?').bind(input.data.token, c.get('user')).run()
   return c.json({ removed: true })
 })
+const addressSchema = z.object({
+  shopNumber: z.string().trim().min(1).max(50),
+  street: z.string().trim().min(2).max(120),
+  area: z.string().trim().max(80).optional(),
+  city: z.string().trim().min(2).max(80),
+  state: z.enum(indiaStatesAndTerritories),
+  district: z.string().trim().max(100).optional(),
+  pin: z.string().transform(value => value.replace(/\s/g, '')).pipe(z.string().regex(/^[1-9][0-9]{5}$/)),
+})
+
 app.post('/v1/customer/merchant-application', async c => {
   const account = c.get('account')
   if (!account) return fail(c, 403, 'verified_account_required')
   const limited = await limit(c, 'SIGNUP_LIMIT', account.id)
   if (limited) return limited
-  const input = await json(c, z.object({
+  const input = await json(c, addressSchema.extend({
     name: z.string().trim().min(2).max(80),
     termsVersion: z.literal(termsVersion),
-    shopNumber: z.string().trim().min(1).max(50),
-    street: z.string().trim().min(2).max(120),
-    area: z.string().trim().max(80).optional(),
-    city: z.string().trim().min(2).max(80),
-    state: z.enum(indiaStatesAndTerritories),
-    district: z.string().trim().max(100).optional(),
-    pin: z.string().transform(value => value.replace(/\s/g, '')).pipe(z.string().regex(/^[1-9][0-9]{5}$/)),
     phone: z.string().transform(value => value.replace(/[\s().-]/g, '')).pipe(z.string().regex(/^\+?[0-9]{10,15}$/)),
     challenge: z.string().min(1).max(2048).optional(),
   }))
@@ -321,8 +428,9 @@ app.post('/v1/customer/merchant-application', async c => {
     const field = input.error.issues[0]?.path[0]
     const errors = {
       name: 'invalid_shop_name', shopNumber: 'invalid_shop_number', street: 'invalid_shop_street',
-      area: 'invalid_shop_area', city: 'invalid_shop_city', state: 'invalid_shop_state',
-      pin: 'invalid_shop_pin', phone: 'invalid_shop_phone', termsVersion: 'invalid_shop_terms',
+      area: 'invalid_shop_area', city: 'invalid_shop_city', district: 'invalid_shop_district',
+      state: 'invalid_shop_state', pin: 'invalid_shop_pin', phone: 'invalid_shop_phone',
+      termsVersion: 'invalid_shop_terms', challenge: 'challenge_failed',
     }
     return fail(c, 400, Object.hasOwn(errors, field) ? errors[field] : 'invalid_application')
   }
@@ -330,15 +438,19 @@ app.post('/v1/customer/merchant-application', async c => {
     return fail(c, 400, 'invalid_shop_district')
   }
   if (!await verifyApplicationChallenge(c.env, input.data.challenge)) return fail(c, 403, 'challenge_failed')
+  const existingCount = await db(c).prepare('SELECT count(*) AS count FROM merchant_applications WHERE user_id=?').bind(account.id).first()
+  if ((existingCount?.count ?? 0) >= maxShopsPerAccount) return fail(c, 403, 'shop_limit_reached')
   const id = crypto.randomUUID()
   const shop = crypto.randomUUID()
   const { name, phone, challenge, termsVersion: acceptedTerms, ...address } = input.data
   const point = await locateShopAddress(address, c.env)
+  const now = Date.now()
   await db(c).batch([
     db(c).prepare('INSERT INTO shops VALUES(?,?,?,?,?,?)').bind(shop, name, address.area || address.city, point?.latitude ?? 0, point?.longitude ?? 0, point ? 1 : 0),
     db(c).prepare(`
       INSERT INTO merchant_applications(id,user_id,shop_id,email,phone,license_number,created_at,address_json,terms_version,status) VALUES(?,?,?,?,?,?,?,?,?,'approved')
-    `).bind(id, account.id, shop, account.email, phone, '', Date.now(), JSON.stringify(address), acceptedTerms),
+    `).bind(id, account.id, shop, account.email, phone, '', now, JSON.stringify(address), acceptedTerms),
+    db(c).prepare('INSERT INTO merchant_billing_owners(shop_id,owner_id,created_at) VALUES(?,?,?)').bind(shop, account.id, now),
     db(c).prepare('INSERT INTO merchant_memberships(user_id,shop_id) VALUES(?,?)').bind(account.id, shop),
   ])
   return c.json({ id, shopId: shop, status: 'approved', locationMatched: Boolean(point) }, 201)
@@ -364,6 +476,7 @@ app.use('/v1/operator/*', async (c, next) => {
   const capped = await limit(c, 'MERCHANT_LIMIT', clientAddress(c))
   if (capped) return capped
   if (!strongSecret(c.env.OPERATOR_KEY) || !await equalSecrets(bearer(c), c.env.OPERATOR_KEY)) {
+    await limit(c, 'AUTH_LIMIT', 'operator-auth-fail')
     return fail(c, 401, 'operator_required')
   }
   await next()
@@ -373,33 +486,37 @@ app.get('/v1/operator/merchant-applications', async c => {
     SELECT a.id,a.email,a.phone,a.address_json AS addressJson,s.name,s.locality, (s.latitude != 0 OR s.longitude != 0) AS locationMatched
     FROM merchant_applications a JOIN shops s ON s.id=a.shop_id WHERE a.status='pending' ORDER BY a.created_at LIMIT 50
   `).all()
-  return c.json({ items: results.map(({ addressJson, locationMatched, ...item }) => ({ ...item, address: addressJson ? JSON.parse(addressJson) : null, locationMatched: Boolean(locationMatched) })) })
+  return c.json({ items: results.map(({ addressJson, locationMatched, ...item }) => ({ ...item, address: addressJson ? safeJsonParse(addressJson) : null, locationMatched: Boolean(locationMatched) })) })
 })
 app.post('/v1/operator/merchant-applications/:id/review', async c => {
+  const appId = id.safeParse(c.req.param('id'))
+  if (!appId.success) return fail(c, 404, 'application_already_reviewed')
   const input = await json(c, z.object({ decision: z.enum(['approved','rejected']) }))
   if (!input.success) return fail(c, 400, 'invalid_review')
-  const id = c.req.param('id')
   const pending = await db(c).prepare(`
     SELECT a.shop_id AS shopId,a.address_json AS addressJson,s.latitude,s.longitude
     FROM merchant_applications a JOIN shops s ON s.id=a.shop_id WHERE a.id=? AND a.status='pending'
-  `).bind(id).first()
+  `).bind(appId.data).first()
   if (!pending) return fail(c, 409, 'application_already_reviewed')
   let point = pending
   if (input.data.decision === 'approved' && pending.addressJson && pending.latitude === 0 && pending.longitude === 0) {
-    point = await locateShopAddress(JSON.parse(pending.addressJson), c.env)
+    const parsedAddress = safeJsonParse(pending.addressJson)
+    if (!parsedAddress) return fail(c, 422, 'shop_address_not_matched')
+    point = await locateShopAddress(parsedAddress, c.env)
     if (!point) return fail(c, 422, 'shop_address_not_matched')
   }
   const result = await db(c).batch([
     db(c).prepare(`
       INSERT INTO merchant_memberships(user_id,shop_id)
       SELECT user_id,shop_id FROM merchant_applications WHERE id=? AND status='pending' AND ?='approved'
-    `).bind(id, input.data.decision),
+      ON CONFLICT(user_id,shop_id) DO NOTHING
+    `).bind(appId.data, input.data.decision),
     db(c).prepare(`
       UPDATE shops SET verified=1, latitude=?, longitude=? WHERE id=(SELECT shop_id FROM merchant_applications WHERE id=? AND status='pending')
       AND ?='approved'
-    `).bind(point.latitude, point.longitude, id, input.data.decision),
+    `).bind(point.latitude, point.longitude, appId.data, input.data.decision),
     db(c).prepare("UPDATE merchant_applications SET status=? WHERE id=? AND status='pending' RETURNING id,status")
-      .bind(input.data.decision, id),
+      .bind(input.data.decision, appId.data),
   ])
   return result[2].results[0] ? c.json(result[2].results[0]) : fail(c, 409, 'application_already_reviewed')
 })
@@ -413,13 +530,18 @@ app.get('/v1/operator/listing-review', async c => {
   return c.json({ items: results })
 })
 app.post('/v1/operator/listing-review/:id', async c => {
+  const batchId = id.safeParse(c.req.param('id'))
+  if (!batchId.success) return fail(c, 404, 'listing_unavailable')
   const input = await json(c, z.object({ decision: z.enum(['approved','rejected']) }))
   if (!input.success) return fail(c, 400, 'invalid_review')
   const result = await db(c).prepare(`
     UPDATE batches SET moderation_status=?
     WHERE id=? AND moderation_status='pending' AND suspended=0 AND pickup_until>?
     RETURNING id,moderation_status AS moderationStatus
-  `).bind(input.data.decision, c.req.param('id'), Date.now()).first()
+  `).bind(input.data.decision, batchId.data, Date.now()).first()
+  if (result && input.data.decision === 'approved') {
+    try { c.executionCtx?.waitUntil(sendPendingDropAlerts(c.env)) } catch {}
+  }
   return result ? c.json(result) : fail(c, 409, 'listing_unavailable')
 })
 app.post('/v1/operator/merchant-billing/grant', async c => {
@@ -436,9 +558,62 @@ app.post('/v1/operator/merchant-access', async c => {
   const shop = await db(c).prepare('SELECT id FROM shops WHERE id=? AND verified=1').bind(request.data.shopId).first()
   if (!shop) return fail(c, 404, 'verified_shop_required')
   const accessKey = sessionToken()
-  await db(c).prepare('INSERT INTO merchant_credentials VALUES(?,?,?,?,NULL)')
-    .bind(await digest(accessKey), shop.id, request.data.label, Date.now()).run()
+  const now = Date.now()
+  await db(c).batch([
+    db(c).prepare('INSERT INTO merchant_credentials VALUES(?,?,?,?,NULL)')
+      .bind(await digest(accessKey), shop.id, request.data.label, now),
+    db(c).prepare('INSERT INTO audit_logs(shop_id,entity_id,event,detail,created_at) VALUES(?,?,?,?,?)')
+      .bind(shop.id, shop.id, 'operator_key_issued', request.data.label, now),
+  ])
   return c.json({ accessKey, shopId: shop.id }, 201)
+})
+app.get('/v1/operator/merchant-credentials', async c => {
+  const shopFilter = id.safeParse(c.req.query('shopId'))
+  const query = shopFilter.success
+    ? db(c).prepare('SELECT substr(key_hash,1,12) AS keyPrefix,shop_id AS shopId,label,created_at AS createdAt,revoked_at AS revokedAt FROM merchant_credentials WHERE shop_id=? ORDER BY created_at DESC LIMIT 100').bind(shopFilter.data)
+    : db(c).prepare('SELECT substr(key_hash,1,12) AS keyPrefix,shop_id AS shopId,label,created_at AS createdAt,revoked_at AS revokedAt FROM merchant_credentials ORDER BY created_at DESC LIMIT 100')
+  const { results } = await query.all()
+  return c.json({ items: results })
+})
+app.post('/v1/operator/merchant-access/revoke', async c => {
+  const input = await json(c, z.object({
+    shopId: id,
+    keyPrefix: z.string().regex(/^[0-9a-f]{12}$/),
+  }))
+  if (!input.success) return fail(c, 400, 'invalid_revoke_request')
+  const now = Date.now()
+  const [updated] = await db(c).batch([
+    db(c).prepare(`
+      UPDATE merchant_credentials SET revoked_at=?
+      WHERE shop_id=? AND substr(key_hash,1,12)=? AND revoked_at IS NULL
+      RETURNING shop_id AS shopId, substr(key_hash,1,12) AS keyPrefix, revoked_at AS revokedAt
+    `).bind(now, input.data.shopId, input.data.keyPrefix),
+    db(c).prepare('INSERT INTO audit_logs(shop_id,entity_id,event,detail,created_at) VALUES(?,?,?,?,?)')
+      .bind(input.data.shopId, input.data.shopId, 'operator_key_revoked', input.data.keyPrefix, now),
+  ])
+  return updated.results[0] ? c.json(updated.results[0]) : fail(c, 404, 'credential_not_found')
+})
+app.get('/v1/operator/shops', async c => {
+  const { results } = await db(c).prepare(`
+    SELECT s.id, s.name, s.locality, s.verified,
+      (SELECT count(*) FROM batches b WHERE b.shop_id=s.id AND b.suspended=0 AND b.moderation_status='approved') AS liveBatches
+    FROM shops s ORDER BY s.verified DESC, s.name LIMIT 100
+  `).all()
+  return c.json({ items: results })
+})
+app.post('/v1/operator/shops/:id/suspend', async c => {
+  const shopId = id.safeParse(c.req.param('id'))
+  if (!shopId.success) return fail(c, 404, 'shop_not_found')
+  const now = Date.now()
+  const [updated] = await db(c).batch([
+    db(c).prepare('UPDATE shops SET verified=0 WHERE id=? RETURNING id,name,verified').bind(shopId.data),
+    db(c).prepare('UPDATE batches SET suspended=1 WHERE shop_id=? AND suspended=0').bind(shopId.data),
+    db(c).prepare("UPDATE orders SET status=CASE WHEN expires_at<=? THEN 'expired' ELSE 'cancelled' END WHERE shop_id=? AND status='reserved'").bind(now, shopId.data),
+    db(c).prepare('UPDATE merchant_memberships SET enabled=0 WHERE shop_id=? AND enabled=1').bind(shopId.data),
+    db(c).prepare('UPDATE merchant_credentials SET revoked_at=? WHERE shop_id=? AND revoked_at IS NULL').bind(now, shopId.data),
+    db(c).prepare('INSERT INTO audit_logs(shop_id,entity_id,event,created_at) SELECT id,id,?,? FROM shops WHERE id=?').bind('operator_shop_suspended', now, shopId.data),
+  ])
+  return updated.results[0] ? c.json({ ...updated.results[0], suspended: true }) : fail(c, 404, 'shop_not_found')
 })
 
 app.use('/v1/merchant/*', async (c, next) => {
@@ -449,9 +624,14 @@ app.use('/v1/merchant/*', async (c, next) => {
     SELECT m.shop_id FROM merchant_credentials m JOIN shops s ON s.id=m.shop_id
     WHERE m.key_hash=? AND m.revoked_at IS NULL AND s.verified=1
   `).bind(await digest(token)).first()
-  if (entry) c.set('shop', entry.shop_id)
-  else if (strongSecret(c.env.MERCHANT_KEY) && c.env.MERCHANT_SHOP_ID && await equalSecrets(token, c.env.MERCHANT_KEY)) {
-    c.set('shop', c.env.MERCHANT_SHOP_ID)
+  if (entry) {
+    c.set('shop', entry.shop_id)
+    c.set('merchantAuthType', 'key')
+  } else if (strongSecret(c.env.MERCHANT_KEY) && c.env.MERCHANT_SHOP_ID && await equalSecrets(token, c.env.MERCHANT_KEY)) {
+    const shop = await db(c).prepare('SELECT id FROM shops WHERE id=? AND verified=1').bind(c.env.MERCHANT_SHOP_ID).first()
+    if (!shop) return fail(c, 401, 'merchant_required')
+    c.set('shop', shop.id)
+    c.set('merchantAuthType', 'key')
   } else {
     const account = await accountSession(c)
     const shop = id.safeParse(c.req.header('X-LastCart-Shop'))
@@ -459,8 +639,12 @@ app.use('/v1/merchant/*', async (c, next) => {
       SELECT m.shop_id FROM merchant_memberships m JOIN shops s ON s.id=m.shop_id
       WHERE m.shop_id=? AND m.user_id=? AND m.enabled=1
     `).bind(shop.data, account.id).first()
-    if (!membership) return fail(c, 401, 'merchant_required')
+    if (!membership) {
+      await limit(c, 'AUTH_LIMIT', `merchant-fail:${clientAddress(c)}`)
+      return fail(c, 401, 'merchant_required')
+    }
     c.set('shop', membership.shop_id)
+    c.set('merchantAuthType', 'account')
   }
   await next()
 })
@@ -468,25 +652,84 @@ app.use('/v1/merchant/*', async (c, next) => {
 app.get('/v1/merchant/billing', async c => c.json(await billingOverview(db(c), c.get('shop'))))
 
 app.post('/v1/merchant/location', async c => {
+  const capped = await limit(c, 'SIGNUP_LIMIT', `geo:${c.get('shop')}`)
+  if (capped) return capped
   const row = await db(c).prepare(`
     SELECT s.verified, a.address_json AS addressJson FROM shops s
-    LEFT JOIN merchant_applications a ON a.shop_id=s.id WHERE s.id=?
+    LEFT JOIN merchant_applications a ON a.id=(SELECT id FROM merchant_applications WHERE shop_id=s.id ORDER BY created_at,id LIMIT 1)
+    WHERE s.id=?
   `).bind(c.get('shop')).first()
   if (row?.verified) return c.json({ locationMatched: true })
-  if (!row?.addressJson) return fail(c, 422, 'shop_address_not_matched')
-  const point = await locateShopAddress(JSON.parse(row.addressJson), c.env)
+  const parsedAddress = row?.addressJson && safeJsonParse(row.addressJson)
+  if (!parsedAddress) return fail(c, 422, 'shop_address_not_matched')
+  const point = await locateShopAddress(parsedAddress, c.env)
   if (!point) return fail(c, 422, 'shop_address_not_matched')
   await db(c).prepare('UPDATE shops SET latitude=?,longitude=?,verified=1 WHERE id=? AND verified=0')
     .bind(point.latitude, point.longitude, c.get('shop')).run()
   return c.json({ locationMatched: true })
 })
+app.patch('/v1/merchant/location', async c => {
+  if (c.get('merchantAuthType') === 'key') return fail(c, 403, 'account_required')
+  const capped = await limit(c, 'SIGNUP_LIMIT', `geo:${c.get('shop')}`)
+  if (capped) return capped
+  const input = await json(c, addressSchema)
+  if (!input.success) return fail(c, 400, 'invalid_application')
+  if (input.data.district !== undefined && !indiaDistrictsByState[input.data.state].includes(input.data.district)) {
+    return fail(c, 400, 'invalid_shop_district')
+  }
+  const appRow = await db(c).prepare(
+    'SELECT a.id, s.verified FROM merchant_applications a JOIN shops s ON s.id=a.shop_id WHERE a.shop_id=? ORDER BY a.created_at,a.id LIMIT 1'
+  ).bind(c.get('shop')).first()
+  if (!appRow) return fail(c, 404, 'application_not_found')
+  const address = input.data
+  const point = await locateShopAddress(address, c.env)
+  if (!point && appRow.verified) return fail(c, 422, 'shop_address_not_matched')
+  const newLocality = address.area || address.city
+  const now = Date.now()
+  await db(c).batch([
+    db(c).prepare('UPDATE merchant_applications SET address_json=? WHERE id=?').bind(JSON.stringify(address), appRow.id),
+    db(c).prepare('UPDATE shops SET locality=?, latitude=?, longitude=?, verified=? WHERE id=?')
+      .bind(newLocality, point?.latitude ?? 0, point?.longitude ?? 0, point ? 1 : 0, c.get('shop')),
+    db(c).prepare('UPDATE batch_search SET locality=? WHERE batch_id IN (SELECT id FROM batches WHERE shop_id=?)')
+      .bind(newLocality, c.get('shop')),
+    db(c).prepare('INSERT INTO audit_logs(shop_id,entity_id,event,detail,created_at) VALUES(?,?,?,?,?)')
+      .bind(c.get('shop'), c.get('shop'), 'shop_location_updated', newLocality, now),
+  ])
+  return c.json({ locationMatched: Boolean(point) })
+})
 
 app.get('/v1/merchant/batches', async c => {
-  const { results } = await db(c).prepare(`
-    SELECT b.id, p.name, b.stock, b.price_paise AS pricePaise, b.pickup_until AS pickupUntil, b.suspended, b.moderation_status AS moderationStatus
-    FROM batches b JOIN products p ON p.id=b.product_id WHERE b.shop_id=? ORDER BY b.pickup_until LIMIT 100
-  `).bind(c.get('shop')).all()
+  const statusFilter = c.req.query('status')
+  const now = Date.now()
+  const extra = statusFilter === 'active'
+    ? ' AND b.suspended=0 AND b.pickup_until>? AND b.moderation_status<>\'rejected\''
+    : statusFilter === 'past'
+      ? ' AND (b.suspended=1 OR b.pickup_until<=? OR b.moderation_status=\'rejected\')'
+      : ''
+  const sql = `
+    SELECT b.id, p.name, p.brand, p.category, b.stock, b.price_paise AS pricePaise, b.original_paise AS originalPaise,
+      b.date_type AS dateType, b.date_at AS dateAt, b.pickup_from AS pickupFrom, b.pickup_until AS pickupUntil,
+      b.suspended, b.moderation_status AS moderationStatus, b.description, b.notes,
+      b.show_contact AS showContact, b.listing_kind AS listingKind
+    FROM batches b JOIN products p ON p.id=b.product_id
+    WHERE b.shop_id=?${extra}
+    ORDER BY CASE WHEN b.suspended=0 AND b.pickup_until>? AND b.moderation_status<>'rejected' THEN 0 ELSE 1 END, b.pickup_until DESC
+    LIMIT 100
+  `
+  const bindings = extra ? [c.get('shop'), now, now] : [c.get('shop'), now]
+  const { results } = await db(c).prepare(sql).bind(...bindings).all()
   return c.json({ items: results })
+})
+
+app.post('/v1/merchant/batches/:id/withdraw', async c => {
+  const batchId = id.safeParse(c.req.param('id'))
+  if (!batchId.success) return fail(c, 404, 'batch_not_found')
+  const row = await db(c).prepare(`
+    UPDATE batches SET moderation_status='rejected', suspended=1
+    WHERE id=? AND shop_id=? AND moderation_status='pending'
+    RETURNING id,moderation_status AS moderationStatus,suspended
+  `).bind(batchId.data, c.get('shop')).first()
+  return row ? c.json(row) : fail(c, 409, 'batch_not_pending')
 })
 
 app.post('/v1/merchant/batches', async c => {
@@ -495,7 +738,7 @@ app.post('/v1/merchant/batches', async c => {
   const shop = await db(c).prepare('SELECT id,name,locality FROM shops WHERE id=? AND verified=1')
     .bind(c.get('shop')).first()
   if (!shop) return fail(c, 403, 'shop_address_not_matched')
-  if (100 * (validated.data.originalPaise - validated.data.pricePaise) <= 14 * validated.data.originalPaise) {
+  if (100 * (validated.data.originalPaise - validated.data.pricePaise) < 15 * validated.data.originalPaise) {
     return fail(c, 422, 'discount_too_low')
   }
   if (prohibitedListing(validated.data)) return fail(c, 422, 'prohibited_listing')
@@ -508,45 +751,65 @@ app.post('/v1/merchant/batches', async c => {
 })
 
 app.post('/v1/merchant/batches/:id/suspend', async c => {
-  const row = await suspendBatch(db(c), c.req.param('id'), c.get('shop'), Date.now())
+  const batchId = id.safeParse(c.req.param('id'))
+  if (!batchId.success) return fail(c, 404, 'batch_not_found')
+  const row = await suspendBatch(db(c), batchId.data, c.get('shop'), Date.now())
   return row ? c.json(row) : fail(c, 404, 'batch_not_found')
 })
 
 app.post('/v1/merchant/batches/:id/sold-out', async c => {
-  const row = await suspendBatch(db(c), c.req.param('id'), c.get('shop'), Date.now(), true)
+  const batchId = id.safeParse(c.req.param('id'))
+  if (!batchId.success) return fail(c, 404, 'batch_not_found')
+  const row = await suspendBatch(db(c), batchId.data, c.get('shop'), Date.now(), true)
   return row ? c.json({ ...row, stock: 0 }) : fail(c, 404, 'batch_not_found')
 })
 
 app.patch('/v1/merchant/batches/:id', async c => {
+  const batchId = id.safeParse(c.req.param('id'))
+  if (!batchId.success) return fail(c, 404, 'batch_not_found')
   const input = await json(c, z.object({ delta: z.number().int().min(-999).max(999) }))
   if (!input.success) return fail(c, 400, 'invalid_stock_change')
   const { delta } = input.data
   const row = await db(c).prepare(`
-    UPDATE batches SET stock=stock+? WHERE id=? AND shop_id=? AND stock+?>=0
+    UPDATE batches SET stock=stock+?
+    WHERE id=? AND shop_id=? AND suspended=0 AND moderation_status<>'rejected'
+      AND pickup_until>? AND stock+?>=0 AND stock+?<=9999
+      AND EXISTS (SELECT 1 FROM shops s WHERE s.id=batches.shop_id AND s.verified=1)
     RETURNING id,stock
-  `).bind(delta, c.req.param('id'), c.get('shop'), delta).first()
+  `).bind(delta, batchId.data, c.get('shop'), Date.now(), delta, delta).first()
   return row ? c.json(row) : fail(c, 409, 'batch_unavailable')
 })
 
 app.put('/v1/merchant/batches/:id/image', c => fail(c, 403, 'listing_images_unavailable'))
 
 app.post('/v1/merchant/pickups/redeem', async c => {
-  const request = await json(c, z.object({ code: hex }))
+  const request = await json(c, z.object({ code: z.union([hex, shortCode]) }))
   if (!request.success) return fail(c, 400, 'invalid_pickup_code')
+  const raw = request.data.code.trim()
+  const isShort = raw.length === 6
+  if (isShort) {
+    const capped = await limit(c, 'BOOKING_LIMIT', `short:${c.get('shop')}`)
+    if (capped) return capped
+  }
   const now = Date.now()
+  const hashed = isShort ? await shortCodeHash(c.get('shop'), raw) : await digest(raw)
+  const column = isShort ? 'pickup_short_hash' : 'pickup_hash'
   const row = await db(c).prepare(`
     UPDATE orders SET status='collected'
-    WHERE pickup_hash=? AND shop_id=? AND status='reserved' AND expires_at>?
+    WHERE ${column}=? AND shop_id=? AND status='reserved' AND expires_at>?
       AND NOT EXISTS (SELECT 1 FROM order_items i JOIN batches b ON b.id=i.batch_id
         JOIN shops s ON s.id=b.shop_id WHERE i.order_id=orders.id
         AND (b.suspended=1 OR b.pickup_until<=? OR s.verified<>1))
     RETURNING id,status
-  `).bind(await digest(request.data.code), c.get('shop'), now, now).first()
+  `).bind(hashed, c.get('shop'), now, now).first()
   return row ? c.json(row) : fail(c, 409, 'pickup_unavailable')
 })
 
 export { app }
 export default {
   fetch: app.fetch,
-  scheduled(_event, env, context) { context.waitUntil(expireOrders(env.DB).then(() => sendPendingPush(env))); context.waitUntil(sendModerationAlerts(env)) },
+  scheduled(_event, env, context) {
+    context.waitUntil(expireOrders(env.DB).then(() => Promise.all([sendPendingPush(env), sendPendingDropAlerts(env)])))
+    context.waitUntil(sendModerationAlerts(env))
+  },
 }

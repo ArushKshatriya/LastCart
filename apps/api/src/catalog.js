@@ -13,19 +13,28 @@ function formatShopAddress(raw) {
 }
 
 export async function listDeals(db, filters, now = Date.now()) {
+  const hasKnownCenter = Boolean(filters.center || centers[filters.locality])
   const [latitude, longitude] = filters.center ?? centers[filters.locality] ?? centers[localities[0]]
   const words = filters.q.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []
   const clauses = ['s.verified = 1', 'b.suspended = 0', "b.moderation_status = 'approved'", 'b.stock > 0', 'b.pickup_until > ?']
-  const values = [latitude, longitude, latitude, now]
+  const values = hasKnownCenter ? [latitude, longitude, latitude, now] : [now]
   if (filters.ids) {
     clauses.push(`b.id IN (${filters.ids.map(() => '?').join(',')})`)
     values.push(...filters.ids)
-  } else if (!filters.center) {
+  } else if (filters.center) {
+    const latDelta = filters.radius / 110.0
+    clauses.push('s.latitude BETWEEN ?3-? AND ?3+?')
+    values.push(latDelta, latDelta)
+    if (Math.abs(latitude) + latDelta < 89) {
+      const lngDelta = filters.radius / (110.0 * Math.cos(latitude * Math.PI / 180))
+      if (longitude - lngDelta >= -180 && longitude + lngDelta <= 180) {
+        clauses.push('s.longitude BETWEEN ?2-? AND ?2+?')
+        values.push(lngDelta, lngDelta)
+      }
+    }
+  } else if (!filters.shopId) {
     clauses.push('s.locality = ?')
     values.push(filters.locality)
-  } else {
-    clauses.push('s.latitude BETWEEN ?3-?/110.0 AND ?3+?/110.0')
-    values.push(filters.radius, filters.radius)
   }
   if (words.length) {
     clauses.push('b.id IN (SELECT batch_id FROM batch_search WHERE batch_search MATCH ?)')
@@ -40,25 +49,30 @@ export async function listDeals(db, filters, now = Date.now()) {
     clauses.push('p.category=?')
     values.push(filters.category)
   }
+  if (filters.listingKind) {
+    clauses.push('b.listing_kind=?')
+    values.push(filters.listingKind)
+  }
   const sort = { nearby: 'distance', price: 'pricePaise', discount: '-discount' }[filters.sort]
   const sql = `
     WITH available AS (
       SELECT b.id, b.shop_id AS shopId, p.name, p.brand, p.category, p.art, s.name AS shop, s.locality, s.longitude, s.latitude, b.image_key AS imageKey,
         b.price_paise AS pricePaise, b.original_paise AS originalPaise, b.stock, b.description, b.notes, a.address_json AS addressJson,
         CASE WHEN b.show_contact=1 THEN a.phone END AS shopPhone,
-        b.date_type AS dateType, b.date_at AS dateAt, b.pickup_until AS pickupUntil,
-        (100 * (b.original_paise-b.price_paise) + b.original_paise - 1)/b.original_paise AS discount,
-        round(12742 * asin(min(1,sqrt(pow(sin(radians(s.latitude-?)/2),2)
-          + cos(radians(s.latitude))*cos(radians(?3))*pow(sin(radians(s.longitude-?2)/2),2)))),3) AS distance
+        b.listing_kind AS listingKind, b.date_type AS dateType, b.date_at AS dateAt, b.pickup_from AS pickupFrom, b.pickup_until AS pickupUntil,
+        CASE WHEN b.original_paise > 0 THEN (100 * (b.original_paise-b.price_paise))/b.original_paise ELSE 0 END AS discount,
+        ${hasKnownCenter ? `round(12742 * asin(min(1,sqrt(pow(sin(radians(s.latitude-?)/2),2)
+          + cos(radians(s.latitude))*cos(radians(?3))*pow(sin(radians(s.longitude-?2)/2),2)))),3)` : '0'} AS distance
       FROM shops s JOIN batches b ON b.shop_id=s.id JOIN products p ON p.id=b.product_id
-      LEFT JOIN merchant_applications a ON a.id=(SELECT id FROM merchant_applications WHERE shop_id=s.id LIMIT 1)
+      LEFT JOIN merchant_applications a ON a.id=(SELECT id FROM merchant_applications WHERE shop_id=s.id ORDER BY created_at, id LIMIT 1)
       WHERE ${clauses.join(' AND ')}
     )
     SELECT *, ${sort} AS sortKey FROM available
-    WHERE distance<=? AND discount>=?
+    WHERE ${hasKnownCenter ? 'distance<=? AND ' : ''}discount>=?
     ${filters.cursor ? `AND (${sort}, id) > (?, ?)` : ''}
     ORDER BY sortKey,id LIMIT ?`
-  values.push(filters.radius, filters.minDiscount)
+  if (hasKnownCenter) values.push(filters.radius)
+  values.push(filters.minDiscount)
   if (filters.cursor) values.push(filters.cursor[0], filters.cursor[1])
   values.push(filters.limit + 1)
   const { results } = await db.prepare(sql).bind(...values).all()
@@ -73,13 +87,18 @@ export async function listDeals(db, filters, now = Date.now()) {
 }
 
 export async function listNearbyShops(db, { latitude, longitude, radius }, now = Date.now()) {
+  const latDelta = radius / 110.0
+  const hasLngBound = Math.abs(latitude) + latDelta < 89
+  const lngDelta = hasLngBound ? radius / (110.0 * Math.cos(latitude * Math.PI / 180)) : 360
+  const useLngBound = hasLngBound && longitude - lngDelta >= -180 && longitude + lngDelta <= 180
   const { results } = await db.prepare(`
     WITH nearby AS (
       SELECT s.id, s.name, s.locality, s.latitude, s.longitude,
         12742 * asin(min(1, sqrt(pow(sin(radians(s.latitude-?1)/2),2)
           + cos(radians(s.latitude))*cos(radians(?1))*pow(sin(radians(s.longitude-?2)/2),2)))) AS distance
       FROM shops s
-      WHERE s.verified = 1 AND s.latitude BETWEEN ?1-?3/110.0 AND ?1+?3/110.0
+      WHERE s.verified = 1 AND s.latitude BETWEEN ?1-?5 AND ?1+?5
+        ${useLngBound ? 'AND s.longitude BETWEEN ?2-?6 AND ?2+?6' : ''}
     ), discounted AS (
       SELECT *, (SELECT count(*) FROM batches b WHERE b.shop_id=nearby.id
         AND b.stock>0 AND b.suspended=0 AND b.moderation_status='approved' AND b.pickup_until>?4
@@ -87,6 +106,6 @@ export async function listNearbyShops(db, { latitude, longitude, radius }, now =
       FROM nearby WHERE distance<=?3
     )
     SELECT * FROM discounted WHERE dealCount>0 ORDER BY distance,id
-  `).bind(latitude, longitude, radius, now).all()
+  `).bind(latitude, longitude, radius, now, latDelta, ...(useLngBound ? [lngDelta] : [])).all()
   return { items: results }
 }

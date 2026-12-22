@@ -1,23 +1,32 @@
 import { z } from 'zod'
 
+const maxFutureMs = 5 * 366 * 86_400_000
+
 export const listingSchema = z.object({
   name: z.string().trim().min(2).max(90),
   brand: z.string().trim().min(1).max(60),
   description: z.string().trim().max(420).default(''),
   notes: z.string().trim().max(220).default(''),
   showContact: z.boolean().default(false),
+  listingKind: z.enum(['item', 'surprise_bag']).default('item'),
   category: z.enum(['Bakery', 'Produce', 'Dairy', 'Pantry', 'Other']),
   pricePaise: z.number().int().min(1).max(1_000_000),
   originalPaise: z.number().int().min(1).max(1_000_000),
   stock: z.number().int().min(1).max(9999),
   dateType: z.enum(['Best before', 'Use by']),
   dateAt: z.number().int().positive(),
+  pickupFrom: z.number().int().positive().optional(),
   pickupUntil: z.number().int().positive(),
-}).refine(item => item.originalPaise >= item.pricePaise && item.dateAt >= item.pickupUntil)
+}).refine(item => item.originalPaise >= item.pricePaise
+  && item.dateAt >= item.pickupUntil
+  && (item.pickupFrom === undefined || item.pickupFrom < item.pickupUntil)
+  && item.dateAt <= Date.now() + maxFutureMs
+  && item.pickupUntil <= Date.now() + maxFutureMs)
 
 const artwork = { Bakery: 'bread', Produce: 'leaf', Dairy: 'milk', Pantry: 'pasta', Other: 'bread' }
 
-function listingArt({ name, category }) {
+function listingArt({ name, category, listingKind }) {
+  if (listingKind === 'surprise_bag') return 'bag'
   if (category === 'Bakery' && /croissant/i.test(name)) return 'croissant'
   if (category === 'Produce' && /fruit|berr|apple|mango|grape|banana/i.test(name)) return 'fruit'
   return artwork[category]
@@ -31,9 +40,13 @@ export async function createBatch(db, shop, input) {
     db.prepare('INSERT INTO products VALUES(?,?,?,?,?)')
       .bind(productId, input.name, brand, input.category, listingArt(input)),
     db.prepare(`
-      INSERT INTO batches(id,product_id,shop_id,price_paise,original_paise,stock,date_type,date_at,pickup_until,moderation_status,description,notes,show_contact)
-      VALUES(?,?,?,?,?,?,?,?,?,'pending',?,?,?)
-    `).bind(batchId, productId, shop.id, input.pricePaise, input.originalPaise, input.stock, input.dateType, input.dateAt, input.pickupUntil, input.description, input.notes, Number(input.showContact)),
+      INSERT INTO batches(id,product_id,shop_id,price_paise,original_paise,stock,date_type,date_at,pickup_from,pickup_until,moderation_status,description,notes,show_contact,listing_kind)
+      VALUES(?,?,?,?,?,?,?,?,?,?,'pending',?,?,?,?)
+    `).bind(
+      batchId, productId, shop.id, input.pricePaise, input.originalPaise, input.stock,
+      input.dateType, input.dateAt, input.pickupFrom ?? null, input.pickupUntil,
+      input.description, input.notes, Number(input.showContact), input.listingKind,
+    ),
     db.prepare('INSERT INTO batch_search VALUES(?,?,?,?,?,?)')
       .bind(batchId, input.name, brand, input.category, shop.name, shop.locality),
   ])

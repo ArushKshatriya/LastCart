@@ -12,14 +12,24 @@ export const resetPage = `<!doctype html><html lang="en"><meta charset="utf-8"><
 const token = new URLSearchParams(location.search).get('token')
 const form = document.querySelector('form')
 const status = document.querySelector('[role=status]')
+if (!token) {
+  form.hidden = true
+  status.textContent = 'This reset link is missing its token. Request a new password reset link from the app.'
+}
 form.onsubmit = async event => {
   event.preventDefault()
+  if (!token) return
+  const password = String(new FormData(form).get('password') || '')
+  if (password.length < 8) {
+    status.textContent = 'Use a password with at least 8 characters.'
+    return
+  }
   const button = event.submitter
   button.disabled = true
   try {
     const response = await fetch('/api/auth/reset-password', {
       method:'POST', headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({token,newPassword:new FormData(form).get('password')}),
+      body:JSON.stringify({token,newPassword:password}),
     })
     if (!response.ok) throw Error()
     form.hidden = true

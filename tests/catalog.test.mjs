@@ -1,12 +1,21 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { cartTotals, changeQuantity, findDeals } from '../packages/shared/catalog.mjs'
+import { cartTotals, changeQuantity, findDeals, savingsPercent } from '../packages/shared/catalog.mjs'
 
 const bread = { id: 'bread', name: 'Sourdough loaf', category: 'Bakery', brand: 'Local Oven',
   shop: 'The Bakehouse', locality: 'Thane West', distance: 0.4, pricePaise: 4800, originalPaise: 12000, stock: 2 }
 const milk = { ...bread, id: 'milk', name: 'Fresh milk', category: 'Dairy', distance: 0.2, pricePaise: 2500, originalPaise: 4000 }
 const mumbai = { ...bread, id: 'mumbai', locality: 'Mumbai' }
 const filters = { locality: 'Thane West', category: 'All' }
+
+test('savingsPercent floors honestly and guards against zero, negative, and non-discounted prices', () => {
+  assert.equal(savingsPercent({ originalPaise: 0, pricePaise: 0 }), 0)
+  assert.equal(savingsPercent({ originalPaise: 1000, pricePaise: 1000 }), 0)
+  assert.equal(savingsPercent({ originalPaise: 1000, pricePaise: 1200 }), 0)
+  assert.equal(savingsPercent({ originalPaise: 2000, pricePaise: 1701 }), 14)
+  assert.equal(savingsPercent({ originalPaise: 2000, pricePaise: 1700 }), 15)
+  assert.equal(savingsPercent(bread), 60)
+})
 
 test('search matches fields, respects locality and composes filters', () => {
   const all = [bread, milk, mumbai]

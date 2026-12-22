@@ -5,7 +5,7 @@ import { TextInput, View } from 'react-native'
 import QRCode from 'react-native-qrcode-svg'
 import { cancelOrder, connected, pickupNotifications, pickupPreferences, reportListing, reservations, updatePickupPreferences } from './api'
 import { money } from './demo'
-import { Button, Label, Sheet } from './ui'
+import { Button, Label, pickupWindowLabel, Sheet } from './ui'
 import { useTheme } from './theme'
 
 const deadline = time => new Intl.DateTimeFormat('en-IN', {
@@ -19,23 +19,41 @@ export function OrderSheet({ order, close, backLabel }) {
     mutationFn: () => cancelOrder(order.id),
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: ['reservations'] })
+      void client.invalidateQueries({ queryKey: ['customer-stats'] })
       void client.invalidateQueries({ queryKey: ['deals'] })
       close()
     },
   })
+  const cancelFailed = cancel.isError
+  const cancelUnavailable = cancel.error?.status === 409 || cancel.error?.status === 404
   return (
     <Sheet title="YOUR PICKUP" close={close} backLabel={backLabel}>
       <Label tone={color.acid} bold>{order.status.toUpperCase()}</Label>
-      {order.items.map(item => <Label key={item.batchId}>{item.quantity} × {item.name}</Label>)}
+      {order.items.map(item => <View key={item.batchId}>
+        <Label>{item.quantity} × {item.name}</Label>
+        {pickupWindowLabel(item) && <Label size={12} tone={color.muted}>{pickupWindowLabel(item)}</Label>}
+      </View>)}
       <Label bold>{money(order.totalPaise)} · Pay at pickup</Label>
       {order.pickupCode && <>
         <Label>Collect by {deadline(order.expiresAt)} IST</Label>
         <View accessible accessibilityLabel="Pickup QR code" style={{ backgroundColor: 'white', alignSelf: 'center', padding: 12 }}>
           <QRCode value={order.pickupCode} size={160} />
         </View>
-        <Label size={11} selectable>{order.pickupCode}</Label>
-        <Button disabled={cancel.isPending} onPress={() => cancel.mutate()}>{cancel.isPending ? 'CANCELLING…' : 'CANCEL RESERVATION'}</Button>
-        {cancel.isError && <Label tone={color.orange}>Could not cancel this reservation. Refresh your pickups and try again.</Label>}
+        {order.pickupShortCode && <Label display size={36} tone={color.acid} selectable style={{ textAlign: 'center', letterSpacing: 6 }}>
+          {order.pickupShortCode}
+        </Label>}
+        <Label size={11} tone={color.muted} selectable style={{ textAlign: 'center' }}>{order.pickupCode}</Label>
+        {!cancelUnavailable && (
+          <Button disabled={cancel.isPending} onPress={() => cancel.mutate()}>{cancel.isPending ? 'CANCELLING…' : 'CANCEL RESERVATION'}</Button>
+        )}
+        {cancelFailed && <Label tone={color.orange}>
+          {cancelUnavailable ? 'This reservation can no longer be cancelled. Refresh your pickup history.' : 'Could not cancel this reservation. Refresh your pickups and try again.'}
+        </Label>}
+        {cancelFailed && <Button onPress={() => {
+          void client.invalidateQueries({ queryKey: ['reservations'] })
+          void client.invalidateQueries({ queryKey: ['customer-stats'] })
+          close()
+        }}>REFRESH PICKUPS</Button>}
       </>}
     </Sheet>
   )
@@ -65,8 +83,11 @@ export function PickupUpdates({ Action = Button } = {}) {
   })
   if (!connected || !preferences.data) return null
   return <>
-    <Action disabled={change.isPending} onPress={() => change.mutate(!preferences.data.pickupUpdates)}>
+    <Action disabled={change.isPending} onPress={() => change.mutate({ pickupUpdates: !preferences.data.pickupUpdates })}>
       {preferences.data.pickupUpdates ? 'TURN OFF PICKUP UPDATES' : 'TURN ON PICKUP UPDATES'}
+    </Action>
+    <Action disabled={change.isPending} onPress={() => change.mutate({ dropAlerts: !(preferences.data.dropAlerts ?? true) })}>
+      {preferences.data.dropAlerts !== false ? 'TURN OFF FOLLOWED SHOP ALERTS' : 'TURN ON FOLLOWED SHOP ALERTS'}
     </Action>
     {change.isError && <Label tone={color.orange}>Could not save your preference.</Label>}
     {notifications.data?.items.slice(0, 3).map(item => (
@@ -78,6 +99,8 @@ export function PickupUpdates({ Action = Button } = {}) {
 }
 
 const reportReasons = [
+  ['unsafe_product', 'Food safety issue'],
+  ['date_mismatch', 'Incorrect expiry date'],
   ['item_unavailable', 'Item not available'],
   ['item_damaged', 'Item was damaged'],
   ['item_expired', 'Item already expired'],
@@ -100,14 +123,17 @@ export function ReportListing({ batchId, close }) {
       for (const key of ['deals', 'saved-deals', 'nearby-shops']) void client.invalidateQueries({ queryKey: [key] })
     },
   })
-  if (report.isSuccess) return <Label tone={color.acid}>Report received.</Label>
+  if (report.isSuccess) return <>
+    <Label tone={color.acid}>Report received.</Label>
+    <Button primary onPress={close}>Done</Button>
+  </>
   return <>
     <View style={{ flexDirection: 'row', gap: 8 }}>
-      <Button selected={target === 'item'} onPress={() => setTarget('item')}>Item</Button>
-      <Button selected={target === 'shopkeeper'} onPress={() => setTarget('shopkeeper')}>Shopkeeper</Button>
+      <Button selected={target === 'item'} disabled={report.isPending} onPress={() => setTarget('item')}>Item</Button>
+      <Button selected={target === 'shopkeeper'} disabled={report.isPending} onPress={() => setTarget('shopkeeper')}>Shopkeeper</Button>
     </View>
     {reportReasons.map(([value, title]) => <Button key={value} selected={reason === value} disabled={report.isPending}
-      onPress={() => { setReason(value); setDetails(''); report.reset() }}>{title}</Button>)}
+      onPress={() => { setReason(value); report.reset() }}>{title}</Button>)}
     {needsComment && <TextInput accessibilityLabel={reason === 'listing_inaccurate' ? 'What exactly was listed wrong?' : 'What happened?'}
       placeholder={reason === 'listing_inaccurate' ? 'What exactly was listed wrong?' : 'What happened?'}
       placeholderTextColor={color.input.hint} underlineColorAndroid="transparent" value={details} onChangeText={setDetails} maxLength={500} multiline

@@ -54,7 +54,7 @@ export function PlaceSearch() {
       <TextInput accessibilityLabel="Search for a street or address" style={styles.input}
         value={query} onChangeText={setQuery} autoCorrect={false} maxLength={120}
         placeholder="Search street, address, or place" placeholderTextColor={color.input.hint} underlineColorAndroid="transparent" />
-      {query ? <Pressable accessibilityRole="button" accessibilityLabel="Clear search" onPress={() => setQuery('')} style={styles.clear}>
+      {query ? <Pressable accessibilityRole="button" accessibilityLabel="Clear search" onPress={() => { setQuery(''); setDebounced('') }} style={styles.clear}>
         <X size={17} color={color.input.hint} />
       </Pressable> : null}
     </View>
@@ -77,6 +77,10 @@ export function PlaceSearch() {
     <View style={styles.selection} accessibilityLiveRegion="polite">
       <Map size={15} color={color.acid} />
       <Label bold size={12} style={styles.resultText}>{place?.label ?? locality}</Label>
+      {place && <Pressable accessibilityRole="button" accessibilityLabel="Clear selected location"
+        onPress={() => setPlace(null)} style={styles.clear}>
+        <X size={16} color={color.muted} />
+      </Pressable>}
     </View>
   </View>
 }

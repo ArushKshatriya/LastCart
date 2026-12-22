@@ -1,24 +1,44 @@
 import { categories } from '@lastcart/shared'
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import * as Location from 'expo-location'
 import { useLocalSearchParams, useRouter } from 'expo-router'
 import { Bell, Clock, Compass, Heart, List, Map, Search, ShoppingBag, SlidersHorizontal } from './icons'
 import { useEffect, useRef, useState } from 'react'
-import { ActivityIndicator, FlatList, Linking, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native'
+import { ActivityIndicator, Alert, FlatList, Linking, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native'
 import { useReducedMotion } from 'react-native-reanimated'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { AccountPanel, ProfileCard, ProfileRow, ProfileSectionLabel } from './account'
 import { RadarMap } from './radar-map'
-import { connected, pickupPreferences, reservations, useDeals, useNearbyShops, useSavedDeals } from './api'
+import { connected, customerStats, followedShops, followShop, pickupPreferences, unfollowShop, useDeals, useNearbyShops, useSavedDeals } from './api'
+import { termsUrl } from './config'
 import { OrderSheet, PickupHistory, PickupUpdates, ReportListing } from './pickup'
 import { dateLabel, deals, money } from './demo'
 import { Hero } from './hero'
 import { useShop } from './state'
 import { PlaceSearch } from './place-search'
 import { accentFill, onAccent, useTheme, themedStyles, fonts } from './theme'
-import { BrandLockup, Button, ContactShop, ExpiryCountdown, Label, ProductCard, ProductImage, Sheet } from './ui'
+import { BrandLockup, Button, ContactShop, DirectionsButton, ExpiryCountdown, Label, pickupWindowLabel, ProductCard, ProductImage, Sheet } from './ui'
 
-const defaultFilters = { maxDistance: Infinity, minDiscount: 0, sort: 'nearby' }
+const defaultFilters = { maxDistance: Infinity, minDiscount: 0, sort: 'nearby', listingKind: undefined }
+
+function useFollowShop(shopId) {
+  const client = useQueryClient()
+  const place = useShop(state => state.place)
+  const radius = useShop(state => state.radius)
+  const follows = useQuery({ queryKey: ['followed-shops'], queryFn: followedShops, enabled: connected })
+  const isFollowing = Boolean(shopId && follows.data?.items.some(item => item.shopId === shopId))
+  const toggle = useMutation({
+    mutationFn: () => {
+      if (isFollowing) return unfollowShop(shopId)
+      const coords = place?.coordinates
+      return followShop(shopId, coords ? { latitude: coords[1], longitude: coords[0], radiusKm: radius } : {})
+    },
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ['followed-shops'] })
+    },
+  })
+  return { isFollowing, toggle, ready: connected && Boolean(shopId) }
+}
 
 function Header() {
   const styles = getStyles(useTheme())
@@ -43,26 +63,36 @@ function MarketSheet({ sheet, close, open }) {
   const styles = getStyles(color)
   const saved = useShop(state => state.saved)
   const toggle = useShop(state => state.toggleSaved)
+  const deal = sheet && !sheet.reportBatchId ? sheet : null
+  const follow = useFollowShop(deal?.shopId)
   if (!sheet) return null
   if (sheet.reportBatchId) return <Sheet title="REPORT A PROBLEM" close={close}>
     <ReportListing key={sheet.reportBatchId} batchId={sheet.reportBatchId} close={close} />
   </Sheet>
-  const deal = sheet
   return (
     <Sheet title={deal.name.toUpperCase()} close={close}>
       <View style={{ height: 190, overflow: 'hidden' }}><ProductImage deal={deal} /></View>
+      {deal.listingKind === 'surprise_bag' && <Label bold size={11} tone={color.acid}>SURPRISE BAG · CURATED SURPLUS ASSORTMENT</Label>}
       <Label>{deal.brand} · {deal.shop} · {deal.locality} · {deal.distance.toFixed(1)} km</Label>
       <View style={styles.row}>
         <Label size={40} display tone={color.acid}>{money(deal.pricePaise)}</Label>
         <Label tone={color.muted} style={styles.strike}>{money(deal.originalPaise)}</Label>
       </View>
+      {pickupWindowLabel(deal) && <Label bold tone={color.acid}>{pickupWindowLabel(deal)}</Label>}
       <ExpiryCountdown deal={deal} />
       <Label tone={color.orange}>{dateLabel(deal)}{deal.shopId ? '' : ' · Sample batch date'}</Label>
-      <Label tone={color.muted}>Pickup at {deal.shop}. {deal.shopId ? 'Buy in store. Stock may change before you arrive.' : 'This sample listing has no confirmed pickup window.'}</Label>
+      <Label tone={color.muted}>Pickup at {deal.shop}. {deal.shopId ? 'Buy in store during the pickup window. Stock may change before you arrive.' : 'This sample listing has no confirmed pickup window.'}</Label>
       {deal.description ? <Label>{deal.description}</Label> : null}
       {deal.notes ? <Label tone={color.muted}>Shop notes · {deal.notes}</Label> : null}
       <Label>{deal.stock} available{deal.shopId ? '' : ' in demo stock'}</Label>
       {deal.shopAddress ? <Label tone={color.muted}>{deal.shopAddress}</Label> : null}
+      <DirectionsButton latitude={deal.latitude} longitude={deal.longitude} label="Get directions" />
+      {follow.ready && (
+        <Button selected={follow.isFollowing} disabled={follow.toggle.isPending} onPress={() => follow.toggle.mutate()}>
+          {follow.isFollowing ? '✓ FOLLOWING SHOP FOR DROPS' : 'FOLLOW SHOP FOR DROPS'}
+        </Button>
+      )}
+      {follow.toggle.isError && <Label tone={color.orange}>Could not update shop follow status. Try again.</Label>}
       <ContactShop phone={deal.shopPhone} />
       <Button onPress={() => toggle(deal)}>{saved.includes(deal.id) ? 'REMOVE FROM SAVED' : 'SAVE DEAL'}</Button>
       {deal.shopId && <Button onPress={() => open({ reportBatchId: deal.id })}>Report</Button>}
@@ -83,9 +113,17 @@ export function Explore() {
   const [debounced, setDebounced] = useState('')
   const [filters, setFilters] = useState(defaultFilters)
   const [filterOpen, setFilterOpen] = useState(false)
+  const [draftRadius, setDraftRadius] = useState(radius)
+  const [draftFilters, setDraftFilters] = useState(defaultFilters)
   const list = useRef(null)
   const dealOffset = useRef(0)
   const reduced = useReducedMotion()
+
+  function openFilters() {
+    setDraftRadius(radius)
+    setDraftFilters(filters)
+    setFilterOpen(true)
+  }
 
   useEffect(() => {
     const timer = setTimeout(() => setDebounced(query), 250)
@@ -94,7 +132,7 @@ export function Explore() {
 
   const feed = useDeals(locality, category, debounced, { ...filters, maxDistance: radius }, undefined, place?.coordinates)
   const data = feed.data?.pages.flatMap(page => page.items) ?? []
-  const hasDealFilters = Boolean(debounced.trim()) || category !== 'All' || filters.minDiscount > 0
+  const hasDealFilters = Boolean(debounced.trim()) || category !== 'All' || filters.minDiscount > 0 || Boolean(filters.listingKind)
 
   const header = (
     <View>
@@ -104,7 +142,7 @@ export function Explore() {
         <TextInput value={query} onChangeText={setQuery} placeholder="Search anything nearby…"
           accessibilityLabel="Search products" placeholderTextColor={color.input.hint} underlineColorAndroid="transparent" autoCorrect={false} returnKeyType="search"
           style={styles.input} />
-        <Pressable style={styles.hit} onPress={() => setFilterOpen(true)} accessibilityRole="button" accessibilityLabel="Filters">
+        <Pressable style={styles.hit} onPress={openFilters} accessibilityRole="button" accessibilityLabel="Filters">
           <SlidersHorizontal size={19} color={color.input.accent} />
         </Pressable>
       </View>
@@ -117,7 +155,7 @@ export function Explore() {
       )}
       <View onLayout={event => { dealOffset.current = event.nativeEvent.layout.y }} style={styles.section}>
         <Label bold size={10} tone={color.acid}>{radius} KM RADIUS{connected ? '' : ' / DEMO DEALS'}</Label>
-        <Label display size={42}>{query ? 'SEARCH RESULTS' : 'THE LOCAL DROP'}</Label>
+        <Label display size={42}>{query.trim() ? 'SEARCH RESULTS' : 'THE LOCAL DROP'}</Label>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled"
           contentContainerStyle={styles.chips}>
           {categories.map(item => <Button key={item} selected={item === category} onPress={() => setCategory(item)}>{item}</Button>)}
@@ -134,7 +172,7 @@ export function Explore() {
         contentContainerStyle={styles.content}
         keyboardShouldPersistTaps="handled"
         renderItem={({ item, index }) => (
-          <View style={{ flex: 1, maxWidth: '49%' }}><ProductCard deal={item} index={index} onOpen={setSheet} onReport={setSheet} /></View>
+          <View style={{ flex: 1, maxWidth: '49%' }}><ProductCard deal={item} index={index} onOpen={setSheet} /></View>
         )}
         onEndReached={() => {
           if (feed.hasNextPage && !feed.isFetching) void feed.fetchNextPage()
@@ -144,26 +182,48 @@ export function Explore() {
         ListEmptyComponent={feed.isPending ? <ActivityIndicator color={color.acid} /> :
           feed.isError ? <Button onPress={() => feed.refetch()}>RETRY DEALS</Button> :
           hasDealFilters
-            ? <Empty title="NO DEALS FOUND" text="No deals match your search or filters in this area." />
+            ? <View style={{ gap: 10 }}>
+              <Empty title="NO DEALS FOUND" text="No deals match your search or filters in this area." />
+              <Button onPress={() => { setQuery(''); setDebounced(''); setCategory('All'); setFilters(defaultFilters); setRadius(25) }}>Clear filters</Button>
+            </View>
             : <Empty title="NO DEALS LISTED YET" text="Shops in this area haven’t listed any deals yet. Check back for new listings." />}
       />
       <MarketSheet sheet={sheet} close={close} open={setSheet} />
       {filterOpen && <Sheet title="FILTER DEALS" close={() => setFilterOpen(false)}>
         <Label bold>Distance</Label>
         <View style={styles.chips}>{[3, 10, 25].map(distance => (
-          <Button key={distance} selected={distance === radius}
-            onPress={() => setRadius(distance)}>{distance} km</Button>
+          <Button key={distance} selected={distance === draftRadius}
+            onPress={() => setDraftRadius(distance)}>{distance} km</Button>
         ))}</View>
         <Label bold>Minimum discount</Label>
         <View style={styles.chips}>{[0, 40, 50, 60].map(percent => (
-          <Button key={percent} selected={percent === filters.minDiscount}
-            onPress={() => setFilters({ ...filters, minDiscount: percent })}>{percent}%</Button>
+          <Button key={percent} selected={percent === draftFilters.minDiscount}
+            onPress={() => setDraftFilters({ ...draftFilters, minDiscount: percent })}>{percent === 0 ? 'Any' : `${percent}%+`}</Button>
+        ))}</View>
+        <Label bold>Listing type</Label>
+        <View style={styles.chips}>{[[undefined, 'All'], ['item', 'Single items'], ['surprise_bag', 'Surprise bags']].map(([kind, title]) => (
+          <Button key={title} selected={kind === draftFilters.listingKind}
+            onPress={() => setDraftFilters({ ...draftFilters, listingKind: kind })}>{title}</Button>
         ))}</View>
         <Label bold>Sort by</Label>
-        <View style={styles.chips}>{['nearby', 'price', 'discount'].map(sort => (
-          <Button key={sort} selected={sort === filters.sort} onPress={() => setFilters({ ...filters, sort })}>{sort}</Button>
+        <View style={styles.chips}>{[['nearby', 'Nearby'], ['price', 'Lowest price'], ['discount', 'Biggest discount']].map(([sort, title]) => (
+          <Button key={sort} selected={sort === draftFilters.sort} onPress={() => setDraftFilters({ ...draftFilters, sort })}>{title}</Button>
         ))}</View>
-        <Button primary onPress={() => setFilterOpen(false)}>SHOW DEALS</Button>
+        <View style={styles.chips}>
+          <View style={{ flex: 1 }}>
+            <Button onPress={() => {
+              setDraftRadius(25)
+              setDraftFilters(defaultFilters)
+            }}>RESET</Button>
+          </View>
+          <View style={{ flex: 1 }}>
+            <Button primary onPress={() => {
+              setRadius(draftRadius)
+              setFilters(draftFilters)
+              setFilterOpen(false)
+            }}>SHOW DEALS</Button>
+          </View>
+        </View>
       </Sheet>}
     </SafeAreaView>
   )
@@ -188,6 +248,7 @@ export function Saved() {
   const styles = getStyles(color)
   const { sheet, setSheet, close } = useMarketSheet()
   const saved = useShop(state => state.saved)
+  const clearSaved = useShop(state => state.clearSaved)
   const query = useSavedDeals(saved.filter(id => !id.startsWith('demo-')))
   const items = connected ? query.data ?? [] : deals.filter(item => saved.includes(item.id))
   return <>
@@ -195,10 +256,13 @@ export function Saved() {
       {fromProfile === '1' && <Button onPress={() => router.navigate('/profile')}>‹ Back to Profile</Button>}
       {connected && saved.some(id => !id.startsWith('demo-')) && query.isPending ? <ActivityIndicator color={color.acid} /> :
         connected && query.isError ? <Button onPress={() => query.refetch()}>Retry saved deals</Button> :
-        items.length === 0 ? <Empty title={saved.length ? 'NO ACTIVE SAVED DEALS' : 'NOTHING SAVED YET'}
-          text={saved.length ? 'Saved deals appear here while they’re available.' : 'Tap the heart on any deal to find it here.'} /> :
+        items.length === 0 ? <View style={{ gap: 10 }}>
+          <Empty title={saved.length ? 'NO ACTIVE SAVED DEALS' : 'NOTHING SAVED YET'}
+            text={saved.length ? 'Saved deals appear here while they’re available.' : 'Tap the heart on any deal to find it here.'} />
+          {saved.length > 0 && <Button onPress={clearSaved}>Clear saved deals</Button>}
+        </View> :
         <View style={styles.savedGrid}>{items.map((item, index) =>
-          <View style={{ width: '48%' }} key={item.id}><ProductCard deal={item} index={index} onOpen={setSheet} onReport={setSheet} /></View>)}</View>}
+          <View style={{ width: '48%' }} key={item.id}><ProductCard deal={item} index={index} onOpen={setSheet} /></View>)}</View>}
     </MarketPage>
     <MarketSheet sheet={sheet} close={close} open={setSheet} />
   </>
@@ -214,14 +278,23 @@ const emptyShops = []
 function RadarShop({ shop, onOpen }) {
   const color = useTheme()
   const styles = getStyles(color)
+  const follow = useFollowShop(shop.id)
   const feed = useDeals(shop.locality, 'All', '', { ...defaultFilters, discounted: true }, shop.id)
   const items = feed.data?.pages.flatMap(page => page.items) ?? []
   return <View style={{ gap: 10 }}>
+    <View style={styles.chips}>
+      <View style={{ flex: 1 }}><DirectionsButton latitude={shop.latitude} longitude={shop.longitude} label="Directions" /></View>
+      {follow.ready && <View style={{ flex: 1 }}>
+        <Button selected={follow.isFollowing} disabled={follow.toggle.isPending} onPress={() => follow.toggle.mutate()}>
+          {follow.isFollowing ? '✓ Following' : 'Follow shop'}
+        </Button>
+      </View>}
+    </View>
     {feed.isPending && <ActivityIndicator color={color.acid} />}
     {feed.isError && <Button onPress={() => feed.refetch()}>Retry shop deals</Button>}
     {feed.isSuccess && !items.length && <Label tone={color.muted}>No active deals at this shop.</Label>}
     <View style={styles.savedGrid}>{items.map((item, index) =>
-      <View style={{ width: '48%' }} key={item.id}><ProductCard deal={item} index={index} onOpen={onOpen} onReport={onOpen} /></View>)}</View>
+      <View style={{ width: '48%' }} key={item.id}><ProductCard deal={item} index={index} onOpen={onOpen} /></View>)}</View>
     {feed.hasNextPage && <Button disabled={feed.isFetchingNextPage} onPress={() => feed.fetchNextPage()}>More deals</Button>}
   </View>
 }
@@ -344,12 +417,15 @@ export function Profile() {
   const { sheet, setSheet, close } = useMarketSheet()
   const appearance = useShop(state => state.appearance)
   const setAppearance = useShop(state => state.setAppearance)
-  const savedCount = useShop(state => Object.values(state.listings).filter(deal => state.saved.includes(deal.id) && (!connected || deal.shopId)).length)
-  const history = useQuery({ queryKey: ['reservations'], queryFn: reservations, enabled: connected })
+  const savedIds = useShop(state => state.saved)
+  const serverSaved = useSavedDeals(savedIds.filter(id => !id.startsWith('demo-')))
+  const savedCount = connected
+    ? (serverSaved.data ? serverSaved.data.length : savedIds.filter(id => !id.startsWith('demo-')).length)
+    : savedIds.length
+  const stats = useQuery({ queryKey: ['customer-stats'], queryFn: customerStats, enabled: connected })
   const preferences = useQuery({ queryKey: ['pickup-preferences'], queryFn: pickupPreferences, enabled: connected })
-  const collected = history.data?.items.filter(item => item.status === 'collected')
-  const savings = collected?.reduce((sum, order) => sum + order.items.reduce(
-    (orderSum, item) => orderSum + (item.originalPaise - item.pricePaise) * item.quantity, 0), 0)
+  const completed = stats.data?.completedOrders
+  const savings = stats.data?.totalSavedPaise
   const router = useRouter()
   const [order, setOrder] = useState(null)
   return <>
@@ -359,21 +435,20 @@ export function Profile() {
         <ProfileSectionLabel>PROFILE</ProfileSectionLabel>
       </View>
       <ScrollView contentContainerStyle={styles.profileContent} keyboardShouldPersistTaps="handled">
-        <AccountPanel completed={collected?.length} savings={savings}>
+        <AccountPanel completed={completed} savings={savings}>
           <ProfileSectionLabel>SEARCH AREA</ProfileSectionLabel>
           <PlaceSearch />
           <ProfileSectionLabel>ACTIVITY &amp; PREFERENCES</ProfileSectionLabel>
           <ProfileCard>
             <ProfileRow Icon={Heart} subtitle={`${savedCount} ${savedCount === 1 ? 'deal' : 'deals'} saved`} onPress={() => router.navigate({ pathname: '/saved', params: { fromProfile: '1' } })}>Saved deals</ProfileRow>
-            <ProfileRow Icon={Clock} divided subtitle={collected ? `${collected.length} completed` : 'View your reservations'}
+            <ProfileRow Icon={Clock} divided subtitle={completed != null ? `${completed} completed` : 'View your reservations'}
               onPress={() => setSheet('history')}>Pickup history</ProfileRow>
             <ProfileRow Icon={Bell} divided subtitle={preferences.data ? (preferences.data.pickupUpdates ? 'Updates enabled' : 'Updates off') : undefined}
               onPress={() => setSheet('updates')}>Pickup update preferences</ProfileRow>
             <ProfileRow Icon={SlidersHorizontal} divided subtitle={appearanceLabels[appearance]}
               onPress={() => setSheet('appearance')}>Preferences</ProfileRow>
             <ProfileRow Icon={List} divided onPress={() => {
-              const origin = process.env.EXPO_PUBLIC_API_URL || 'https://lastcart.arush-kshatriya.workers.dev'
-              void Linking.openURL(origin.replace(/\/$/, '') + '/terms').catch(() => {})
+              void Linking.openURL(termsUrl).catch(() => Alert.alert('Could not open terms', 'Visit ' + termsUrl + ' in your browser.'))
             }}>Marketplace terms</ProfileRow>
           </ProfileCard>
         </AccountPanel>

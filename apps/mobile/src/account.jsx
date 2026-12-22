@@ -19,7 +19,8 @@ export function ProfileRow({ children, onPress, detail, subtitle, disabled, Icon
   const change = detail === 'Change'
   return <Pressable accessibilityRole="button" accessibilityState={{ disabled: Boolean(disabled) }}
     accessibilityLabel={[children, subtitle, detail].filter(value => value != null).join(', ')}
-    disabled={disabled} onPress={onPress} android_ripple={{ color: '#ffffff16' }}>
+    disabled={disabled} onPress={onPress} android_ripple={{ color: '#ffffff16' }}
+    style={({ pressed }) => [pressed && !disabled && { opacity: 0.72 }]}>
     <View style={[styles.row, divided && styles.divided, destructive && styles.destructive, disabled && styles.disabled]}>
       <View style={[styles.icon, destructive && styles.deleteIcon]}>
         <Icon size={destructive ? 16 : 20} color={destructive ? color.orange : color.acid} />
@@ -57,6 +58,7 @@ export function AccountPanel({ children, completed, savings }) {
   const account = useQuery({ queryKey: ['account'], queryFn: currentAccount, enabled: connected })
   const [mode, setMode] = useState(null)
   const [password, setPassword] = useState('')
+  const [deleteConfirm, setDeleteConfirm] = useState('')
   const [notice, setNotice] = useState('')
   const act = useMutation({
     mutationFn: next => next === 'exit' ? signOut() : deleteAccount(password),
@@ -89,6 +91,7 @@ export function AccountPanel({ children, completed, savings }) {
   function open(next) {
     act.reset()
     setPassword('')
+    setDeleteConfirm('')
     setMode(next)
   }
   return (
@@ -139,18 +142,30 @@ export function AccountPanel({ children, completed, savings }) {
       </>}
       {push.isError && <Label tone={color.orange}>Check notification permission and use a configured native build.</Label>}
       {notice ? <Label tone={color.acid}>{notice}</Label> : null}
-      {signedIn && signedIn.provider !== 'google' && <ProfileRow Icon={Trash} disabled={act.isPending} destructive onPress={() => open('delete')}>Delete account</ProfileRow>}
+      {signedIn && <ProfileRow Icon={Trash} disabled={act.isPending} destructive onPress={() => open('delete')}>Delete account</ProfileRow>}
       {act.isError && act.variables === 'exit' && <Label tone={color.orange}>Sign-out could not be confirmed. Check your connection.</Label>}
-      {mode === 'delete' && <Sheet title="DELETE ACCOUNT" backLabel="Back to Profile" close={() => act.isPending || setMode(null)}>
-        <Label tone={color.orange}>
-          Enter your password to permanently delete your account. Active pickups will be cancelled and you will lose access to your history.
-        </Label>
-        <TextInput placeholder="Password" placeholderTextColor={color.input.hint} accessibilityLabel="Password" underlineColorAndroid="transparent"
-          secureTextEntry maxLength={128} autoComplete="current-password" value={password} onChangeText={setPassword} style={styles.field} />
-        {act.isError && <Label tone={color.orange}>Could not delete your account. Check your password and try again.</Label>}
-        <Button primary disabled={act.isPending || password.length < 8} onPress={() => act.mutate('delete')}>
-          {act.isPending ? 'PLEASE WAIT…' : 'PERMANENTLY DELETE'}
-        </Button>
+      {mode === 'delete' && <Sheet title="DELETE ACCOUNT" backLabel="Back to Profile" close={() => { if (!act.isPending) setMode(null) }}>
+        {signedIn?.provider === 'google' ? <>
+          <Label tone={color.orange}>
+            Type DELETE to permanently delete your Google-linked account. Active pickups will be cancelled and you will lose access to your history.
+          </Label>
+          <TextInput placeholder="Type DELETE" placeholderTextColor={color.input.hint} accessibilityLabel="Type DELETE to confirm" underlineColorAndroid="transparent"
+            autoCapitalize="characters" autoCorrect={false} maxLength={16} value={deleteConfirm} onChangeText={setDeleteConfirm} style={styles.field} />
+          {act.isError && <Label tone={color.orange}>Could not delete your account. Try again.</Label>}
+          <Button primary disabled={act.isPending || deleteConfirm.trim() !== 'DELETE'} onPress={() => act.mutate('delete')}>
+            {act.isPending ? 'PLEASE WAIT…' : 'PERMANENTLY DELETE'}
+          </Button>
+        </> : <>
+          <Label tone={color.orange}>
+            Enter your password to permanently delete your account. Active pickups will be cancelled and you will lose access to your history.
+          </Label>
+          <TextInput placeholder="Password" placeholderTextColor={color.input.hint} accessibilityLabel="Password" underlineColorAndroid="transparent"
+            secureTextEntry maxLength={128} autoComplete="current-password" value={password} onChangeText={setPassword} style={styles.field} />
+          {act.isError && <Label tone={color.orange}>Could not delete your account. Check your password and try again.</Label>}
+          <Button primary disabled={act.isPending || password.length < 8} onPress={() => act.mutate('delete')}>
+            {act.isPending ? 'PLEASE WAIT…' : 'PERMANENTLY DELETE'}
+          </Button>
+        </>}
       </Sheet>}
     </>
   )

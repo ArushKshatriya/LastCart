@@ -16,7 +16,11 @@ export async function discoveryResponse(c, query, fetchDeals) {
   // Browsing can be briefly stale. Checkout always uses the authoritative database.
   if (!c.env.PUBLIC_CACHE || !globalThis.caches?.default) return c.json(await fetchDeals())
   const location = new URL(c.req.url)
-  location.search = new URLSearchParams(Object.entries(query).sort(([a], [b]) => a.localeCompare(b))).toString()
+  const entries = Object.entries(query)
+    .filter(([, value]) => value !== undefined && value !== null)
+    .map(([key, value]) => [key, Array.isArray(value) ? JSON.stringify(value) : String(value)])
+    .sort(([a], [b]) => a.localeCompare(b))
+  location.search = new URLSearchParams(entries).toString()
   const key = new Request(location.href)
   const hit = await caches.default.match(key).catch(() => null)
   if (hit) return hit

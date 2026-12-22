@@ -10,7 +10,9 @@ export async function billingOverview(db, shopId, now = Date.now()) {
   const info = await db.prepare(`
     SELECT
       (SELECT count(*) FROM merchant_listing_usage WHERE kind='free' AND owner_id=coalesce(
-        (SELECT user_id FROM merchant_applications WHERE shop_id=?1 LIMIT 1),?1)) AS freeUsed,
+        (SELECT owner_id FROM merchant_billing_owners WHERE shop_id=?1),
+        (SELECT user_id FROM merchant_applications WHERE shop_id=?1 ORDER BY created_at,id LIMIT 1),
+        ?1)) AS freeUsed,
       (SELECT max(expires_at) FROM merchant_entitlements WHERE shop_id=?1 AND expires_at>?2) AS activeUntil,
       (SELECT count(*) FROM merchant_entitlements WHERE shop_id=?1 AND plan='item'
         AND reference NOT IN (SELECT entitlement_ref FROM merchant_listing_usage WHERE entitlement_ref IS NOT NULL)) AS credits

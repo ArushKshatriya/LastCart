@@ -18,10 +18,15 @@ export const useShop = create(persist(set => ({
   setRadius: radius => set({ radius }),
   saved: [],
   listings: {},
-  toggleSaved: deal => set(state => ({
-    saved: state.saved.includes(deal.id) ? state.saved.filter(item => item !== deal.id) : [...state.saved, deal.id],
-    listings: { ...state.listings, [deal.id]: deal },
-  })),
+  toggleSaved: deal => set(state => {
+    const removing = state.saved.includes(deal.id)
+    const saved = removing ? state.saved.filter(item => item !== deal.id) : [...state.saved, deal.id]
+    const listings = { ...state.listings }
+    if (removing) delete listings[deal.id]
+    else listings[deal.id] = deal
+    return { saved, listings }
+  }),
+  clearSaved: () => set({ saved: [], listings: {} }),
 }), {
   name: 'lastcart-demo-v1',
   storage: createJSONStorage(() => AsyncStorage),

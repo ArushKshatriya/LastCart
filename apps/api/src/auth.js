@@ -35,16 +35,27 @@ async function email(env, address, subject, url) {
     method: 'POST',
     headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ from: env.AUTH_EMAIL_FROM, to: [address], subject, text: url }),
+    signal: AbortSignal.timeout(8000),
   })
   if (!response.ok) throw new Error('auth_email_delivery_failed')
 }
 
 export function makeAuth(env) {
   const settings = authSettings(env)
+  const secure = Boolean(settings.origin?.startsWith('https:'))
   return betterAuth({
     baseURL: env.BETTER_AUTH_URL,
     secret: env.BETTER_AUTH_SECRET,
     trustedOrigins: ['lastcart://'],
+    advanced: {
+      useSecureCookies: secure,
+      defaultCookieAttributes: { httpOnly: true, sameSite: 'lax', secure },
+    },
+    session: {
+      expiresIn: 60 * 60 * 24 * 7,
+      updateAge: 60 * 60 * 24,
+      freshAge: 60 * 60,
+    },
     account: { accountLinking: { enabled: false }, encryptOAuthTokens: true },
     socialProviders: settings.google ? {
       google: { clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET },
@@ -55,7 +66,9 @@ export function makeAuth(env) {
       revokeSessionsOnPasswordReset: true,
       sendResetPassword: ({ user: target, url }) => {
         const link = new URL('/account/reset', env.BETTER_AUTH_URL)
-        const token = new URL(url).searchParams.get('token') || new URL(url).pathname.split('/').at(-1)
+        const parsed = new URL(url)
+        const token = parsed.searchParams.get('token') || parsed.pathname.split('/').filter(Boolean).at(-1)
+        if (!token) throw new Error('missing_reset_token')
         link.searchParams.set('token', token)
         return email(env, target.email, 'Reset your LastCart password', link.href)
       },

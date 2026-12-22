@@ -1,19 +1,20 @@
 import { localities } from '@lastcart/shared'
 
 const products = [
-  ['Sourdough loaf', 'The Bakehouse', 'Bakery', 48, 120, 0.4, 6, 'bread', 'Best before', 1],
-  ['Strawberry box', 'Fresh Market', 'Produce', 75, 150, 0.7, 8, 'fruit', 'Use by', 2],
-  ['Fresh dairy milk', 'Daily Basket', 'Dairy', 25, 40, 0.3, 12, 'milk', 'Use by', 2],
-  ['Baby spinach', 'Fresh Market', 'Produce', 35, 70, 0.7, 5, 'leaf', 'Use by', 1],
-  ['Penne pasta', 'Daily Basket', 'Pantry', 55, 110, 0.3, 9, 'pasta', 'Best before', 14],
-  ['Butter croissant', 'The Bakehouse', 'Bakery', 36, 90, 0.4, 4, 'croissant', 'Best before', 1],
+  ['Sourdough loaf', 'The Bakehouse', 'Bakery', 48, 120, 0.4, 6, 'bread', 'Best before', 1, 'item'],
+  ['Evening Surprise Bag', 'The Bakehouse', 'Bakery', 99, 300, 0.4, 4, 'bag', 'Best before', 1, 'surprise_bag'],
+  ['Strawberry box', 'Fresh Market', 'Produce', 75, 150, 0.7, 8, 'fruit', 'Use by', 2, 'item'],
+  ['Fresh dairy milk', 'Daily Basket', 'Dairy', 25, 40, 0.3, 12, 'milk', 'Use by', 2, 'item'],
+  ['Baby spinach', 'Fresh Market', 'Produce', 35, 70, 0.7, 5, 'leaf', 'Use by', 1, 'item'],
+  ['Penne pasta', 'Daily Basket', 'Pantry', 55, 110, 0.3, 9, 'pasta', 'Best before', 14, 'item'],
+  ['Butter croissant', 'The Bakehouse', 'Bakery', 36, 90, 0.4, 4, 'croissant', 'Best before', 1, 'item'],
 ]
 
 export const deals = localities.flatMap((locality, cityIndex) => products.map(
-  ([name, shop, category, price, original, distance, stock, art, dateType, days], index) => ({
+  ([name, shop, category, price, original, distance, stock, art, dateType, days, listingKind], index) => ({
     id: `demo-${cityIndex}-${index}`, name, shop, brand: shop, category, locality,
     distance: distance + cityIndex * 0.2, pricePaise: price * 100, originalPaise: original * 100,
-    stock, art, dateType, days,
+    stock, art, dateType, days, listingKind,
   }),
 ))
 

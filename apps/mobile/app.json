@@ -10,6 +10,12 @@
       "expo-secure-store",
       "expo-notifications",
       [
+        "expo-camera",
+        {
+          "cameraPermission": "Allow LastCart to scan customer pickup QR codes."
+        }
+      ],
+      [
         "expo-location",
         {
           "locationWhenInUsePermission": "Allow LastCart to find your nearest pickup area."

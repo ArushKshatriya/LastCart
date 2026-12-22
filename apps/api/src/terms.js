@@ -1,4 +1,6 @@
-export const termsVersion = '2026-12-09'
+import { TERMS_VERSION } from '@lastcart/shared'
+
+export const termsVersion = TERMS_VERSION
 export const termsPage = `<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>LastCart terms</title>
