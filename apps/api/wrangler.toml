@@ -3,6 +3,16 @@ main = "src/worker.js"
 compatibility_date = "2026-12-08"
 compatibility_flags = ["nodejs_compat"]
 
+[vars]
+BETTER_AUTH_URL = "https://lastcart.arush-kshatriya.workers.dev"
+GOOGLE_CLIENT_ID = "407321777554-jlqje3updkp0u3ertvdrf3qaqnf5sj12.apps.googleusercontent.com"
+ALLOW_TEST_RESERVATIONS = "1"
+ENABLE_PUSH = "1"
+OPEN_SOURCE_EMBED_MODEL = "@cf/baai/bge-small-en-v1.5"
+
+[ai]
+binding = "AI"
+
 [[d1_databases]]
 binding = "DB"
 database_name = "lastcart-staging"

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { Linking, Platform, StyleSheet, View } from 'react-native'
+import { useT } from './i18n'
 import { Button, Label } from './ui'
-import { accentFill, themedStyles, useTheme } from './theme'
+import { purpleFill, themedStyles, useTheme } from './theme'
 
 const validPickupCode = /^([2-9A-HJ-NP-Z]{6}|[a-f0-9]{64})$/i
 
@@ -15,6 +16,7 @@ if (Platform.OS !== 'web') {
 export function QrScanner({ onScan, onClose }) {
   const color = useTheme()
   const styles = getStyles(color)
+  const { t } = useT()
   const locked = useRef(false)
   const [permission, setPermission] = useState(null)
   const [requesting, setRequesting] = useState(false)
@@ -36,11 +38,9 @@ export function QrScanner({ onScan, onClose }) {
     return (
       <View style={styles.box}>
         <Label tone={color.muted}>
-          {Platform.OS === 'web'
-            ? 'Camera QR scanning requires the native LastCart app. Enter the 6-char code above.'
-            : 'Camera scanning requires a build with expo-camera. Enter the 6-char code above.'}
+          {Platform.OS === 'web' ? t('qrWebUnsupported') : t('qrBuildUnsupported')}
         </Label>
-        <Button onPress={onClose}>CLOSE</Button>
+        <Button onPress={onClose}>{t('closeLabel')}</Button>
       </View>
     )
   }
@@ -58,13 +58,13 @@ export function QrScanner({ onScan, onClose }) {
   if (!permission?.granted) {
     return (
       <View style={styles.box}>
-        <Label tone={color.muted}>Allow camera access to scan customer pickup QR codes in one tap.</Label>
+        <Label tone={color.muted}>{t('qrAllowPrompt')}</Label>
         {permission?.canAskAgain === false
-          ? <Button onPress={() => Linking.openSettings().catch(() => {})}>OPEN SETTINGS</Button>
+          ? <Button onPress={() => Linking.openSettings().catch(() => {})}>{t('openSettings')}</Button>
           : <Button primary disabled={requesting} onPress={askPermission}>
-            {requesting ? 'REQUESTING…' : 'ALLOW CAMERA'}
+            {requesting ? t('requesting') : t('allowCamera')}
           </Button>}
-        <Button onPress={onClose}>CANCEL</Button>
+        <Button onPress={onClose}>{t('cancelBtn')}</Button>
       </View>
     )
   }
@@ -87,14 +87,14 @@ export function QrScanner({ onScan, onClose }) {
         />
         <View pointerEvents="none" style={styles.frame} />
       </View>
-      <Label size={12} tone={color.muted}>Point the camera at the customer’s pickup QR code.</Label>
-      <Button onPress={onClose}>STOP SCANNING</Button>
+      <Label size={12} tone={color.muted}>{t('qrPointCamera')}</Label>
+      <Button onPress={onClose}>{t('stopScanning')}</Button>
     </View>
   )
 }
 
 const getStyles = themedStyles(color => StyleSheet.create({
-  box: { gap: 10, padding: 12, borderRadius: 14, backgroundColor: color.panel, borderWidth: 1, borderColor: color.line },
+  box: { gap: 10, padding: 12, borderRadius: 14, backgroundColor: color.surface },
   viewport: { height: 240, borderRadius: 12, overflow: 'hidden', backgroundColor: '#000', alignItems: 'center', justifyContent: 'center' },
-  frame: { width: 164, height: 164, borderWidth: 2, borderColor: accentFill, borderRadius: 16 },
+  frame: { width: 164, height: 164, borderWidth: 2, borderColor: purpleFill, borderRadius: 16 },
 }))

@@ -1,3 +1,4 @@
+import { TERMS_VERSION, shopOpenState } from '@lastcart/shared'
 import { sendModerationAlerts } from '../apps/api/src/report-alerts.js'
 import { enqueueExpiryReminders, sendPendingDropAlerts, sendPendingPush } from '../apps/api/src/push.js'
 import assert from 'node:assert/strict'
@@ -7,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { app } from '../apps/api/src/worker.js'
-import { locateShopAddress } from '../apps/api/src/shop-address.js'
+import { locateShopAddress, resolveShopLocation } from '../apps/api/src/shop-address.js'
 import { expireOrders } from '../apps/api/src/orders.js'
 import { sqliteBinding } from '../apps/api/local/sqlite.mjs'
 
@@ -20,7 +21,7 @@ async function fixture(t) {
   const directory = await mkdtemp(join(tmpdir(), 'lastcart-tests-'))
   t.after(() => rm(directory, { recursive: true, force: true }))
   const DB = sqliteBinding(join(directory, 'market.sqlite'))
-  await DB.setup('apps/api/migrations/0001_market.sql', 'apps/api/migrations/0002_operations.sql', 'apps/api/migrations/0003_accounts_and_delivery.sql', 'apps/api/migrations/0004_account_cleanup.sql', 'apps/api/migrations/0005_merchant_address.sql', 'apps/api/migrations/0006_merchant_billing.sql', 'apps/api/migrations/0007_listing_details.sql', 'apps/api/migrations/0008_report_moderation.sql', 'apps/api/migrations/0009_integrity_fixes.sql', 'apps/api/migrations/0010_improvements.sql', 'apps/api/migrations/0011_second_pass.sql', 'apps/api/migrations/0012_marketplace_features.sql', 'apps/api/migrations/0013_ratings_and_dietary.sql', 'apps/api/migrations/0014_ux_and_discovery.sql', 'apps/api/seed.sql')
+  await DB.setup('apps/api/migrations/0001_market.sql', 'apps/api/migrations/0002_operations.sql', 'apps/api/migrations/0003_accounts_and_delivery.sql', 'apps/api/migrations/0004_account_cleanup.sql', 'apps/api/migrations/0005_merchant_address.sql', 'apps/api/migrations/0006_merchant_billing.sql', 'apps/api/migrations/0007_listing_details.sql', 'apps/api/migrations/0008_report_moderation.sql', 'apps/api/migrations/0009_integrity_fixes.sql', 'apps/api/migrations/0010_improvements.sql', 'apps/api/migrations/0011_second_pass.sql', 'apps/api/migrations/0012_marketplace_features.sql', 'apps/api/migrations/0013_ratings_and_dietary.sql', 'apps/api/migrations/0014_ux_and_discovery.sql', 'apps/api/migrations/0015_batch_photos_and_caps.sql', 'apps/api/migrations/0016_account_profiles.sql', 'apps/api/migrations/0017_firebase_sessions.sql', 'apps/api/migrations/0018_system_auto_review.sql', 'apps/api/seed.sql')
   const env = { DB, ALLOW_TEST_RESERVATIONS: '1', PICKUP_SECRET: pickupSecret, MERCHANT_KEY: merchantKey, MERCHANT_SHOP_ID: shopId }
   async function request(path, { method = 'GET', token, key, payload, overrides } = {}) {
     const response = await app.request(path, {
@@ -100,25 +101,20 @@ test('failed multi-item reservation rolls back and stock releases once on expiry
   assert.equal(await stock('local-1'), 6)
 })
 
-test('merchant review publishes a searchable batch and recall cancels outstanding pickups', async t => {
+test('fast system review publishes a searchable batch immediately and recall cancels outstanding pickups', async t => {
   const { request, guest, reserve, stock } = await fixture(t)
   const now = Date.now()
   const payload = {
     termsVersion: '2026-12-09', name: 'Sesame bagel', description: 'Freshly baked', notes: 'Contains sesame', brand: 'The Bakehouse', category: 'Bakery', pricePaise: 4200,
-    originalPaise: 8000, stock: 3, dateType: 'Best before',
+    originalPaise: 8000, stock: 3, dateType: 'Best before', dietary: ['pure_veg'],
     dateAt: now + 7_200_000, pickupUntil: now + 3_600_000,
   }
   const path = '/v1/merchant/batches'
   assert.equal((await request(path, { method: 'POST', payload })).status, 401)
   const batch = await request(path, { method: 'POST', payload, token: merchantKey })
   assert.equal(batch.status, 201)
+  assert.equal(batch.body.moderationStatus, 'approved')
   const browse = '/v1/deals?locality=Thane%20West&q=sesame'
-  assert.equal((await request(browse)).body.items.length, 0)
-  const operator = 'verified-operator-key-long-enough-for-tests'
-  const review = await request('/v1/operator/listing-review/' + batch.body.id, {
-    method: 'POST', token: operator, payload: { decision: 'approved' }, overrides: { OPERATOR_KEY: operator },
-  })
-  assert.equal(review.status, 200)
   const [published] = (await request(browse)).body.items
   assert.equal(published.id, batch.body.id)
   assert.equal(published.description, 'Freshly baked')
@@ -359,10 +355,10 @@ test('dangerous listings consume no credit and the fourth listing requires a pla
   const now = Date.now()
   const payload = {
     name: 'Fresh bread', brand: 'Bakehouse', category: 'Other', pricePaise: 1000, originalPaise: 2000,
-    stock: 2, dateType: 'Best before', dateAt: now + 7200000, pickupUntil: now + 3600000, termsVersion: '2026-12-09',
+    stock: 2, dateType: 'Best before', dietary: ['pure_veg'], dateAt: now + 7200000, pickupUntil: now + 3600000, termsVersion: '2026-12-09',
   }
   const submit = body => request('/v1/merchant/batches', { method: 'POST', token: merchantKey, payload: body })
-  assert.equal((await submit({ ...payload, brand: undefined })).status, 400)
+  assert.equal((await submit({ ...payload, name: undefined })).status, 400)
   assert.equal((await request('/v1/deals?locality=Thane%20West&category=Other')).status, 200)
   assert.equal((await submit({ ...payload, stock: 2.5 })).status, 400)
   assert.equal((await submit({ ...payload, pricePaise: 1701 })).body.error, 'discount_too_low')
@@ -430,9 +426,34 @@ test('stock updates block suspended, rejected, expired batches and enforce upper
   })
   assert.equal((await patch('local-1', 1)).status, 200)
   assert.equal((await patch('local-1', 999)).status, 200)
+
+  // Setting exact stock to 0 hides item from shopper deals and restoring stock makes it visible again
+  const setZero = await request('/v1/merchant/batches/local-6', {
+    method: 'PATCH', token: merchantKey, payload: { stock: 0 },
+  })
+  assert.equal(setZero.status, 200)
+  assert.equal(setZero.body.stock, 0)
+  assert.equal((await request('/v1/deals?locality=Thane%20West&q=croissant')).body.items.some(i => i.id === 'local-6'), false)
+  const restock = await request('/v1/merchant/batches/local-6', {
+    method: 'PATCH', token: merchantKey, payload: { stock: 4 },
+  })
+  assert.equal(restock.status, 200)
+  assert.equal(restock.body.stock, 4)
+  assert.equal((await request('/v1/deals?locality=Thane%20West&q=croissant')).body.items.some(i => i.id === 'local-6'), true)
+
+  // Unlisting (/suspend) removes deal from shoppers, and mark out-of-stock (/sold-out) zeroes stock & removes deal
+  assert.equal((await request('/v1/merchant/batches/local-6/sold-out', { method: 'POST', token: merchantKey })).status, 200)
+  assert.equal((await request('/v1/deals?locality=Thane%20West&q=croissant')).body.items.some(i => i.id === 'local-6'), false)
+  const invCheck = await request('/v1/merchant/batches', { token: merchantKey })
+  const croissantInv = invCheck.body.items.find(i => i.id === 'local-6')
+  assert.equal(croissantInv.stock, 0)
+  assert.equal(croissantInv.suspended, 1)
+  assert.equal(croissantInv.art, 'croissant')
+
   await DB.prepare("UPDATE batches SET stock=9999 WHERE id='local-1'").run()
   assert.equal((await patch('local-1', 1)).status, 409)
   assert.equal((await request('/v1/merchant/batches/local-1/suspend', { method: 'POST', token: merchantKey })).status, 200)
+  assert.equal((await request('/v1/deals?locality=Thane%20West&q=Sourdough')).body.items.some(i => i.id === 'local-1'), false)
   assert.equal((await patch('local-1', 1)).status, 409)
   await DB.prepare("UPDATE batches SET suspended=0, moderation_status='rejected' WHERE id='local-1'").run()
   assert.equal((await patch('local-1', 1)).status, 409)
@@ -489,7 +510,7 @@ test('spaced prohibited listing terms are blocked and invalid IDs return 404', a
     method: 'POST', token: merchantKey,
     payload: {
       name: 'Special v a p e kit', brand: 'Shop', category: 'Other', pricePaise: 1000, originalPaise: 2000,
-      stock: 1, dateType: 'Best before', dateAt: now + 7_200_000, pickupUntil: now + 3_600_000, termsVersion: '2026-12-09',
+      stock: 1, dateType: 'Best before', dietary: ['pure_veg'], dateAt: now + 7_200_000, pickupUntil: now + 3_600_000, termsVersion: '2026-12-09',
     },
   })
   assert.equal(spaced.status, 422)
@@ -506,7 +527,7 @@ test('merchant listings default showContact to false and omit phone unless opted
     method: 'POST', token: merchantKey,
     payload: {
       name: 'Olive focaccia', brand: 'Bakehouse', category: 'Bakery', pricePaise: 4000, originalPaise: 8000,
-      stock: 2, dateType: 'Best before', dateAt: now + 7_200_000, pickupUntil: now + 3_600_000, termsVersion: '2026-12-09',
+      stock: 2, dateType: 'Best before', dietary: ['pure_veg'], dateAt: now + 7_200_000, pickupUntil: now + 3_600_000, termsVersion: '2026-12-09',
     },
   })
   assert.equal(batch.status, 201)
@@ -774,36 +795,14 @@ test('marketplace features: surprise bags, pickup window separation, duplicate m
   const badWindow = await request('/v1/merchant/batches', {
     method: 'POST', token: merchantKey,
     payload: {
-      name: 'Invalid Bag', brand: 'Bakehouse', category: 'Bakery', listingKind: 'surprise_bag',
+      name: 'Invalid Bag', brand: 'Bakehouse', category: 'Bakery', listingKind: 'surprise_bag', dietary: ['pure_veg'],
       pricePaise: 9900, originalPaise: 30000, stock: 3, dateType: 'Best before',
       pickupFrom: pickupUntil, pickupUntil, dateAt, termsVersion: '2026-12-09',
     },
   })
   assert.equal(badWindow.status, 400)
 
-  // 2. Surprise bag with separate pickup window (pickupFrom < pickupUntil < dateAt)
-  const created = await request('/v1/merchant/batches', {
-    method: 'POST', token: merchantKey,
-    payload: {
-      name: 'Evening Surprise Bag', brand: 'The Bakehouse', category: 'Bakery', listingKind: 'surprise_bag',
-      description: 'Assorted fresh bread and pastries', notes: 'Contains gluten',
-      pricePaise: 9900, originalPaise: 30000, stock: 4, dateType: 'Best before',
-      pickupFrom, pickupUntil, dateAt, showContact: false, termsVersion: '2026-12-09',
-    },
-  })
-  assert.equal(created.status, 201)
-
-  // Merchant inventory returns full template metadata for duplicate/relist
-  const inv = await request('/v1/merchant/batches', { token: merchantKey })
-  const bagRow = inv.body.items.find(item => item.id === created.body.id)
-  assert.equal(bagRow.listingKind, 'surprise_bag')
-  assert.equal(bagRow.pickupFrom, pickupFrom)
-  assert.equal(bagRow.pickupUntil, pickupUntil)
-  assert.equal(bagRow.dateAt, dateAt)
-  assert.equal(bagRow.originalPaise, 30000)
-  assert.equal(bagRow.brand, 'The Bakehouse')
-
-  // 3. Shop followers + radius check + drop alerts preference
+  // 2. Shop followers + radius check + drop alerts preference subscribe before batch drops
   const followerNear = await guest()
   const followerFar = await guest()
   const followerMuted = await guest()
@@ -831,7 +830,6 @@ test('marketplace features: surprise bags, pickup window separation, duplicate m
   const users = await DB.prepare("SELECT user_id, token_hash FROM sessions").all()
   const nearToken = 'ExponentPushToken[nearfollower123]'
   const farToken = 'ExponentPushToken[farfollower1234]'
-  // Read user_ids directly via /v1/customer/follows or push-device put
   assert.equal((await app.request('/v1/customer/push-device', {
     method: 'PUT',
     headers: { Authorization: `Bearer ${followerNear}`, 'Content-Type': 'application/json' },
@@ -845,11 +843,30 @@ test('marketplace features: surprise bags, pickup window separation, duplicate m
 
   assert.equal((await request('/v1/customer/follows', { token: followerNear })).body.items[0].shopId, shopId)
 
-  // 4. Approve the surprise bag -> triggers queue_shop_drop_alerts & listingKind discovery
-  const operator = 'verified-operator-key-long-enough-for-tests'
-  assert.equal((await request(`/v1/operator/listing-review/${created.body.id}`, {
-    method: 'POST', token: operator, payload: { decision: 'approved' }, overrides: { OPERATOR_KEY: operator },
-  })).status, 200)
+  // 3. Surprise bag with separate pickup window -> instant system approval queues drop alerts immediately
+  const created = await request('/v1/merchant/batches', {
+    method: 'POST', token: merchantKey,
+    payload: {
+      name: 'Evening Surprise Bag', brand: 'The Bakehouse', category: 'Bakery', listingKind: 'surprise_bag',
+      description: 'Assorted fresh bread and pastries', notes: 'Contains gluten', dietary: ['pure_veg'],
+      pricePaise: 9900, originalPaise: 30000, stock: 4, dateType: 'Best before',
+      pickupFrom, pickupUntil, dateAt, showContact: false, termsVersion: '2026-12-09',
+    },
+  })
+  assert.equal(created.status, 201)
+  assert.equal(created.body.moderationStatus, 'approved')
+
+  // Merchant inventory returns full template metadata for duplicate/relist
+  const inv = await request('/v1/merchant/batches', { token: merchantKey })
+  const bagRow = inv.body.items.find(item => item.id === created.body.id)
+  assert.equal(bagRow.listingKind, 'surprise_bag')
+  assert.equal(bagRow.pickupFrom, pickupFrom)
+  assert.equal(bagRow.pickupUntil, pickupUntil)
+  assert.equal(bagRow.dateAt, dateAt)
+  assert.equal(bagRow.originalPaise, 30000)
+  assert.equal(bagRow.brand, 'The Bakehouse')
+
+  // 4. Instant system approval on create -> triggers queue_shop_drop_alerts & listingKind discovery automatically
 
   const delivered = []
   t.mock.method(globalThis, 'fetch', async (_url, options) => {
@@ -876,6 +893,14 @@ test('marketplace features: surprise bags, pickup window separation, duplicate m
   assert.equal(reserved.body.items[0].pickupFrom, pickupFrom)
   assert.equal(reserved.body.items[0].pickupUntil, pickupUntil)
 
+  // Followed shop list exposes active deal count and address/timings fields
+  const followsCheck = await request('/v1/customer/follows', { token: followerNear })
+  assert.equal(followsCheck.status, 200)
+  assert.ok(followsCheck.body.items[0].dealCount >= 1)
+  assert.ok('address' in followsCheck.body.items[0])
+  assert.ok('openTime' in followsCheck.body.items[0])
+  assert.ok('closeTime' in followsCheck.body.items[0])
+
   // Unfollow removes shop from list
   assert.equal((await request(`/v1/customer/follows/${shopId}`, { method: 'DELETE', token: followerNear })).status, 200)
   assert.equal((await request('/v1/customer/follows', { token: followerNear })).body.items.length, 0)
@@ -890,6 +915,14 @@ test('post-pickup ratings build verified shop score and dietary/allergen chips f
     pricePaise: 5000, originalPaise: 10000, stock: 5, dateType: 'Best before',
     pickupUntil: now + 3_600_000, dateAt: now + 7_200_000, termsVersion: '2026-12-09',
   }
+
+  // Missing required dietary type (or allergen-only without diet type) is rejected
+  assert.equal((await request('/v1/merchant/batches', {
+    method: 'POST', token: merchantKey, payload: basePayload,
+  })).status, 400)
+  assert.equal((await request('/v1/merchant/batches', {
+    method: 'POST', token: merchantKey, payload: { ...basePayload, dietary: ['dairy'] },
+  })).status, 400)
 
   // Contradictory dietary tags are rejected
   assert.equal((await request('/v1/merchant/batches', {
@@ -971,7 +1004,7 @@ test('ending_soon and newest sorts work with cursor pagination and orders includ
   const firstBatch = await request('/v1/merchant/batches', {
     method: 'POST', token: merchantKey,
     payload: {
-      name: 'Morning Croissant Box', brand: 'Bakehouse', category: 'Bakery',
+      name: 'Morning Croissant Box', brand: 'Bakehouse', category: 'Bakery', dietary: ['pure_veg'],
       pricePaise: 6000, originalPaise: 15000, stock: 4, dateType: 'Use by',
       pickupUntil: now + 7_200_000, dateAt: now + 10_800_000, termsVersion: '2026-12-09',
     },
@@ -980,7 +1013,7 @@ test('ending_soon and newest sorts work with cursor pagination and orders includ
   const secondBatch = await request('/v1/merchant/batches', {
     method: 'POST', token: merchantKey,
     payload: {
-      name: 'Urgent Sourdough', brand: 'Bakehouse', category: 'Bakery',
+      name: 'Urgent Sourdough', brand: 'Bakehouse', category: 'Bakery', dietary: ['pure_veg'],
       pricePaise: 4000, originalPaise: 10000, stock: 3, dateType: 'Use by',
       pickupUntil: now + 1_800_000, dateAt: now + 5_400_000, termsVersion: '2026-12-09',
     },
@@ -1075,7 +1108,7 @@ test('expiry push reminders fire once at 10 minutes left and shop analytics summ
   const createdBatch = await request('/v1/merchant/batches', {
     method: 'POST', token: merchantKey,
     payload: {
-      name: 'Fresh Sourdough', brand: 'Bakehouse', category: 'Bakery',
+      name: 'Fresh Sourdough', brand: 'Bakehouse', category: 'Bakery', dietary: ['pure_veg'],
       pricePaise: 5000, originalPaise: 10000, stock: 2, dateType: 'Use by',
       pickupUntil: Date.now() + 3_600_000, dateAt: Date.now() + 7_200_000, termsVersion: '2026-12-09',
     },
@@ -1092,4 +1125,1167 @@ test('expiry push reminders fire once at 10 minutes left and shop analytics summ
   assert.equal(analytics.body.unitsRescued, 1)
   assert.equal(analytics.body.peakRescueHour?.count, 1)
   assert.match(analytics.body.peakRescueHour?.label, /IST$/)
+})
+
+test('storefronts, upcoming pickups queue, active hold cap, markdown edits, and moderated photos work securely', async t => {
+  const { DB, request, guest, reserve } = await fixture(t)
+  const operatorKey = 'integration-test-operator-key-at-least-32-chars'
+  const buyer = await guest()
+
+  // Active unpaid hold limit caps simultaneous holds at 3 (atomic trigger)
+  assert.equal((await reserve(buyer, 'hold-1', [{ batchId: 'local-1', quantity: 1 }])).status, 201)
+  assert.equal((await reserve(buyer, 'hold-2', [{ batchId: 'local-1', quantity: 1 }])).status, 201)
+  assert.equal((await reserve(buyer, 'hold-3', [{ batchId: 'local-1', quantity: 1 }])).status, 201)
+  const hold4 = await reserve(buyer, 'hold-4', [{ batchId: 'local-1', quantity: 1 }])
+  assert.equal(hold4.status, 409)
+  assert.equal(hold4.body.error, 'active_hold_limit')
+  assert.equal((await reserve(buyer, 'hold-3', [{ batchId: 'local-1', quantity: 1 }])).status, 200)
+
+  // Merchant upcoming pickups queue masks short codes and omits PII
+  const queue = await request('/v1/merchant/pickups', { token: merchantKey })
+  assert.equal(queue.status, 200)
+  assert.equal(queue.body.items.length, 3)
+  assert.match(queue.body.items[0].pickupHint, /^••••[2-9A-HJ-NP-Z]{2}$/)
+  assert.equal('userId' in queue.body.items[0], false)
+
+  // Redeem + rate first hold -> storefront exposes score & tag breakdown
+  const order1 = await reserve(buyer, 'hold-1', [{ batchId: 'local-1', quantity: 1 }])
+  assert.equal((await request('/v1/merchant/pickups/redeem', {
+    method: 'POST', token: merchantKey, payload: { code: order1.body.pickupShortCode },
+  })).status, 200)
+  assert.equal((await request(`/v1/reservations/${order1.body.id}/rating`, {
+    method: 'POST', token: buyer, payload: { thumb: 'up', tags: ['fresh', 'good_value'] },
+  })).status, 201)
+
+  const storefront = await request(`/v1/shops/${shopId}`)
+  assert.equal(storefront.status, 200)
+  assert.equal(storefront.body.id, shopId)
+  assert.equal(storefront.body.shopRating.scorePercent, 100)
+  assert.equal(storefront.body.shopRating.tags.fresh, 1)
+  assert.equal(storefront.body.shopRating.tags.good_value, 1)
+  assert.equal((await request('/v1/shops/nonexistent-shop-xyz')).status, 404)
+
+  // Live batch cost edit & pickup window extension enforce 15% floor and valid bounds
+  const badMarkdown = await request('/v1/merchant/batches/local-1', {
+    method: 'PATCH', token: merchantKey, payload: { pricePaise: 11000 },
+  })
+  assert.equal(badMarkdown.status, 422)
+  assert.equal((await request('/v1/merchant/batches/local-1', {
+    method: 'PATCH', token: merchantKey, payload: { pricePaise: 10201 },
+  })).status, 422)
+  assert.equal((await request('/v1/merchant/batches/local-1', {
+    method: 'PATCH', token: merchantKey, payload: { pricePaise: 10200 },
+  })).status, 200)
+  const goodMarkdown = await request('/v1/merchant/batches/local-1', {
+    method: 'PATCH', token: merchantKey, payload: { pricePaise: 3800, pickupUntil: Date.now() + 7_200_000 },
+  })
+  assert.equal(goodMarkdown.status, 200)
+  assert.equal(goodMarkdown.body.pricePaise, 3800)
+
+  // Photo upload enforces PNG/JPEG magic bytes and makes uploaded photos live after fast format check
+  const invalidUpload = await app.request('http://localhost/v1/merchant/batches/local-1/image', {
+    method: 'PUT',
+    headers: { Authorization: `Bearer ${merchantKey}`, 'Content-Type': 'application/octet-stream' },
+    body: new Uint8Array([1, 2, 3, 4]),
+  }, { DB, MERCHANT_KEY: merchantKey, MERCHANT_SHOP_ID: shopId })
+  assert.equal(invalidUpload.status, 400)
+
+  const pngBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13])
+  const validUpload = await app.request('http://localhost/v1/merchant/batches/local-1/image', {
+    method: 'PUT',
+    headers: { Authorization: `Bearer ${merchantKey}`, 'Content-Type': 'image/png' },
+    body: pngBytes,
+  }, { DB, MERCHANT_KEY: merchantKey, MERCHANT_SHOP_ID: shopId })
+  assert.equal(validUpload.status, 200)
+  const uploadBody = await validUpload.json()
+  assert.equal(uploadBody.moderationStatus, 'approved')
+
+  const publicAfter = await app.request(`http://localhost/v1/images/${uploadBody.imageKey.slice(6)}`, { method: 'GET' }, { DB })
+  assert.equal(publicAfter.status, 200)
+  assert.equal(publicAfter.headers.get('content-type'), 'image/png')
+})
+
+test('local HTTP auth accepts Expo Go and localhost origins while HTTPS keeps trustedOrigins strict', async t => {
+  const { DB } = await fixture(t)
+  const captured = []
+  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    captured.push(JSON.parse(options.body))
+    return Response.json({ id: 'mail-1' })
+  })
+
+  const localBase = 'http://192.168.0.214:8787'
+  const localEnv = {
+    DB,
+    BETTER_AUTH_URL: localBase,
+    BETTER_AUTH_SECRET: 'local-test-auth-secret-not-for-production',
+    RESEND_API_KEY: 'local-fake-mail-key',
+    AUTH_EMAIL_FROM: 'help@example.test',
+  }
+
+  // Expo Go (expo-origin + exp:// Origin + Expo Web localhost + loopback callbackURL) works on local HTTP
+  const expSignup = await app.request(localBase + '/api/auth/sign-up/email', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'expo-origin': 'exp://192.168.0.214:8081' },
+    body: JSON.stringify({
+      email: 'expo@example.test',
+      password: 'password123',
+      name: 'Expo User',
+      callbackURL: 'http://localhost:8787/account/verified',
+    }),
+  }, localEnv)
+  assert.equal(expSignup.status, 200, await expSignup.clone().text())
+
+  const webSignup = await app.request(localBase + '/api/auth/sign-up/email', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: 'http://localhost:8081' },
+    body: JSON.stringify({
+      email: 'web@example.test',
+      password: 'password123',
+      name: 'Web User',
+      callbackURL: localBase + '/account/verified',
+    }),
+  }, localEnv)
+  assert.equal(webSignup.status, 200, await webSignup.clone().text())
+
+  const verified = await app.request(captured[0].text, {}, localEnv)
+  assert.equal(verified.status, 302)
+
+  const signInRes = await app.request(localBase + '/api/auth/sign-in/email', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: 'exp://192.168.0.214:8081' },
+    body: JSON.stringify({ email: 'expo@example.test', password: 'password123' }),
+  }, localEnv)
+  assert.equal(signInRes.status, 200)
+  const token = signInRes.headers.get('set-auth-token')
+  assert.ok(token?.includes('.'))
+
+  const accountRes = await app.request(localBase + '/v1/customer/account', {
+    headers: { Authorization: `Bearer ${token}` },
+  }, localEnv)
+  assert.equal(accountRes.status, 200)
+  const initialAcc = await accountRes.json()
+  assert.equal(initialAcc.email, 'expo@example.test')
+  assert.equal(initialAcc.profileCompleted, false)
+
+  // Account details completion persists name, phone, and terms acceptance
+  const profileRes = await app.request(localBase + '/v1/customer/profile', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ name: 'Expo Verified User', phone: '+91 98765 43210', termsVersion: TERMS_VERSION }),
+  }, localEnv)
+  assert.equal(profileRes.status, 200)
+  const updatedProfile = await profileRes.json()
+  assert.equal(updatedProfile.profileCompleted, true)
+  assert.equal(updatedProfile.phone, '+919876543210')
+
+  // Bearer auth on /api/auth/delete-user succeeds even if native HTTP client attaches a stale Cookie without Origin
+  const deleteRes = await app.request(localBase + '/api/auth/delete-user', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+      Cookie: 'better-auth.session_token=stale-native-cookie',
+    },
+    body: JSON.stringify({ password: 'password123' }),
+  }, localEnv)
+  assert.equal(deleteRes.status, 200)
+
+  // Production HTTPS allows local LAN Expo Go Google OAuth callback while rejecting untrusted exp:// tunnels & web origins
+  const prodBase = 'https://lastcart.example.test'
+  const prodEnv = {
+    ...localEnv,
+    BETTER_AUTH_URL: prodBase,
+    GOOGLE_CLIENT_ID: 'local-google-client-id',
+    GOOGLE_CLIENT_SECRET: 'local-google-client-secret',
+  }
+  const expoGoogle = await app.request(prodBase + '/api/auth/sign-in/social', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'expo-origin': 'exp://192.168.0.214:8081' },
+    body: JSON.stringify({ provider: 'google', callbackURL: 'exp://192.168.0.214:8081/--/welcome' }),
+  }, prodEnv)
+  assert.equal(expoGoogle.status, 200, await expoGoogle.clone().text())
+
+  const blockedTunnel = await app.request(prodBase + '/api/auth/sign-up/email', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: 'exp://evil.exp.direct' },
+    body: JSON.stringify({
+      email: 'prod@example.test',
+      password: 'password123',
+      name: 'Prod User',
+      callbackURL: prodBase + '/account/verified',
+    }),
+  }, prodEnv)
+  assert.equal(blockedTunnel.status, 403)
+
+  const blockedWeb = await app.request(prodBase + '/api/auth/sign-up/email', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: 'http://localhost:8081' },
+    body: JSON.stringify({
+      email: 'prod2@example.test',
+      password: 'password123',
+      name: 'Prod User',
+      callbackURL: prodBase + '/account/verified',
+    }),
+  }, prodEnv)
+  assert.equal(blockedWeb.status, 403)
+})
+
+test('Firebase email auth verifies via Google Identity Toolkit, issues 30-day rolling sessions, and protects Google accounts', async t => {
+  const { DB, request } = await fixture(t)
+  const env = {
+    BETTER_AUTH_URL: 'https://lastcart.example.test',
+    BETTER_AUTH_SECRET: 'local-test-auth-secret-not-for-production',
+    FIREBASE_WEB_API_KEY: 'test-firebase-key',
+  }
+  const caps = await request('/v1/capabilities', { overrides: env })
+  assert.equal(caps.body.accounts, true)
+  assert.equal(caps.body.emailAuth, true)
+  assert.equal(caps.body.firebaseEmailAuth, true)
+  assert.equal(caps.body.googleAuth, false)
+
+  let verified = false
+  let mailSent = []
+  let deletedUid = null
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    const endpoint = String(url).split('?')[0].split('/').at(-1)
+    const body = JSON.parse(String(init?.body ?? '{}'))
+    if (endpoint === 'accounts:signUp') {
+      return Response.json({ idToken: 'fb-id-token-1', localId: 'fb-uid-1', email: body.email })
+    }
+    if (endpoint === 'accounts:update') {
+      return Response.json({ localId: 'fb-uid-1', displayName: body.displayName })
+    }
+    if (endpoint === 'accounts:sendOobCode') {
+      mailSent.push({ type: body.requestType, email: body.email })
+      return Response.json({ email: body.email || 'user@example.test' })
+    }
+    if (endpoint === 'accounts:signInWithPassword') {
+      return Response.json({ idToken: 'fb-id-token-2', localId: 'fb-uid-1', email: body.email })
+    }
+    if (endpoint === 'accounts:lookup') {
+      return Response.json({
+        users: [{ localId: 'fb-uid-1', email: 'fbuser@example.test', emailVerified: verified, displayName: 'FB User' }],
+      })
+    }
+    if (endpoint === 'accounts:delete') {
+      deletedUid = 'fb-uid-1'
+      return Response.json({})
+    }
+    return new Response('not_found', { status: 404 })
+  })
+
+  // Sign up triggers verification email without granting a session
+  const su = await request('/v1/auth/firebase/sign-up', {
+    method: 'POST',
+    payload: { email: 'fbuser@example.test', password: 'password123', name: 'FB User' },
+    overrides: env,
+  })
+  assert.equal(su.status, 200)
+  assert.equal(mailSent.at(-1)?.type, 'VERIFY_EMAIL')
+
+  // Unverified sign-in returns 403 EMAIL_NOT_VERIFIED
+  const preSi = await request('/v1/auth/firebase/sign-in', {
+    method: 'POST',
+    payload: { email: 'fbuser@example.test', password: 'password123' },
+    overrides: env,
+  })
+  assert.equal(preSi.status, 403)
+  assert.equal(preSi.body.error, 'EMAIL_NOT_VERIFIED')
+
+  // Resend verification succeeds while unverified
+  const resend = await request('/v1/auth/firebase/resend-verification', {
+    method: 'POST',
+    payload: { email: 'fbuser@example.test', password: 'password123' },
+    overrides: env,
+  })
+  assert.equal(resend.status, 200)
+  assert.equal(mailSent.length, 2)
+
+  // Verify user -> sign in returns fb_ token valid for account endpoints
+  verified = true
+  const siRaw = await app.request('http://localhost/v1/auth/firebase/sign-in', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: 'fbuser@example.test', password: 'password123' }),
+  }, { DB, ...env })
+  assert.equal(siRaw.status, 200)
+  const token = siRaw.headers.get('set-auth-token')
+  assert.ok(token?.startsWith('fb_'))
+
+  const acc = await request('/v1/customer/account', { token, overrides: env })
+  assert.equal(acc.status, 200)
+  assert.equal(acc.body.email, 'fbuser@example.test')
+
+  // Password reset sends PASSWORD_RESET email
+  const reset = await request('/v1/auth/firebase/reset-password', {
+    method: 'POST',
+    payload: { email: 'fbuser@example.test' },
+    overrides: env,
+  })
+  assert.equal(reset.status, 200)
+  assert.equal(mailSent.at(-1)?.type, 'PASSWORD_RESET')
+
+  // Sign out invalidates the token
+  assert.equal((await request('/v1/auth/firebase/sign-out', { method: 'POST', token, overrides: env })).status, 200)
+  assert.equal((await request('/v1/customer/account', { token, overrides: env })).status, 401)
+
+  // Fresh sign-in + delete-user deletes both Firebase and D1 records
+  const si2 = await app.request('http://localhost/v1/auth/firebase/sign-in', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: 'fbuser@example.test', password: 'password123' }),
+  }, { DB, ...env })
+  const token2 = si2.headers.get('set-auth-token')
+  const del = await request('/v1/auth/firebase/delete-user', {
+    method: 'POST',
+    token: token2,
+    payload: { password: 'password123' },
+    overrides: env,
+  })
+  assert.equal(del.status, 200)
+  assert.equal(deletedUid, 'fb-uid-1')
+  assert.equal((await request('/v1/customer/account', { token: token2, overrides: env })).status, 401)
+
+  // Existing Google account rejects Firebase password signup
+  const now = Date.now()
+  await DB.batch([
+    DB.prepare("INSERT INTO auth_user VALUES('g1','Google User','googleonly@example.test',1,NULL,?,?)").bind(now, now),
+    DB.prepare("INSERT INTO auth_account(id,account_id,provider_id,user_id,created_at,updated_at) VALUES('ga1','sub1','google','g1',?,?)").bind(now, now),
+  ])
+  const conflict = await request('/v1/auth/firebase/sign-up', {
+    method: 'POST',
+    payload: { email: 'googleonly@example.test', password: 'password123', name: 'Hijack' },
+    overrides: env,
+  })
+  assert.equal(conflict.status, 409)
+  assert.equal(conflict.body.error, 'account_not_linked')
+})
+
+test('resolveShopLocation uses PIN fallback and explicit India coordinates while keeping locateShopAddress strict', async () => {
+  const baseAddress = {
+    shopNumber: 'Shop 4',
+    street: 'Parsik Nagar Road',
+    area: 'Kalwa',
+    city: 'Thane',
+    state: 'Maharashtra',
+    district: 'Thane',
+    pin: '400605',
+  }
+
+  // Explicit India pin drop returns immediately without needing Photon street match
+  const pinned = await resolveShopLocation(
+    { ...baseAddress, latitude: 19.2014, longitude: 72.9922 },
+    {},
+    async () => new Response('[]', { status: 200 }),
+  )
+  assert.deepEqual(pinned, { latitude: 19.2014, longitude: 72.9922, source: 'pin_drop' })
+
+  // Outside India coordinates are rejected and strict locateShopAddress stays unchanged
+  const outside = await resolveShopLocation(
+    { ...baseAddress, latitude: 51.5072, longitude: -0.1276 },
+    {},
+    async () => Response.json({ features: [] }),
+  )
+  assert.equal(outside, null)
+  assert.equal(await locateShopAddress(baseAddress, {}, async () => Response.json({ features: [] })), null)
+
+  // 400605 PIN lookup fallback via India Post + Photon finds approximate coordinates
+  const byPin = await resolveShopLocation(baseAddress, {}, async url => {
+    const href = String(url)
+    if (href.includes('postalpincode.in/pincode/400605')) {
+      return Response.json([{
+        Status: 'Success',
+        PostOffice: [
+          { Name: 'Kalwa', Block: 'Thane', District: 'Thane', State: 'Maharashtra' },
+          { Name: 'Parsik Nagar', Block: 'Thane', District: 'Thane', State: 'Maharashtra' },
+        ],
+      }])
+    }
+    if (href.includes('400605') && href.includes('photon')) {
+      return Response.json({
+        features: [{
+          geometry: { coordinates: [72.9922, 19.2014] },
+          properties: { countrycode: 'IN', postcode: '400605', state: 'Maharashtra', county: 'Thane', city: 'Thane' },
+        }],
+      })
+    }
+    return Response.json({ features: [] })
+  })
+  assert.deepEqual(byPin, { latitude: 19.2014, longitude: 72.9922, source: 'pincode' })
+})
+
+test('GET /v1/pincode/:pin validates format and resolves Indian postal details', async t => {
+  const { request } = await fixture(t)
+
+  const invalid = await request('/v1/pincode/12ab')
+  assert.equal(invalid.status, 400)
+  assert.equal(invalid.body.error, 'invalid_shop_pin')
+
+  t.mock.method(globalThis, 'fetch', async url => {
+    const href = String(url)
+    if (href.includes('postalpincode.in/pincode/400605')) {
+      return Response.json([{
+        Status: 'Success',
+        PostOffice: [
+          { Name: 'Kalwa S.O', Block: 'Thane', District: 'Thane', State: 'Maharashtra' },
+          { Name: 'Parsik Nagar B.O', Block: 'Thane', District: 'Thane', State: 'Maharashtra' },
+        ],
+      }])
+    }
+    if (href.includes('postalpincode.in/pincode/999999')) {
+      return Response.json([{ Status: 'Error', PostOffice: null }])
+    }
+    if (href.includes('photon') && href.includes('400605')) {
+      return Response.json({
+        features: [{
+          geometry: { coordinates: [72.9922, 19.2014] },
+          properties: { countrycode: 'IN', postcode: '400605', state: 'Maharashtra', county: 'Thane', city: 'Thane' },
+        }],
+      })
+    }
+    return Response.json({ features: [] })
+  })
+
+  const found = await request('/v1/pincode/400605')
+  assert.equal(found.status, 200)
+  assert.equal(found.body.pin, '400605')
+  assert.equal(found.body.state, 'Maharashtra')
+  assert.equal(found.body.district, 'Thane')
+  assert.equal(found.body.latitude, 19.2014)
+  assert.equal(found.body.longitude, 72.9922)
+  assert.ok(Array.isArray(found.body.areas) && found.body.areas.includes('Kalwa'))
+
+  const missing = await request('/v1/pincode/999999')
+  assert.equal(missing.status, 404)
+  assert.equal(missing.body.error, 'pincode_not_found')
+})
+
+test('merchant application stores coordinates and returns address prefill fields', async t => {
+  const { DB, request } = await fixture(t)
+  const env = {
+    BETTER_AUTH_URL: 'https://lastcart.example.test',
+    BETTER_AUTH_SECRET: 'local-test-auth-secret-not-for-production',
+    FIREBASE_WEB_API_KEY: 'test-firebase-key',
+  }
+  t.mock.method(globalThis, 'fetch', async url => {
+    const endpoint = String(url).split('?')[0].split('/').at(-1)
+    if (endpoint === 'accounts:signUp' || endpoint === 'accounts:signInWithPassword') {
+      return Response.json({ idToken: 'fb-shop-tok', localId: 'fb-shop-uid', email: 'shop@example.test' })
+    }
+    if (endpoint === 'accounts:lookup') {
+      return Response.json({ users: [{ localId: 'fb-shop-uid', email: 'shop@example.test', emailVerified: true, displayName: 'Parsik Bakery' }] })
+    }
+    return Response.json({ features: [] })
+  })
+
+  const siRaw = await app.request('http://localhost/v1/auth/firebase/sign-in', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: 'shop@example.test', password: 'password123' }),
+  }, { DB, ...env })
+  assert.equal(siRaw.status, 200)
+  const token = siRaw.headers.get('set-auth-token')
+
+  const create = await request('/v1/customer/merchant-application', {
+    method: 'POST',
+    token,
+    overrides: env,
+    payload: {
+      name: 'Parsik Fresh Oven',
+      phone: '+91 98200 12345',
+      shopNumber: 'G-12',
+      street: '90 Feet Road',
+      area: 'Parsik Nagar',
+      city: 'Thane',
+      state: 'Maharashtra',
+      district: 'Thane',
+      pin: '400605',
+      latitude: 19.2014,
+      longitude: 72.9922,
+      termsVersion: TERMS_VERSION,
+    },
+  })
+  assert.equal(create.status, 201)
+  assert.equal(create.body.locationMatched, true)
+
+  const list = await request('/v1/customer/merchant-application', { token, overrides: env })
+  assert.equal(list.status, 200)
+  assert.equal(list.body.items.length, 1)
+  assert.equal(list.body.items[0].address.pin, '400605')
+  assert.equal(list.body.items[0].address.area, 'Parsik Nagar')
+  assert.equal(list.body.items[0].latitude, 19.2014)
+  assert.equal(list.body.items[0].longitude, 72.9922)
+})
+
+test('optional Radar location match still allows listing, delivery address navigation, and opted-in contact on deals and orders', async t => {
+  const { DB, request, guest } = await fixture(t)
+  const env = {
+    DB,
+    ALLOW_TEST_RESERVATIONS: '1',
+    PICKUP_SECRET: pickupSecret,
+    BETTER_AUTH_URL: 'https://lastcart.example.test',
+    BETTER_AUTH_SECRET: 'local-test-auth-secret-not-for-production',
+    FIREBASE_WEB_API_KEY: 'test-firebase-key',
+  }
+
+  // PIN-to-area fallback in resolveShopLocation works even without a postcode tag in Photon
+  const fallbackPoint = await resolveShopLocation({
+    shopNumber: 'Home Kitchen',
+    street: '90 Feet Road',
+    area: 'Parsik Nagar',
+    city: 'Thane',
+    state: 'Maharashtra',
+    district: 'Thane',
+    pin: '400605',
+  }, {}, async url => {
+    const href = String(url)
+    if (href.includes('postalpincode.in/pincode/400605')) {
+      return Response.json([{
+        Status: 'Success',
+        PostOffice: [{ Name: 'Kalwa S.O', Block: 'Thane', District: 'Thane', State: 'Maharashtra' }],
+      }])
+    }
+    if (href.includes('photon') && href.includes('Kalwa')) {
+      return Response.json({
+        features: [{
+          geometry: { coordinates: [73.001, 19.201] },
+          properties: { countrycode: 'IN', state: 'Maharashtra', name: 'Kalwa' },
+        }],
+      })
+    }
+    return Response.json({ features: [] })
+  })
+  assert.deepEqual(fallbackPoint, { latitude: 19.201, longitude: 73.001, source: 'pincode' })
+
+  // Delivery / home-kitchen shop where map match fails can still be created and list items
+  t.mock.method(globalThis, 'fetch', async url => {
+    const endpoint = String(url).split('?')[0].split('/').at(-1)
+    if (endpoint === 'accounts:signUp' || endpoint === 'accounts:signInWithPassword') {
+      return Response.json({ idToken: 'fb-deliv-tok', localId: 'fb-deliv-uid', email: 'delivery@example.test' })
+    }
+    if (endpoint === 'accounts:lookup') {
+      return Response.json({ users: [{ localId: 'fb-deliv-uid', email: 'delivery@example.test', emailVerified: true, displayName: 'Home Kitchen' }] })
+    }
+    return Response.json({ features: [] })
+  })
+
+  const siRaw = await app.request('http://localhost/v1/auth/firebase/sign-in', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: 'delivery@example.test', password: 'password123' }),
+  }, env)
+  const token = siRaw.headers.get('set-auth-token')
+
+  const create = await request('/v1/customer/merchant-application', {
+    method: 'POST',
+    token,
+    overrides: env,
+    payload: {
+      name: 'Kalwa Tiffins',
+      phone: '+91 98201 55566',
+      shopNumber: 'Flat 302',
+      street: 'Parsik Hill Rd',
+      area: 'Thane West',
+      city: 'Thane',
+      state: 'Maharashtra',
+      district: 'Thane',
+      pin: '400605',
+      termsVersion: TERMS_VERSION,
+    },
+  })
+  assert.equal(create.status, 201)
+  assert.equal(create.body.locationMatched, false)
+
+  const shopId = create.body.shopId
+  const now = Date.now()
+  const batchRes = await app.request(`http://localhost/v1/merchant/batches`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'X-LastCart-Shop': shopId, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      name: 'Homemade Chapati Box',
+      brand: 'Kalwa Tiffins',
+      category: 'Other',
+      dietary: ['pure_veg'],
+      dateType: 'Use by',
+      dateAt: now + 5 * 3_600_000,
+      pickupUntil: now + 3 * 3_600_000,
+      pricePaise: 5000,
+      originalPaise: 10000,
+      stock: 4,
+      showContact: true,
+      termsVersion: TERMS_VERSION,
+    }),
+  }, env)
+  assert.equal(batchRes.status, 201)
+  const { id: batchId } = await batchRes.json()
+  await DB.prepare("UPDATE batches SET moderation_status='approved' WHERE id=?").bind(batchId).run()
+
+  // Unpinned shop is NOT on Radar map, but IS visible in locality Explore with typed address & phone
+  const radar = await request('/v1/shops/nearby', {
+    method: 'POST',
+    payload: { latitude: 19.2183, longitude: 72.9781, radius: 25 },
+  })
+  assert.equal(radar.status, 200)
+  assert.ok(radar.body.items.every(shop => shop.id !== shopId))
+
+  const deals = await request(`/v1/deals?locality=${encodeURIComponent('Thane West')}&q=${encodeURIComponent('Homemade Chapati')}`)
+  const listed = deals.body.items.find(item => item.id === batchId)
+  assert.ok(listed)
+  assert.equal(listed.distance, 0)
+  assert.ok(listed.shopAddress?.includes('Flat 302'))
+  assert.equal(listed.shopPhone, '+919820155566')
+
+  // Reservation returns shopAddress and opted-in shopPhone cleanly
+  const shopper = await guest()
+  const reserved = await app.request('http://localhost/v1/reservations', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${shopper}`, 'Idempotency-Key': 'deliv-order-1', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ shopId, items: [{ batchId, quantity: 1 }] }),
+  }, env)
+  assert.equal(reserved.status, 201)
+  const order = await reserved.json()
+  assert.ok(order.shopAddress?.includes('Flat 302'))
+  assert.equal(order.shopPhone, '+919820155566')
+
+  // GET /v1/merchant/location returns previously saved address for editing, and PATCH updates cleanly
+  const fetchedLoc = await app.request('http://localhost/v1/merchant/location', {
+    headers: { Authorization: `Bearer ${token}`, 'X-LastCart-Shop': shopId },
+  }, env)
+  assert.equal(fetchedLoc.status, 200)
+  const fetchedBody = await fetchedLoc.json()
+  assert.equal(fetchedBody.address.street, 'Parsik Hill Rd')
+  assert.equal(fetchedBody.address.pin, '400605')
+
+  const patched = await app.request('http://localhost/v1/merchant/location', {
+    method: 'PATCH',
+    headers: { Authorization: `Bearer ${token}`, 'X-LastCart-Shop': shopId, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      ...fetchedBody.address,
+      shopNumber: 'Flat 405',
+      latitude: 19.205,
+      longitude: 73.005,
+    }),
+  }, env)
+  assert.equal(patched.status, 200)
+  const patchedBody = await patched.json()
+  assert.equal(patchedBody.locationMatched, true)
+  assert.equal(patchedBody.address.shopNumber, 'Flat 405')
+  assert.equal(patchedBody.latitude, 19.205)
+
+  // Brand is optional on listings (omitted or empty)
+  const noBrandRes = await app.request('http://localhost/v1/merchant/batches', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'X-LastCart-Shop': shopId, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      name: 'Fresh Millet Bhakri',
+      category: 'Bakery',
+      dietary: ['pure_veg'],
+      dateType: 'Use by',
+      dateAt: now + 6 * 3_600_000,
+      pickupUntil: now + 4 * 3_600_000,
+      pricePaise: 4000,
+      originalPaise: 6000,
+      stock: 5,
+      termsVersion: TERMS_VERSION,
+    }),
+  }, env)
+  assert.equal(noBrandRes.status, 201)
+})
+
+test('shop timings: IST open/closed evaluation, merchant timings update, location preservation, and discovery propagation', async t => {
+  // 1. Daytime IST hours: 09:00 - 21:30
+  const middayIst = Date.parse('2026-12-25T14:00:00+05:30')
+  const lateNightIst = Date.parse('2026-12-25T22:15:00+05:30')
+  assert.deepEqual(shopOpenState('09:00', '21:30', middayIst), { isOpen: true, openTime: '09:00', closeTime: '21:30' })
+  assert.deepEqual(shopOpenState('09:00', '21:30', lateNightIst), { isOpen: false, openTime: '09:00', closeTime: '21:30' })
+
+  // 2. Overnight IST hours: 20:00 - 02:00
+  const lateEveningIst = Date.parse('2026-12-25T23:30:00+05:30')
+  const postMidnightIst = Date.parse('2026-12-26T01:15:00+05:30')
+  assert.equal(shopOpenState('20:00', '02:00', lateEveningIst)?.isOpen, true)
+  assert.equal(shopOpenState('20:00', '02:00', postMidnightIst)?.isOpen, true)
+  assert.equal(shopOpenState('20:00', '02:00', middayIst)?.isOpen, false)
+  assert.equal(shopOpenState('25:00', '21:00', middayIst), null)
+
+  // 3. API end-to-end timings registration, PATCH /v1/merchant/timings, and propagation
+  const { DB, request, guest } = await fixture(t)
+  const env = {
+    DB,
+    ALLOW_TEST_RESERVATIONS: '1',
+    PICKUP_SECRET: pickupSecret,
+    BETTER_AUTH_URL: 'https://lastcart.example.test',
+    BETTER_AUTH_SECRET: 'local-test-auth-secret-not-for-production',
+    FIREBASE_WEB_API_KEY: 'test-firebase-key',
+  }
+  t.mock.method(globalThis, 'fetch', async url => {
+    const endpoint = String(url).split('?')[0].split('/').at(-1)
+    if (endpoint === 'accounts:signInWithPassword') {
+      return Response.json({ idToken: 'fb-timings-tok', localId: 'fb-timings-uid', email: 'timings@example.test' })
+    }
+    if (endpoint === 'accounts:lookup') {
+      return Response.json({ users: [{ localId: 'fb-timings-uid', email: 'timings@example.test', emailVerified: true, displayName: 'Timings Bakery' }] })
+    }
+    return Response.json({ features: [] })
+  })
+
+  const siRaw = await app.request('http://localhost/v1/auth/firebase/sign-in', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: 'timings@example.test', password: 'password123' }),
+  }, env)
+  const token = siRaw.headers.get('set-auth-token')
+
+  const create = await request('/v1/customer/merchant-application', {
+    method: 'POST',
+    token,
+    overrides: env,
+    payload: {
+      name: 'Timings Bakery',
+      phone: '+91 98201 99988',
+      shopNumber: 'Shop 9',
+      street: 'Pokhran Rd 2',
+      area: 'Thane West',
+      city: 'Thane',
+      state: 'Maharashtra',
+      district: 'Thane',
+      pin: '400601',
+      latitude: 19.2183,
+      longitude: 72.9781,
+      openTime: '08:30',
+      closeTime: '21:30',
+      termsVersion: TERMS_VERSION,
+    },
+  })
+  assert.equal(create.status, 201)
+  const shopId = create.body.shopId
+  assert.equal(create.body.address.openTime, '08:30')
+  assert.equal(create.body.address.closeTime, '21:30')
+
+  const apps = await request('/v1/customer/merchant-application', { token, overrides: env })
+  assert.equal(apps.status, 200)
+  assert.equal(apps.body.items[0].address.openTime, '08:30')
+  assert.equal(apps.body.items[0].address.closeTime, '21:30')
+
+  // Reject invalid clock format on PATCH /v1/merchant/timings
+  const badPatch = await app.request('http://localhost/v1/merchant/timings', {
+    method: 'PATCH',
+    headers: { Authorization: `Bearer ${token}`, 'X-LastCart-Shop': shopId, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ openTime: '25:00', closeTime: '21:30' }),
+  }, env)
+  assert.equal(badPatch.status, 400)
+
+  // Valid update via PATCH /v1/merchant/timings
+  const goodPatch = await app.request('http://localhost/v1/merchant/timings', {
+    method: 'PATCH',
+    headers: { Authorization: `Bearer ${token}`, 'X-LastCart-Shop': shopId, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ openTime: '09:00', closeTime: '22:00' }),
+  }, env)
+  assert.equal(goodPatch.status, 200)
+  assert.deepEqual(await goodPatch.json(), { openTime: '09:00', closeTime: '22:00' })
+
+  // PATCH /v1/merchant/location without openTime/closeTime preserves existing timings
+  const locPatch = await app.request('http://localhost/v1/merchant/location', {
+    method: 'PATCH',
+    headers: { Authorization: `Bearer ${token}`, 'X-LastCart-Shop': shopId, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      shopNumber: 'Shop 9A',
+      street: 'Pokhran Rd 2',
+      area: 'Thane West',
+      city: 'Thane',
+      state: 'Maharashtra',
+      district: 'Thane',
+      pin: '400601',
+      latitude: 19.2183,
+      longitude: 72.9781,
+    }),
+  }, env)
+  assert.equal(locPatch.status, 200)
+  const locBody = await locPatch.json()
+  assert.equal(locBody.address.openTime, '09:00')
+  assert.equal(locBody.address.closeTime, '22:00')
+
+  // Create + approve batch, verify timings appear on /v1/deals, /v1/shops/nearby, /v1/shops/:id/summary & /v1/reservations
+  const now = Date.now()
+  const batchRes = await app.request('http://localhost/v1/merchant/batches', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'X-LastCart-Shop': shopId, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      name: 'Multigrain Loaf',
+      category: 'Bakery',
+      dietary: ['pure_veg'],
+      dateType: 'Best before',
+      dateAt: now + 8 * 3_600_000,
+      pickupUntil: now + 8 * 3_600_000,
+      pricePaise: 5000,
+      originalPaise: 10000,
+      stock: 3,
+      showContact: true,
+      termsVersion: TERMS_VERSION,
+    }),
+  }, env)
+  assert.equal(batchRes.status, 201)
+  const { id: batchId } = await batchRes.json()
+  await DB.prepare("UPDATE batches SET moderation_status='approved' WHERE id=?").bind(batchId).run()
+
+  const deals = await request(`/v1/deals?locality=${encodeURIComponent('Thane West')}&q=${encodeURIComponent('Multigrain Loaf')}`)
+  const deal = deals.body.items.find(item => item.id === batchId)
+  assert.equal(deal.shopOpenTime, '09:00')
+  assert.equal(deal.shopCloseTime, '22:00')
+
+  const nearby = await request('/v1/shops/nearby', {
+    method: 'POST',
+    payload: { latitude: 19.2183, longitude: 72.9781, radius: 10 },
+  })
+  const nearbyShop = nearby.body.items.find(s => s.id === shopId)
+  assert.equal(nearbyShop.openTime, '09:00')
+  assert.equal(nearbyShop.closeTime, '22:00')
+
+  const summary = await request(`/v1/shops/${encodeURIComponent(shopId)}`)
+  assert.equal(summary.status, 200)
+  assert.equal(summary.body.openTime, '09:00')
+  assert.equal(summary.body.closeTime, '22:00')
+
+  const shopper = await guest()
+  const resv = await app.request('http://localhost/v1/reservations', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${shopper}`, 'Idempotency-Key': 'timings-order-1', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ shopId, items: [{ batchId, quantity: 1 }] }),
+  }, env)
+  assert.equal(resv.status, 201)
+  const order = await resv.json()
+  assert.equal(order.shopOpenTime, '09:00')
+  assert.equal(order.shopCloseTime, '22:00')
+})
+
+test('fast system safety review flags firearms and intoxicatives without burning credits and allows culinary foods', async t => {
+  const { request } = await fixture(t)
+  const now = Date.now()
+  const list = body => request('/v1/merchant/batches', {
+    method: 'POST',
+    token: merchantKey,
+    payload: {
+      brand: '',
+      category: 'Pantry',
+      dietary: ['pure_veg'],
+      dateType: 'Best before',
+      dateAt: now + 7_200_000,
+      pickupUntil: now + 7_200_000,
+      pricePaise: 5000,
+      originalPaise: 10000,
+      stock: 3,
+      termsVersion: TERMS_VERSION,
+      ...body,
+    },
+  })
+
+  for (const name of ['9mm Pistol', 'Shotgun ammo box', 'G u n holster']) {
+    const res = await list({ name })
+    assert.equal(res.status, 422)
+    assert.equal(res.body.error, 'prohibited_listing')
+    assert.equal(res.body.category, 'firearms')
+  }
+
+  for (const name of ['Craft Beer 6-pack', 'Desi Daru', 'Bhang Lassi', 'Old Monk Rum', 'Hookah Mint']) {
+    const res = await list({ name })
+    assert.equal(res.status, 422)
+    assert.equal(res.body.error, 'prohibited_listing')
+    assert.equal(res.body.category, 'intoxicatives')
+  }
+
+  // Flagged listings consume 0 free listing credits (still 3 remaining)
+  const billingBefore = await request('/v1/merchant/billing', { token: merchantKey })
+  assert.equal(billingBefore.body.freeRemaining, 3)
+
+  // Culinary lookalikes pass fast system safety review immediately
+  for (const safeName of ['Apple Cider Vinegar', 'Crisp Hash Browns', 'Pistachio Kulfi']) {
+    const res = await list({ name: safeName })
+    assert.equal(res.status, 201)
+    assert.equal(res.body.moderationStatus, 'approved')
+  }
+
+  const deals = await request('/v1/deals?locality=Thane%20West&q=Apple%20Cider')
+  assert.equal(deals.body.items[0].name, 'Apple Cider Vinegar')
+})
+
+test('hub Explore discovery includes nearby pinned suburbs (Kalwa) and same-city unpinned shops within Thane West', async t => {
+  const { DB, request } = await fixture(t)
+  const now = Date.now()
+  await DB.batch([
+    DB.prepare('INSERT INTO users VALUES(?,?)').bind('u1', now),
+    DB.prepare('INSERT INTO users VALUES(?,?)').bind('u2', now),
+    DB.prepare('INSERT INTO shops VALUES(?,?,?,?,?,1)').bind('kalwa-pin', 'Kalwa Fresh', 'Kalwa', 19.192343, 72.986771),
+    DB.prepare("INSERT INTO merchant_applications(id,user_id,shop_id,email,phone,license_number,status,created_at,address_json) VALUES('ka-app','u1','kalwa-pin','k@example.test','+919820011122','','approved',?,'{\"city\":\"Thane\"}')").bind(now),
+    DB.prepare("INSERT INTO products VALUES('ka-p','Lychee','','Produce','fruit')"),
+    DB.prepare("INSERT INTO batches(id,product_id,shop_id,price_paise,original_paise,stock,date_type,date_at,pickup_until,moderation_status) VALUES('ka-b','ka-p','kalwa-pin',8500,10000,4,'Use by',?,?,'approved')").bind(now + 7_200_000, now + 7_200_000),
+    DB.prepare('INSERT INTO batch_search VALUES(?,?,?,?,?,?)').bind('ka-b', 'Lychee', '', 'Produce', 'Kalwa Fresh', 'Kalwa'),
+
+    DB.prepare('INSERT INTO shops VALUES(?,?,?,?,?,1)').bind('kalwa-deliv', 'Kalwa Delivery', 'Kalwa', 0, 0),
+    DB.prepare("INSERT INTO merchant_applications(id,user_id,shop_id,email,phone,license_number,status,created_at,address_json) VALUES('kd-app','u2','kalwa-deliv','kd@example.test','+919820011133','','approved',?,'{\"city\":\"Thane\"}')").bind(now),
+    DB.prepare("INSERT INTO products VALUES('kd-p','Mango Box','','Produce','fruit')"),
+    DB.prepare("INSERT INTO batches(id,product_id,shop_id,price_paise,original_paise,stock,date_type,date_at,pickup_until,moderation_status) VALUES('kd-b','kd-p','kalwa-deliv',12000,20000,2,'Use by',?,?,'approved')").bind(now + 7_200_000, now + 7_200_000),
+    DB.prepare('INSERT INTO batch_search VALUES(?,?,?,?,?,?)').bind('kd-b', 'Mango Box', '', 'Produce', 'Kalwa Delivery', 'Kalwa'),
+  ])
+
+  const defaultExplore = await request('/v1/deals?locality=Thane%20West&radius=3')
+  assert.equal(defaultExplore.status, 200)
+  const ids = defaultExplore.body.items.map(i => i.id)
+  assert.ok(ids.includes('ka-b'), 'pinned Kalwa shop within 3 km appears in Thane West')
+  assert.ok(ids.includes('kd-b'), 'unpinned Thane city delivery shop appears in Thane West')
+  assert.ok(!ids.includes('local-7'), 'distant Mumbai shop remains excluded')
+
+  // Unpinned shop still excluded from Navi Mumbai hub
+  const naviExplore = await request('/v1/deals?locality=Navi%20Mumbai&radius=10')
+  assert.ok(!naviExplore.body.items.some(i => i.id === 'kd-b'))
+})
+
+test('GET /v1/deals/:id/related returns store items and name-matched similar fruits for Lychee with open-source AI fallback', async t => {
+  const { request } = await fixture(t)
+  const now = Date.now()
+  const fruitRes = await request('/v1/merchant/batches', {
+    method: 'POST', token: merchantKey,
+    payload: {
+      name: 'Fresh Lychee', brand: '', category: 'Other', dietary: ['pure_veg'], pricePaise: 8000, originalPaise: 15000,
+      stock: 5, dateType: 'Use by', pickupUntil: now + 3_600_000, dateAt: now + 86_400_000, termsVersion: '2026-12-09',
+    },
+  })
+  assert.equal(fruitRes.status, 201)
+  const mangoRes = await request('/v1/merchant/batches', {
+    method: 'POST', token: merchantKey,
+    payload: {
+      name: 'Alphonso Mango Box', brand: '', category: 'Produce', dietary: ['pure_veg'], pricePaise: 10000, originalPaise: 20000,
+      stock: 4, dateType: 'Use by', pickupUntil: now + 3_600_000, dateAt: now + 86_400_000, termsVersion: '2026-12-09',
+    },
+  })
+  assert.equal(mangoRes.status, 201)
+
+  const related = await request(`/v1/deals/${fruitRes.body.id}/related`)
+  assert.equal(related.status, 200)
+  assert.ok(related.body.moreFromStore.some(item => item.id === mangoRes.body.id))
+  const similarNames = related.body.similarItems.map(item => item.name)
+  assert.ok(similarNames.some(name => /Mango|Strawberry/i.test(name)), `expected fruit matches, got: ${similarNames.join(', ')}`)
+  assert.ok(!similarNames.some(name => /Sourdough|milk/i.test(name)), `unexpected bread/milk match in fruit list: ${similarNames.join(', ')}`)
+
+  const aiRelated = await request(`/v1/deals/${fruitRes.body.id}/related`, {
+    overrides: {
+      AI: {
+        run: async (_model, { text }) => ({
+          data: text.map(s => (/lychee|mango|strawberry/i.test(s) ? [0.9, 0.1, 0] : [0.05, 0.2, 0.95])),
+        }),
+      },
+    },
+  })
+  assert.equal(aiRelated.status, 200)
+  assert.match(aiRelated.body.engine, /cloudflare-workers-ai|open-source-ai-cached/)
+  assert.ok(aiRelated.body.similarItems.some(item => /Mango|Strawberry/i.test(item.name)))
+})
+
+test('QR pickup redemption returns updated remaining inventory without double decrement', async t => {
+  const { request, guest, reserve, stock } = await fixture(t)
+  const now = Date.now()
+  const created = await request('/v1/merchant/batches', {
+    method: 'POST', token: merchantKey,
+    payload: {
+      name: 'Lychee Box', brand: '', category: 'Produce', dietary: ['pure_veg'], pricePaise: 8500, originalPaise: 10000,
+      stock: 4, dateType: 'Use by', pickupUntil: now + 3_600_000, dateAt: now + 86_400_000, termsVersion: '2026-12-09',
+    },
+  })
+  assert.equal(created.status, 201)
+  const batchId = created.body.id
+  assert.equal(await stock(batchId), 4)
+
+  const buyer = await guest()
+  const order1 = await reserve(buyer, 'qr-inv-1', [{ batchId, quantity: 1 }])
+  assert.equal(order1.status, 201)
+  assert.equal(await stock(batchId), 3)
+
+  const redeemed1 = await request('/v1/merchant/pickups/redeem', {
+    method: 'POST', token: merchantKey, payload: { code: order1.body.pickupCode },
+  })
+  assert.equal(redeemed1.status, 200)
+  assert.equal(redeemed1.body.status, 'collected')
+  assert.deepEqual(redeemed1.body.items, [{
+    batchId, name: 'Lychee Box', quantity: 1, remainingStock: 3,
+  }])
+  assert.equal(await stock(batchId), 3)
+
+  const merchantList = await request('/v1/merchant/batches', { token: merchantKey })
+  assert.equal(merchantList.status, 200)
+  assert.equal(merchantList.body.items.find(item => item.id === batchId)?.stock, 3)
+
+  // Redeem remaining 3 units via QR code -> stock hits 0 and disappears from shopper catalog
+  const order2 = await reserve(buyer, 'qr-inv-2', [{ batchId, quantity: 3 }])
+  assert.equal(order2.status, 201)
+  const redeemed2 = await request('/v1/merchant/pickups/redeem', {
+    method: 'POST', token: merchantKey, payload: { code: order2.body.pickupCode },
+  })
+  assert.equal(redeemed2.status, 200)
+  assert.deepEqual(redeemed2.body.items, [{
+    batchId, name: 'Lychee Box', quantity: 3, remainingStock: 0,
+  }])
+  assert.equal(await stock(batchId), 0)
+  const dealsAfter = await request('/v1/deals?locality=Thane%20West&q=Lychee')
+  assert.equal(dealsAfter.body.items.some(item => item.id === batchId), false)
+})
+
+test('resolveShopLocation prioritizes explicit GPS pin_drop and falls back to Nominatim when Photon misses', async () => {
+  const explicit = await resolveShopLocation({
+    shopNumber: '12',
+    street: 'Unknown Lane',
+    city: 'Pune',
+    state: 'Maharashtra',
+    district: 'Pune',
+    pin: '411001',
+    latitude: 18.5329,
+    longitude: 73.8798,
+  }, {}, async () => { throw new Error('network_should_not_be_called') })
+  assert.deepEqual(explicit, { latitude: 18.5329, longitude: 73.8798, source: 'pin_drop' })
+
+  const viaNominatim = await resolveShopLocation({
+    shopNumber: '7',
+    street: 'MG Road',
+    area: 'Camp',
+    city: 'Pune',
+    state: 'Maharashtra',
+    district: 'Pune',
+    pin: '411001',
+  }, {}, async url => {
+    const href = String(url)
+    if (href.includes('nominatim.openstreetmap.org') && href.includes('411001')) {
+      return Response.json([{
+        lat: '18.532987',
+        lon: '73.879864',
+        address: { state: 'Maharashtra', state_district: 'Pune', postcode: '411001' },
+      }])
+    }
+    if (href.includes('postalpincode.in/pincode/411001')) {
+      return Response.json([{
+        Status: 'Success',
+        PostOffice: [{ Name: 'C D A (O) S.O', Block: 'Pune', District: 'Pune', State: 'Maharashtra' }],
+      }])
+    }
+    return Response.json({ features: [] })
+  })
+  assert.deepEqual(viaNominatim, { latitude: 18.532987, longitude: 73.879864, source: 'pincode' })
+})
+
+test('shopkeeper Show on Radar toggle hides and restores shop on Radar while preserving Explore deals', async t => {
+  const { DB, request } = await fixture(t)
+  const env = {
+    DB,
+    ALLOW_TEST_RESERVATIONS: '1',
+    PICKUP_SECRET: pickupSecret,
+    BETTER_AUTH_URL: 'https://lastcart.example.test',
+    BETTER_AUTH_SECRET: 'local-test-auth-secret-not-for-production',
+    FIREBASE_WEB_API_KEY: 'test-firebase-key',
+  }
+  t.mock.method(globalThis, 'fetch', async url => {
+    const endpoint = String(url).split('?')[0].split('/').at(-1)
+    if (endpoint === 'accounts:signUp' || endpoint === 'accounts:signInWithPassword') {
+      return Response.json({ idToken: 'fb-radar-tok', localId: 'fb-radar-uid', email: 'radar-toggle@example.test' })
+    }
+    if (endpoint === 'accounts:lookup') {
+      return Response.json({ users: [{ localId: 'fb-radar-uid', email: 'radar-toggle@example.test', emailVerified: true, displayName: 'Radar Shop' }] })
+    }
+    return Response.json({ features: [] })
+  })
+
+  const siRaw = await app.request('http://localhost/v1/auth/firebase/sign-in', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: 'radar-toggle@example.test', password: 'password123' }),
+  }, env)
+  const token = siRaw.headers.get('set-auth-token')
+
+  const createdShop = await request('/v1/customer/merchant-application', {
+    method: 'POST',
+    token,
+    overrides: env,
+    payload: {
+      name: 'Toggle Test Shop',
+      phone: '+91 98200 77889',
+      shopNumber: 'A-1',
+      street: 'Station Road',
+      area: 'Thane West',
+      city: 'Thane',
+      state: 'Maharashtra',
+      district: 'Thane',
+      pin: '400605',
+      latitude: 19.2183,
+      longitude: 72.9781,
+      termsVersion: TERMS_VERSION,
+    },
+  })
+  assert.equal(createdShop.status, 201)
+  const createdShopId = createdShop.body.shopId
+
+  const now = Date.now()
+  const listed = await app.request('http://localhost/v1/merchant/batches', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'X-LastCart-Shop': createdShopId, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      name: 'Radar Toggle Loaf',
+      category: 'Bakery',
+      dietary: ['pure_veg'],
+      dateType: 'Use by',
+      dateAt: now + 6 * 3_600_000,
+      pickupUntil: now + 4 * 3_600_000,
+      pricePaise: 5000,
+      originalPaise: 10000,
+      stock: 3,
+      termsVersion: TERMS_VERSION,
+    }),
+  }, env)
+  assert.equal(listed.status, 201)
+
+  const beforeToggle = await request('/v1/shops/nearby', {
+    method: 'POST',
+    payload: { latitude: 19.2183, longitude: 72.9781, radius: 5 },
+  })
+  assert.ok(beforeToggle.body.items.some(s => s.id === createdShopId))
+
+  const hideRes = await app.request('http://localhost/v1/merchant/radar', {
+    method: 'PATCH',
+    headers: { Authorization: `Bearer ${token}`, 'X-LastCart-Shop': createdShopId, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ showOnRadar: false }),
+  }, env)
+  assert.equal(hideRes.status, 200)
+  assert.equal((await hideRes.json()).showOnRadar, false)
+
+  const appsAfterHide = await request('/v1/customer/merchant-application', { token, overrides: env })
+  assert.equal(appsAfterHide.body.items[0].showOnRadar, false)
+
+  const radarAfterHide = await request('/v1/shops/nearby', {
+    method: 'POST',
+    payload: { latitude: 19.2183, longitude: 72.9781, radius: 5 },
+  })
+  assert.equal(radarAfterHide.body.items.some(s => s.id === createdShopId), false)
+
+  // Explore deals still remain visible
+  const exploreAfterHide = await request('/v1/deals?locality=Thane%20West&q=Radar%20Toggle')
+  assert.equal(exploreAfterHide.body.items.some(d => d.shopId === createdShopId), true)
+
+  // Editing location preserves showOnRadar: false
+  const locRes = await app.request('http://localhost/v1/merchant/location', {
+    headers: { Authorization: `Bearer ${token}`, 'X-LastCart-Shop': createdShopId },
+  }, env)
+  const locBody = await locRes.json()
+  assert.equal(locBody.showOnRadar, false)
+  const patchLoc = await app.request('http://localhost/v1/merchant/location', {
+    method: 'PATCH',
+    headers: { Authorization: `Bearer ${token}`, 'X-LastCart-Shop': createdShopId, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...locBody.address, shopNumber: 'A-2' }),
+  }, env)
+  assert.equal((await patchLoc.json()).showOnRadar, false)
+
+  const showRes = await app.request('http://localhost/v1/merchant/radar', {
+    method: 'PATCH',
+    headers: { Authorization: `Bearer ${token}`, 'X-LastCart-Shop': createdShopId, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ showOnRadar: true }),
+  }, env)
+  assert.equal(showRes.status, 200)
+  const radarAfterShow = await request('/v1/shops/nearby', {
+    method: 'POST',
+    payload: { latitude: 19.2183, longitude: 72.9781, radius: 5 },
+  })
+  assert.equal(radarAfterShow.body.items.some(s => s.id === createdShopId), true)
 })

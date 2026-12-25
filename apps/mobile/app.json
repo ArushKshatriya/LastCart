@@ -10,6 +10,12 @@
       "expo-secure-store",
       "expo-notifications",
       [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow LastCart to attach surplus food photos from your photo library."
+        }
+      ],
+      [
         "expo-camera",
         {
           "cameraPermission": "Allow LastCart to scan customer pickup QR codes."
@@ -24,6 +30,7 @@
     ],
     "android": {
       "package": "com.lastcart.mobile",
+      "softwareKeyboardLayoutMode": "resize",
       "adaptiveIcon": {
         "foregroundImage": "./assets/lastcart-logo.png",
         "backgroundColor": "#080908"

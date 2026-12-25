@@ -1,22 +1,27 @@
-import { allDietaryIds, indiaDistrictsByState, indiaStatesAndTerritories, ratingTagIds } from '@lastcart/shared'
+import { allDietaryIds, formatShopAddress, indiaDistrictsByState, indiaStatesAndTerritories, parseShopTimings, ratingTagIds } from '@lastcart/shared'
 import { sendModerationAlerts } from './report-alerts.js'
 import { billingOverview, grantPlan } from './billing.js'
-import { prohibitedListing } from './listing-safety.js'
+import { inspectListingSafety } from './listing-safety.js'
 import { termsPage, termsVersion } from './terms.js'
 import { accountRequestHeaders, authSettings } from './auth-settings.js'
+import {
+  firebaseDeleteAccount, firebaseResendVerification, firebaseResetPassword,
+  firebaseSession, firebaseSignIn, firebaseSignOut, firebaseSignUp,
+} from './firebase-auth.js'
 import { verifyApplicationChallenge } from './challenge.js'
 import { resetPage, verifiedPage } from './account-page.js'
 import { enqueueExpiryReminders, pushToken, sendPendingDropAlerts, sendPendingPush } from './push.js'
-import { validImageKey } from './images.js'
+import { picturePath, readImage, uploadImage, validImageKey } from './images.js'
 import { clientAddress, discoveryResponse, limit } from './platform.js'
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { z } from 'zod'
-import { listDeals, listNearbyShops, localities } from './catalog.js'
+import { getShopSummary, listDeals, listNearbyShops, localities } from './catalog.js'
+import { recommendRelatedDeals } from './recommendations.js'
 import { digest, equalSecrets, sessionToken, shortCodeHash } from './crypto.js'
-import { createBatch, listingSchema, shopAnalytics, suspendBatch } from './merchant.js'
+import { createBatch, listingSchema, merchantPickups, shopAnalytics, suspendBatch, updateBatch } from './merchant.js'
 import { operatorPage } from './operator-page.js'
-import { locateShopAddress } from './shop-address.js'
+import { locateShopAddress, lookupIndiaPin, resolveShopLocation } from './shop-address.js'
 import { expireOrders, getOrder, placeOrder } from './orders.js'
 
 /** @type {import('hono').Hono<{ Bindings: Record<string, any>, Variables: Record<string, any> }>} */
@@ -92,6 +97,10 @@ async function authFor(env) {
   return (await authModule).makeAuth(env)
 }
 async function accountSession(c) {
+  const token = bearer(c)
+  if (c.env.FIREBASE_WEB_API_KEY && token.startsWith('fb_')) {
+    return firebaseSession(db(c), token)
+  }
   const headers = accountRequestHeaders(c.req.raw, authSettings(c.env).origin)
   if (!headers) return null
   const auth = await authFor(c.env)
@@ -99,8 +108,62 @@ async function accountSession(c) {
   if (!account?.user.emailVerified) return null
   const userId = 'auth_' + account.user.id
   await db(c).prepare('INSERT INTO users VALUES(?,?) ON CONFLICT(id) DO NOTHING').bind(userId, Date.now()).run()
-  return { id: userId, email: account.user.email }
+  return { id: userId, authUserId: account.user.id, email: account.user.email, name: account.user.name }
 }
+
+/** @param {any} c @param {{ status: number, body: unknown, token?: string }} res */
+const reply = (c, res) => {
+  if (res.token) c.header('set-auth-token', res.token)
+  return c.json(res.body, /** @type {import('hono/utils/http-status').ContentfulStatusCode} */ (res.status))
+}
+
+app.use('/v1/auth/firebase/*', async (c, next) => {
+  const limited = await limit(c, 'AUTH_LIMIT', clientAddress(c))
+  if (limited) return limited
+  if (!c.env.FIREBASE_WEB_API_KEY) return fail(c, 503, 'accounts_not_configured')
+  await next()
+})
+app.post('/v1/auth/firebase/sign-up', async c => {
+  const input = await json(c, z.object({
+    email: z.string().trim().email().max(254),
+    password: z.string().min(8).max(128),
+    name: z.string().trim().min(2).max(80),
+  }))
+  if (!input.success) {
+    const field = input.error.issues[0]?.path[0]
+    return fail(c, 400, field === 'password' ? 'PASSWORD_TOO_SHORT' : field === 'name' ? 'invalid_name' : 'invalid_email')
+  }
+  return reply(c, await firebaseSignUp(db(c), c.env, input.data))
+})
+app.post('/v1/auth/firebase/sign-in', async c => {
+  const input = await json(c, z.object({
+    email: z.string().trim().email().max(254),
+    password: z.string().min(1).max(128),
+  }))
+  if (!input.success) return fail(c, 400, 'INVALID_EMAIL_OR_PASSWORD')
+  return reply(c, await firebaseSignIn(db(c), c.env, input.data))
+})
+app.post('/v1/auth/firebase/resend-verification', async c => {
+  const input = await json(c, z.object({
+    email: z.string().trim().email().max(254),
+    password: z.string().min(1).max(128),
+  }))
+  if (!input.success) return fail(c, 400, 'INVALID_EMAIL_OR_PASSWORD')
+  return reply(c, await firebaseResendVerification(db(c), c.env, input.data))
+})
+app.post('/v1/auth/firebase/reset-password', async c => {
+  const input = await json(c, z.object({ email: z.string().trim().email().max(254) }))
+  if (!input.success) return fail(c, 400, 'invalid_email')
+  return reply(c, await firebaseResetPassword(db(c), c.env, input.data))
+})
+app.post('/v1/auth/firebase/sign-out', async c => reply(c, await firebaseSignOut(db(c), bearer(c))))
+app.post('/v1/auth/firebase/delete-user', async c => {
+  const account = await accountSession(c)
+  if (!account) return fail(c, 401, 'sign_in_required')
+  const input = await json(c, z.object({ password: z.string().min(8).max(128) }))
+  if (!input.success) return fail(c, 400, 'password_required')
+  return reply(c, await firebaseDeleteAccount(db(c), c.env, account, input.data.password))
+})
 app.on(['GET', 'POST'], '/api/auth/*', async c => {
   const limited = await limit(c, 'AUTH_LIMIT', clientAddress(c))
   if (limited) return limited
@@ -111,7 +174,14 @@ app.on(['GET', 'POST'], '/api/auth/*', async c => {
     if (!input.success) return fail(c, 400, 'password_required')
   }
   const auth = await authFor(c.env)
-  return auth ? auth.handler(c.req.raw) : fail(c, 503, 'accounts_not_configured')
+  if (!auth) return fail(c, 503, 'accounts_not_configured')
+  let request = c.req.raw
+  if (request.headers.has('Authorization') && request.headers.has('Cookie')) {
+    const headers = new Headers(request.headers)
+    headers.delete('Cookie')
+    request = new Request(request, { headers })
+  }
+  return auth.handler(request)
 })
 app.get('/account/reset', c => {
   c.header('Referrer-Policy', 'no-referrer')
@@ -124,10 +194,12 @@ app.get('/account/verified', c => {
   return c.html(verifiedPage)
 })
 app.get('/v1/capabilities', c => {
-  const { accounts, email, google } = authSettings(c.env)
+  const { accounts, email, firebaseEmail, google } = authSettings(c.env)
   return c.json({
-    accounts, emailAuth: email, googleAuth: google,
+    accounts, emailAuth: email, firebaseEmailAuth: firebaseEmail, googleAuth: google,
     push: c.env.ENABLE_PUSH === '1',
+    reservations: c.env.ALLOW_TEST_RESERVATIONS === '1',
+    images: true,
     merchantChallengeSiteKey: c.env.TURNSTILE_SECRET_KEY ? c.env.TURNSTILE_SITE_KEY ?? null : null,
   })
 })
@@ -139,7 +211,7 @@ app.get('/terms', c => {
 app.get('/health', c => c.json({ ok: true }))
 app.get('/operator', c => {
   c.header('Referrer-Policy', 'no-referrer')
-  c.header('Content-Security-Policy', "default-src 'none'; img-src data:; base-uri 'none'; frame-ancestors 'none'; connect-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'")
+  c.header('Content-Security-Policy', "default-src 'none'; img-src data: blob:; base-uri 'none'; frame-ancestors 'none'; connect-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'")
   return c.html(operatorPage)
 })
 
@@ -162,6 +234,15 @@ const nearbyDealsSchema = filtersSchema.omit({ locality: true }).extend({
   latitude: nearbySchema.shape.latitude,
   longitude: nearbySchema.shape.longitude,
   radius: nearbySchema.shape.radius,
+})
+
+app.get('/v1/deals/:id/related', async c => {
+  const capped = await limit(c, 'MERCHANT_LIMIT', `discover:${clientAddress(c)}`)
+  if (capped) return capped
+  const batchId = id.safeParse(c.req.param('id'))
+  if (!batchId.success) return fail(c, 404, 'deal_not_found')
+  const result = await recommendRelatedDeals(db(c), c.env, batchId.data)
+  return result ? c.json(result) : fail(c, 404, 'deal_not_found')
 })
 
 app.post('/v1/deals/nearby', async c => {
@@ -189,6 +270,15 @@ app.post('/v1/shops/nearby', async c => {
   const input = await json(c, nearbySchema)
   if (!input.success) return fail(c, 400, 'invalid_location')
   return c.json(await listNearbyShops(db(c), input.data))
+})
+
+app.get('/v1/shops/:id', async c => {
+  const capped = await limit(c, 'MERCHANT_LIMIT', `discover:${clientAddress(c)}`)
+  if (capped) return capped
+  const shopId = id.safeParse(c.req.param('id'))
+  if (!shopId.success) return fail(c, 404, 'shop_not_found')
+  const shop = await getShopSummary(db(c), shopId.data)
+  return shop ? c.json(shop) : fail(c, 404, 'shop_not_found')
 })
 
 app.post('/v1/sessions/guest', async c => {
@@ -321,13 +411,26 @@ app.patch('/v1/customer/preferences', async c => {
   return c.json({ pickupUpdates, dropAlerts })
 })
 app.get('/v1/customer/follows', async c => {
+  const now = Date.now()
   const { results } = await db(c).prepare(`
     SELECT f.shop_id AS shopId, s.name, s.locality, s.latitude, s.longitude,
-      f.radius_km AS radiusKm, f.created_at AS createdAt
+      f.radius_km AS radiusKm, f.created_at AS createdAt,
+      (SELECT a.address_json FROM merchant_applications a WHERE a.shop_id=s.id ORDER BY a.created_at, a.id LIMIT 1) AS addressJson,
+      (SELECT count(*) FROM batches b WHERE b.shop_id=s.id AND b.stock>0 AND b.suspended=0 AND b.moderation_status='approved' AND b.pickup_until>? AND b.price_paise<b.original_paise) AS dealCount
     FROM shop_follows f JOIN shops s ON s.id=f.shop_id
     WHERE f.user_id=? AND s.verified=1 ORDER BY f.created_at DESC LIMIT 50
-  `).bind(c.get('user')).all()
-  return c.json({ items: results })
+  `).bind(now, c.get('user')).all()
+  return c.json({
+    items: results.map(({ addressJson, ...item }) => {
+      const timings = parseShopTimings(addressJson)
+      return {
+        ...item,
+        address: formatShopAddress(addressJson),
+        openTime: timings.openTime,
+        closeTime: timings.closeTime,
+      }
+    }),
+  })
 })
 app.put('/v1/customer/follows/:shopId', async c => {
   const shopId = id.safeParse(c.req.param('shopId'))
@@ -403,7 +506,41 @@ app.get('/v1/customer/stats', async c => {
   })
 })
 
-app.get('/v1/customer/account', c => c.json({ email: c.get('account')?.email ?? null }))
+app.get('/v1/customer/account', async c => {
+  const account = c.get('account')
+  if (!account) return c.json({ email: null, name: null, phone: null, profileCompleted: false })
+  const profile = await db(c).prepare(
+    'SELECT full_name AS name, phone, terms_version AS termsVersion FROM account_profiles WHERE user_id=?'
+  ).bind(account.id).first()
+  return c.json({
+    email: account.email,
+    name: profile?.name ?? account.name ?? null,
+    phone: profile?.phone ?? null,
+    profileCompleted: Boolean(profile),
+  })
+})
+app.put('/v1/customer/profile', async c => {
+  const account = c.get('account')
+  if (!account) return fail(c, 401, 'sign_in_required')
+  const input = await json(c, z.object({
+    name: z.string().trim().min(2).max(80),
+    phone: z.string().transform(value => value.replace(/[\s().-]/g, '')).pipe(z.string().regex(/^\+?[0-9]{10,15}$/)),
+    termsVersion: z.literal(termsVersion),
+  }))
+  if (!input.success) {
+    const field = input.error.issues[0]?.path[0]
+    return fail(c, 400, field === 'phone' ? 'invalid_phone' : field === 'termsVersion' ? 'invalid_terms' : 'invalid_name')
+  }
+  const now = Date.now()
+  await db(c).batch([
+    db(c).prepare('UPDATE auth_user SET name=?, updated_at=? WHERE id=?').bind(input.data.name, now, account.authUserId),
+    db(c).prepare(`
+      INSERT INTO account_profiles(user_id,full_name,phone,terms_version,updated_at) VALUES(?,?,?,?,?)
+      ON CONFLICT(user_id) DO UPDATE SET full_name=excluded.full_name, phone=excluded.phone, terms_version=excluded.terms_version, updated_at=excluded.updated_at
+    `).bind(account.id, input.data.name, input.data.phone, input.data.termsVersion, now),
+  ])
+  return c.json({ email: account.email, name: input.data.name, phone: input.data.phone, profileCompleted: true })
+})
 app.delete('/v1/customer/account', async c => {
   const account = c.get('account')
   if (!account) return fail(c, 401, 'sign_in_required')
@@ -434,6 +571,8 @@ app.delete('/v1/customer/push-device', async c => {
   await db(c).prepare('DELETE FROM push_devices WHERE token=? AND user_id=?').bind(input.data.token, c.get('user')).run()
   return c.json({ removed: true })
 })
+const clockTimeSchema = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/)
+
 const addressSchema = z.object({
   shopNumber: z.string().trim().min(1).max(50),
   street: z.string().trim().min(2).max(120),
@@ -442,6 +581,21 @@ const addressSchema = z.object({
   state: z.enum(indiaStatesAndTerritories),
   district: z.string().trim().max(100).optional(),
   pin: z.string().transform(value => value.replace(/\s/g, '')).pipe(z.string().regex(/^[1-9][0-9]{5}$/)),
+  latitude: z.number().finite().min(6).max(38).optional(),
+  longitude: z.number().finite().min(68).max(98).optional(),
+  openTime: clockTimeSchema.optional(),
+  closeTime: clockTimeSchema.optional(),
+  showOnRadar: z.boolean().optional(),
+}).refine(v => (v.latitude === undefined) === (v.longitude === undefined), { message: 'invalid_coordinates' })
+  .refine(v => (v.openTime === undefined) === (v.closeTime === undefined), { message: 'invalid_shop_timings' })
+
+app.get('/v1/pincode/:pin', async c => {
+  const limited = await limit(c, 'MERCHANT_LIMIT', clientAddress(c))
+  if (limited) return limited
+  const rawPin = c.req.param('pin')?.trim()
+  if (!/^[1-9][0-9]{5}$/.test(rawPin || '')) return fail(c, 400, 'invalid_shop_pin')
+  const info = await lookupIndiaPin(rawPin, c.env)
+  return info ? c.json(info) : fail(c, 404, 'pincode_not_found')
 })
 
 app.post('/v1/customer/merchant-application', async c => {
@@ -474,33 +628,52 @@ app.post('/v1/customer/merchant-application', async c => {
   const id = crypto.randomUUID()
   const shop = crypto.randomUUID()
   const { name, phone, challenge, termsVersion: acceptedTerms, ...address } = input.data
-  const point = await locateShopAddress(address, c.env)
+  const point = await resolveShopLocation(address, c.env)
+  const storedAddress = point && address.latitude == null ? { ...address, latitude: point.latitude, longitude: point.longitude } : address
   const now = Date.now()
   await db(c).batch([
-    db(c).prepare('INSERT INTO shops VALUES(?,?,?,?,?,?)').bind(shop, name, address.area || address.city, point?.latitude ?? 0, point?.longitude ?? 0, point ? 1 : 0),
+    db(c).prepare('INSERT INTO shops VALUES(?,?,?,?,?,1)').bind(shop, name, address.area || address.city, point?.latitude ?? 0, point?.longitude ?? 0),
     db(c).prepare(`
       INSERT INTO merchant_applications(id,user_id,shop_id,email,phone,license_number,created_at,address_json,terms_version,status) VALUES(?,?,?,?,?,?,?,?,?,'approved')
-    `).bind(id, account.id, shop, account.email, phone, '', now, JSON.stringify(address), acceptedTerms),
+    `).bind(id, account.id, shop, account.email, phone, '', now, JSON.stringify(storedAddress), acceptedTerms),
     db(c).prepare('INSERT INTO merchant_billing_owners(shop_id,owner_id,created_at) VALUES(?,?,?)').bind(shop, account.id, now),
     db(c).prepare('INSERT INTO merchant_memberships(user_id,shop_id) VALUES(?,?)').bind(account.id, shop),
   ])
-  return c.json({ id, shopId: shop, status: 'approved', locationMatched: Boolean(point) }, 201)
+  return c.json({ id, shopId: shop, status: 'approved', locationMatched: Boolean(point), address: storedAddress }, 201)
 })
 app.get('/v1/customer/merchant-application', async c => {
   const { results } = await db(c).prepare(`
-    SELECT a.id,a.shop_id AS shopId,a.status,s.name,s.verified AS locationMatched FROM merchant_applications a
+    SELECT a.id,a.shop_id AS shopId,a.status,s.name,s.locality,
+      CASE WHEN s.latitude<>0 OR s.longitude<>0 THEN 1 ELSE 0 END AS locationMatched,
+      a.address_json AS addressJson,s.latitude,s.longitude
+    FROM merchant_applications a
     JOIN shops s ON s.id=a.shop_id WHERE a.user_id=? ORDER BY a.created_at DESC LIMIT 20
   `).bind(c.get('user')).all()
-  return c.json({ items: results })
+  return c.json({
+    items: results.map(({ addressJson, latitude, longitude, ...item }) => {
+      const address = addressJson ? safeJsonParse(addressJson) : null
+      return {
+        ...item,
+        address,
+        showOnRadar: address?.showOnRadar !== false,
+        ...(address?.openTime && address?.closeTime ? { openTime: address.openTime, closeTime: address.closeTime } : {}),
+        ...(Number.isFinite(latitude) && Number.isFinite(longitude) && (latitude !== 0 || longitude !== 0) ? { latitude, longitude } : {}),
+      }
+    }),
+  })
 })
 
 app.get('/v1/images/:batch/:image', async c => {
   const key = `batch/${c.req.param('batch')}/${c.req.param('image')}`
-  if (!c.env.IMAGES || !validImageKey(key)) return fail(c, 404, 'image_not_found')
-  const object = await c.env.IMAGES.get(key)
+  if (!validImageKey(key)) return fail(c, 404, 'image_not_found')
+  const visible = await db(c).prepare(`
+    SELECT b.id FROM batches b JOIN shops s ON s.id=b.shop_id
+    WHERE b.image_key=? AND b.moderation_status='approved' AND b.suspended=0 AND s.verified=1
+  `).bind(key).first()
+  if (!visible) return fail(c, 404, 'image_not_found')
+  const object = await readImage(c.env, key)
   if (!object) return fail(c, 404, 'image_not_found')
-  const contentType = key.endsWith('.png') ? 'image/png' : 'image/jpeg'
-  return c.body(object.body, 200, { 'Content-Type': contentType, 'Cache-Control': 'public,max-age=86400,immutable' })
+  return c.body(object.body, 200, { 'Content-Type': object.contentType, 'Cache-Control': 'public,max-age=86400,immutable' })
 })
 
 app.use('/v1/operator/*', async (c, next) => {
@@ -533,7 +706,7 @@ app.post('/v1/operator/merchant-applications/:id/review', async c => {
   if (input.data.decision === 'approved' && pending.addressJson && pending.latitude === 0 && pending.longitude === 0) {
     const parsedAddress = safeJsonParse(pending.addressJson)
     if (!parsedAddress) return fail(c, 422, 'shop_address_not_matched')
-    point = await locateShopAddress(parsedAddress, c.env)
+    point = await resolveShopLocation(parsedAddress, c.env)
     if (!point) return fail(c, 422, 'shop_address_not_matched')
   }
   const result = await db(c).batch([
@@ -553,12 +726,24 @@ app.post('/v1/operator/merchant-applications/:id/review', async c => {
 })
 app.get('/v1/operator/listing-review', async c => {
   const { results } = await db(c).prepare(`
-    SELECT b.id,b.shop_id AS shopId,p.name,p.brand,p.category,b.description,b.notes,s.name AS shop
+    SELECT b.id,b.shop_id AS shopId,p.name,p.brand,p.category,b.description,b.notes,b.image_key AS imageKey,s.name AS shop
     FROM batches b JOIN products p ON p.id=b.product_id JOIN shops s ON s.id=b.shop_id
     WHERE b.moderation_status='pending' AND b.suspended=0 AND b.pickup_until>?
     ORDER BY b.pickup_until,b.id LIMIT 50
   `).bind(Date.now()).all()
-  return c.json({ items: results })
+  return c.json({
+    items: results.map(({ imageKey, ...item }) => ({
+      ...item,
+      imagePath: imageKey && validImageKey(imageKey) ? `/v1/operator/images/${imageKey.slice(6)}` : null,
+    })),
+  })
+})
+app.get('/v1/operator/images/:batch/:image', async c => {
+  const key = `batch/${c.req.param('batch')}/${c.req.param('image')}`
+  if (!validImageKey(key)) return fail(c, 404, 'image_not_found')
+  const object = await readImage(c.env, key)
+  if (!object) return fail(c, 404, 'image_not_found')
+  return c.body(object.body, 200, { 'Content-Type': object.contentType, 'Cache-Control': 'private,no-store' })
 })
 app.post('/v1/operator/listing-review/:id', async c => {
   const batchId = id.safeParse(c.req.param('id'))
@@ -682,23 +867,77 @@ app.use('/v1/merchant/*', async (c, next) => {
 
 app.get('/v1/merchant/billing', async c => c.json(await billingOverview(db(c), c.get('shop'))))
 app.get('/v1/merchant/analytics', async c => c.json(await shopAnalytics(db(c), c.get('shop'))))
+app.get('/v1/merchant/pickups', async c => c.json(await merchantPickups(db(c), c.get('shop'), c.env.PICKUP_SECRET)))
 
+app.get('/v1/merchant/location', async c => {
+  const row = await db(c).prepare(`
+    SELECT s.id AS shopId, s.name, s.locality, s.latitude, s.longitude, a.address_json AS addressJson
+    FROM shops s
+    LEFT JOIN merchant_applications a ON a.id=(SELECT id FROM merchant_applications WHERE shop_id=s.id ORDER BY created_at,id LIMIT 1)
+    WHERE s.id=?
+  `).bind(c.get('shop')).first()
+  if (!row) return fail(c, 404, 'application_not_found')
+  const address = row.addressJson ? safeJsonParse(row.addressJson) : null
+  const hasCoords = Number.isFinite(row.latitude) && Number.isFinite(row.longitude) && (row.latitude !== 0 || row.longitude !== 0)
+  return c.json({
+    shopId: row.shopId,
+    name: row.name,
+    locality: row.locality,
+    locationMatched: hasCoords,
+    showOnRadar: address?.showOnRadar !== false,
+    address,
+    ...(address?.openTime && address?.closeTime ? { openTime: address.openTime, closeTime: address.closeTime } : {}),
+    ...(hasCoords ? { latitude: row.latitude, longitude: row.longitude } : {}),
+  })
+})
+app.patch('/v1/merchant/radar', async c => {
+  if (c.get('merchantAuthType') === 'key') return fail(c, 403, 'account_required')
+  const input = await json(c, z.object({ showOnRadar: z.boolean() }))
+  if (!input.success) return fail(c, 400, 'invalid_radar_setting')
+  const appRow = await db(c).prepare(
+    'SELECT id, address_json AS addressJson FROM merchant_applications WHERE shop_id=? ORDER BY created_at,id LIMIT 1'
+  ).bind(c.get('shop')).first()
+  if (!appRow) return fail(c, 404, 'application_not_found')
+  const existing = (appRow.addressJson && safeJsonParse(appRow.addressJson)) || {}
+  const updatedAddress = { ...existing, showOnRadar: input.data.showOnRadar }
+  await db(c).batch([
+    db(c).prepare('UPDATE merchant_applications SET address_json=? WHERE id=?')
+      .bind(JSON.stringify(updatedAddress), appRow.id),
+    db(c).prepare('INSERT INTO audit_logs(shop_id,entity_id,event,detail,created_at) VALUES(?,?,?,?,?)')
+      .bind(c.get('shop'), c.get('shop'), 'shop_radar_toggled', input.data.showOnRadar ? 'visible' : 'hidden', Date.now()),
+  ])
+  return c.json({ showOnRadar: input.data.showOnRadar })
+})
+app.patch('/v1/merchant/timings', async c => {
+  if (c.get('merchantAuthType') === 'key') return fail(c, 403, 'account_required')
+  const input = await json(c, z.object({ openTime: clockTimeSchema, closeTime: clockTimeSchema }))
+  if (!input.success) return fail(c, 400, 'invalid_shop_timings')
+  const appRow = await db(c).prepare(
+    'SELECT id, address_json AS addressJson FROM merchant_applications WHERE shop_id=? ORDER BY created_at,id LIMIT 1'
+  ).bind(c.get('shop')).first()
+  if (!appRow) return fail(c, 404, 'application_not_found')
+  const existing = (appRow.addressJson && safeJsonParse(appRow.addressJson)) || {}
+  const updatedAddress = { ...existing, openTime: input.data.openTime, closeTime: input.data.closeTime }
+  await db(c).prepare('UPDATE merchant_applications SET address_json=? WHERE id=?')
+    .bind(JSON.stringify(updatedAddress), appRow.id).run()
+  return c.json({ openTime: input.data.openTime, closeTime: input.data.closeTime })
+})
 app.post('/v1/merchant/location', async c => {
   const capped = await limit(c, 'SIGNUP_LIMIT', `geo:${c.get('shop')}`)
   if (capped) return capped
   const row = await db(c).prepare(`
-    SELECT s.verified, a.address_json AS addressJson FROM shops s
+    SELECT s.verified, s.latitude, s.longitude, a.address_json AS addressJson FROM shops s
     LEFT JOIN merchant_applications a ON a.id=(SELECT id FROM merchant_applications WHERE shop_id=s.id ORDER BY created_at,id LIMIT 1)
     WHERE s.id=?
   `).bind(c.get('shop')).first()
-  if (row?.verified) return c.json({ locationMatched: true })
+  if (row && (row.latitude !== 0 || row.longitude !== 0)) return c.json({ locationMatched: true })
   const parsedAddress = row?.addressJson && safeJsonParse(row.addressJson)
   if (!parsedAddress) return fail(c, 422, 'shop_address_not_matched')
-  const point = await locateShopAddress(parsedAddress, c.env)
+  const point = await resolveShopLocation(parsedAddress, c.env)
   if (!point) return fail(c, 422, 'shop_address_not_matched')
-  await db(c).prepare('UPDATE shops SET latitude=?,longitude=?,verified=1 WHERE id=? AND verified=0')
+  await db(c).prepare('UPDATE shops SET latitude=?,longitude=? WHERE id=? AND verified=1')
     .bind(point.latitude, point.longitude, c.get('shop')).run()
-  return c.json({ locationMatched: true })
+  return c.json({ locationMatched: true, latitude: point.latitude, longitude: point.longitude })
 })
 app.patch('/v1/merchant/location', async c => {
   if (c.get('merchantAuthType') === 'key') return fail(c, 403, 'account_required')
@@ -710,24 +949,38 @@ app.patch('/v1/merchant/location', async c => {
     return fail(c, 400, 'invalid_shop_district')
   }
   const appRow = await db(c).prepare(
-    'SELECT a.id, s.verified FROM merchant_applications a JOIN shops s ON s.id=a.shop_id WHERE a.shop_id=? ORDER BY a.created_at,a.id LIMIT 1'
+    'SELECT a.id, s.verified, s.latitude, s.longitude FROM merchant_applications a JOIN shops s ON s.id=a.shop_id WHERE a.shop_id=? ORDER BY a.created_at,a.id LIMIT 1'
   ).bind(c.get('shop')).first()
   if (!appRow) return fail(c, 404, 'application_not_found')
   const address = input.data
-  const point = await locateShopAddress(address, c.env)
-  if (!point && appRow.verified) return fail(c, 422, 'shop_address_not_matched')
+  const point = await resolveShopLocation(address, c.env)
+  const hadCoords = appRow.latitude !== 0 || appRow.longitude !== 0
+  if (!point && hadCoords) return fail(c, 422, 'shop_address_not_matched')
+  const existingApp = await db(c).prepare('SELECT address_json AS addressJson FROM merchant_applications WHERE id=?').bind(appRow.id).first()
+  const prevAddr = (existingApp?.addressJson && safeJsonParse(existingApp.addressJson)) || {}
+  const baseAddress = {
+    ...(prevAddr.openTime && prevAddr.closeTime ? { openTime: prevAddr.openTime, closeTime: prevAddr.closeTime } : {}),
+    ...(typeof prevAddr.showOnRadar === 'boolean' ? { showOnRadar: prevAddr.showOnRadar } : {}),
+    ...address,
+  }
+  const storedAddress = point && address.latitude == null ? { ...baseAddress, latitude: point.latitude, longitude: point.longitude } : baseAddress
   const newLocality = address.area || address.city
   const now = Date.now()
   await db(c).batch([
-    db(c).prepare('UPDATE merchant_applications SET address_json=? WHERE id=?').bind(JSON.stringify(address), appRow.id),
-    db(c).prepare('UPDATE shops SET locality=?, latitude=?, longitude=?, verified=? WHERE id=?')
-      .bind(newLocality, point?.latitude ?? 0, point?.longitude ?? 0, point ? 1 : 0, c.get('shop')),
+    db(c).prepare('UPDATE merchant_applications SET address_json=? WHERE id=?').bind(JSON.stringify(storedAddress), appRow.id),
+    db(c).prepare('UPDATE shops SET locality=?, latitude=?, longitude=? WHERE id=?')
+      .bind(newLocality, point?.latitude ?? 0, point?.longitude ?? 0, c.get('shop')),
     db(c).prepare('UPDATE batch_search SET locality=? WHERE batch_id IN (SELECT id FROM batches WHERE shop_id=?)')
       .bind(newLocality, c.get('shop')),
     db(c).prepare('INSERT INTO audit_logs(shop_id,entity_id,event,detail,created_at) VALUES(?,?,?,?,?)')
       .bind(c.get('shop'), c.get('shop'), 'shop_location_updated', newLocality, now),
   ])
-  return c.json({ locationMatched: Boolean(point) })
+  return c.json({
+    locationMatched: Boolean(point),
+    showOnRadar: storedAddress?.showOnRadar !== false,
+    address: storedAddress,
+    ...(point ? { latitude: point.latitude, longitude: point.longitude } : {}),
+  })
 })
 
 app.get('/v1/merchant/batches', async c => {
@@ -739,7 +992,7 @@ app.get('/v1/merchant/batches', async c => {
       ? ' AND (b.suspended=1 OR b.pickup_until<=? OR b.moderation_status=\'rejected\')'
       : ''
   const sql = `
-    SELECT b.id, p.name, p.brand, p.category, b.stock, b.price_paise AS pricePaise, b.original_paise AS originalPaise,
+    SELECT b.id, p.name, p.brand, p.category, p.art, b.image_key AS imageKey, b.stock, b.price_paise AS pricePaise, b.original_paise AS originalPaise,
       b.date_type AS dateType, b.date_at AS dateAt, b.pickup_from AS pickupFrom, b.pickup_until AS pickupUntil,
       b.suspended, b.moderation_status AS moderationStatus, b.description, b.notes,
       b.show_contact AS showContact, b.listing_kind AS listingKind, b.dietary_tags AS dietaryTags
@@ -751,8 +1004,9 @@ app.get('/v1/merchant/batches', async c => {
   const bindings = extra ? [c.get('shop'), now, now] : [c.get('shop'), now]
   const { results } = await db(c).prepare(sql).bind(...bindings).all()
   return c.json({
-    items: results.map(({ dietaryTags, ...item }) => ({
+    items: results.map(({ imageKey, dietaryTags, ...item }) => ({
       ...item,
+      imagePath: picturePath(imageKey),
       dietary: (() => { const parsed = safeJsonParse(dietaryTags); return Array.isArray(parsed) ? parsed : [] })(),
     })),
   })
@@ -778,9 +1032,16 @@ app.post('/v1/merchant/batches', async c => {
   if (100 * (validated.data.originalPaise - validated.data.pricePaise) < 15 * validated.data.originalPaise) {
     return fail(c, 422, 'discount_too_low')
   }
-  if (prohibitedListing(validated.data)) return fail(c, 422, 'prohibited_listing')
+  const safety = inspectListingSafety(validated.data)
+  if (safety.flagged) {
+    await db(c).prepare('INSERT INTO audit_logs(shop_id,entity_id,event,detail,created_at) VALUES(?,?,?,?,?)')
+      .bind(shop.id, shop.id, 'system_review_flagged', safety.reason ?? 'prohibited', Date.now()).run().catch(() => {})
+    return c.json({ error: 'prohibited_listing', category: safety.reason }, 422)
+  }
   try {
-    return c.json(await createBatch(db(c), shop, validated.data), 201)
+    const created = await createBatch(db(c), shop, validated.data)
+    try { c.executionCtx?.waitUntil(sendPendingDropAlerts(c.env)) } catch {}
+    return c.json(created, 201)
   } catch (error) {
     if (String(error).includes('listing_plan_required')) return fail(c, 402, 'listing_plan_required')
     throw error
@@ -804,20 +1065,33 @@ app.post('/v1/merchant/batches/:id/sold-out', async c => {
 app.patch('/v1/merchant/batches/:id', async c => {
   const batchId = id.safeParse(c.req.param('id'))
   if (!batchId.success) return fail(c, 404, 'batch_not_found')
-  const input = await json(c, z.object({ delta: z.number().int().min(-999).max(999) }))
+  const input = await json(c, z.object({
+    delta: z.number().int().min(-999).max(999).optional(),
+    stock: z.number().int().min(0).max(9999).optional(),
+    pricePaise: z.number().int().min(1).max(1_000_000).optional(),
+    pickupUntil: z.number().int().positive().optional(),
+    dateAt: z.number().int().positive().optional(),
+  }).refine(data => data.delta !== undefined || data.stock !== undefined || data.pricePaise !== undefined || data.pickupUntil !== undefined || data.dateAt !== undefined))
   if (!input.success) return fail(c, 400, 'invalid_stock_change')
-  const { delta } = input.data
-  const row = await db(c).prepare(`
-    UPDATE batches SET stock=stock+?
-    WHERE id=? AND shop_id=? AND suspended=0 AND moderation_status<>'rejected'
-      AND pickup_until>? AND stock+?>=0 AND stock+?<=9999
-      AND EXISTS (SELECT 1 FROM shops s WHERE s.id=batches.shop_id AND s.verified=1)
-    RETURNING id,stock
-  `).bind(delta, batchId.data, c.get('shop'), Date.now(), delta, delta).first()
-  return row ? c.json(row) : fail(c, 409, 'batch_unavailable')
+  const result = await updateBatch(db(c), c.get('shop'), batchId.data, input.data)
+  return c.json(result.body, /** @type {import('hono/utils/http-status').ContentfulStatusCode} */ (result.status))
 })
 
-app.put('/v1/merchant/batches/:id/image', c => fail(c, 403, 'listing_images_unavailable'))
+app.put('/v1/merchant/batches/:id/image', async c => {
+  const batchId = id.safeParse(c.req.param('id'))
+  if (!batchId.success) return fail(c, 404, 'batch_not_found')
+  const now = Date.now()
+  const target = await db(c).prepare(`
+    SELECT b.id FROM batches b JOIN shops s ON s.id=b.shop_id
+    WHERE b.id=? AND b.shop_id=? AND b.suspended=0 AND b.moderation_status<>'rejected' AND b.pickup_until>? AND s.verified=1
+  `).bind(batchId.data, c.get('shop'), now).first()
+  if (!target) return fail(c, 409, 'batch_unavailable')
+  const key = await uploadImage(c.env, c.req.raw, target.id, now)
+  if (!key) return fail(c, 400, 'invalid_image')
+  await db(c).prepare("UPDATE batches SET image_key=?, moderation_status='approved' WHERE id=? AND shop_id=?")
+    .bind(key, target.id, c.get('shop')).run()
+  return c.json({ id: target.id, imageKey: key, moderationStatus: 'approved' })
+})
 
 app.post('/v1/merchant/pickups/redeem', async c => {
   const request = await json(c, z.object({ code: z.union([hex, shortCode]) }))
@@ -839,7 +1113,16 @@ app.post('/v1/merchant/pickups/redeem', async c => {
         AND (b.suspended=1 OR b.pickup_until<=? OR s.verified<>1))
     RETURNING id,status
   `).bind(hashed, c.get('shop'), now, now).first()
-  return row ? c.json(row) : fail(c, 409, 'pickup_unavailable')
+  if (!row) return fail(c, 409, 'pickup_unavailable')
+  const { results: items } = await db(c).prepare(`
+    SELECT i.batch_id AS batchId, p.name, i.quantity, b.stock AS remainingStock
+    FROM order_items i
+    JOIN batches b ON b.id=i.batch_id
+    JOIN products p ON p.id=b.product_id
+    WHERE i.order_id=?
+    ORDER BY i.batch_id
+  `).bind(row.id).all()
+  return c.json({ ...row, items })
 })
 
 export { app }
@@ -849,6 +1132,7 @@ export default {
     const now = Date.now()
     context.waitUntil(
       expireOrders(env.DB, now)
+        .then(() => env.DB.prepare('DELETE FROM account_sessions WHERE expires_at<=?').bind(now).run())
         .then(() => enqueueExpiryReminders(env.DB, now))
         .then(() => Promise.all([sendPendingPush(env, now), sendPendingDropAlerts(env, now)])),
     )

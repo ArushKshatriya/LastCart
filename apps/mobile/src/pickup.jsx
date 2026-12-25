@@ -1,49 +1,74 @@
-import { ratingTagLabels, ratingTags } from '@lastcart/shared'
+import { ratingTags } from '@lastcart/shared'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useRouter } from 'expo-router'
-import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native'
+import { ScrollView, StyleSheet, TextInput, View } from 'react-native'
 import QRCode from 'react-native-qrcode-svg'
 import { SvgXml } from 'react-native-svg'
-import { cancelOrder, connected, pickupNotifications, pickupPreferences, rateOrder, reportListing, reservations, updatePickupPreferences } from './api'
+import { cancelOrder, connected, pickupNotifications, pickupPreferences, rateOrder, reportListing, reservation, reservations, updatePickupPreferences } from './api'
 import { money } from './demo'
-import { useT } from './i18n'
-import { illustrations } from './illustrations'
-import { Button, DirectionsButton, Label, pickupWindowLabel, Sheet } from './ui'
-import { accentFill, onAccent, themedStyles, useTheme } from './theme'
+import { intlLocale, tPickupEvent, tRatingTag, tReportReason, translate, useT } from './i18n'
+import { productIllustration } from './illustrations'
+import { AnimatedPress, Button, ContactShop, DirectionsButton, Label, pickupWindowLabel, Sheet, ShopStatusLine } from './ui'
+import { accentFill, coralFill, onAccent, purpleFill, themedStyles, useTheme } from './theme'
 
-const deadline = time => new Intl.DateTimeFormat('en-IN', {
-  timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short',
-}).format(new Date(time))
+function deadline(time, lang = 'en') {
+  try {
+    return new Intl.DateTimeFormat(intlLocale(lang), {
+      timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short',
+    }).format(new Date(time))
+  } catch {
+    return new Intl.DateTimeFormat('en-IN', {
+      timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short',
+    }).format(new Date(time))
+  }
+}
 
 function statusTone(status, color) {
   if (status === 'collected' || status === 'reserved') return color.acid
-  if (status === 'cancelled' || status === 'expired') return color.orange
+  if (status === 'cancelled' || status === 'expired') return color.coral
   return color.muted
 }
 
-function statusLabel(status) {
-  if (status === 'reserved') return 'ACTIVE PICKUP'
-  if (status === 'collected') return 'COLLECTED'
-  if (status === 'cancelled') return 'CANCELLED'
-  if (status === 'expired') return 'EXPIRED'
+function statusLabel(status, t) {
+  if (status === 'reserved') return t('statusReserved')
+  if (status === 'collected') return t('statusCollected')
+  if (status === 'cancelled') return t('statusCancelled')
+  if (status === 'expired') return t('statusExpired')
   return String(status || '').toUpperCase()
 }
 
-export function OrderSheet({ order, close, backLabel }) {
+export function OrderSheet({ order: initialOrder, close, backLabel = undefined }) {
   const color = useTheme()
   const styles = getStyles(color)
-  const { t } = useT()
+  const { t, lang } = useT()
   const client = useQueryClient()
+  const liveOrder = useQuery({
+    queryKey: ['reservation', initialOrder?.id],
+    queryFn: () => reservation(initialOrder.id),
+    initialData: initialOrder,
+    enabled: connected && Boolean(initialOrder?.id) && initialOrder.status === 'reserved',
+    refetchInterval: query => (query.state.data?.status === 'reserved' ? 4_000 : false),
+  })
+  const order = liveOrder.data ?? initialOrder
+  const prevStatusRef = useRef(initialOrder?.status)
+  useEffect(() => {
+    if (prevStatusRef.current === 'reserved' && order?.status && order.status !== 'reserved') {
+      for (const key of ['reservations', 'customer-stats', 'deals', 'saved-deals', 'deal', 'related-deals', 'nearby-shops', 'shop-summary', 'followed-shops', 'merchant-stock', 'merchant-pickups', 'merchant-analytics']) {
+        void client.invalidateQueries({ queryKey: [key] })
+      }
+    }
+    prevStatusRef.current = order?.status
+  }, [order?.status, client])
   const [thumb, setThumb] = useState(null)
   const [selectedTags, setSelectedTags] = useState([])
   const [savedRating, setSavedRating] = useState(order.rating ?? null)
   const cancel = useMutation({
     mutationFn: () => cancelOrder(order.id),
     onSuccess: () => {
-      void client.invalidateQueries({ queryKey: ['reservations'] })
-      void client.invalidateQueries({ queryKey: ['customer-stats'] })
-      void client.invalidateQueries({ queryKey: ['deals'] })
+      for (const key of ['reservations', 'customer-stats', 'deals', 'saved-deals', 'deal', 'related-deals', 'nearby-shops', 'shop-summary', 'followed-shops', 'merchant-stock', 'merchant-pickups', 'merchant-analytics']) {
+        void client.invalidateQueries({ queryKey: [key] })
+      }
       close()
     },
   })
@@ -63,29 +88,30 @@ export function OrderSheet({ order, close, backLabel }) {
     setSelectedTags(current => current.includes(id) ? current.filter(item => item !== id) : [...current, id])
   }
   return (
-    <Sheet title="YOUR PICKUP" close={close} backLabel={backLabel}>
+    <Sheet fullScreen title={t('yourPickupTitle')} close={close} backLabel={backLabel}>
       <View style={styles.sheetTop}>
-        <View style={[styles.statusBadge, { borderColor: statusTone(order.status, color) }]}>
-          <Label size={10} bold tone={statusTone(order.status, color)}>{statusLabel(order.status)}</Label>
+        <View style={styles.statusBadge}>
+          <Label size={10} bold tone={statusTone(order.status, color)}>{statusLabel(order.status, t)}</Label>
         </View>
-        {order.createdAt ? <Label size={11} tone={color.muted}>{deadline(order.createdAt)} IST</Label> : null}
+        {order.createdAt ? <Label size={11} tone={color.muted}>{deadline(order.createdAt, lang)} IST</Label> : null}
       </View>
       {order.shopName && (
         <View style={styles.shopHeader}>
           <Label bold size={16}>{order.shopName}</Label>
           {order.shopLocality ? <Label size={12} tone={color.muted}>{order.shopLocality}</Label> : null}
+          <ShopStatusLine openTime={order.shopOpenTime} closeTime={order.shopCloseTime} detailed />
         </View>
       )}
       <View style={styles.itemList}>
         {order.items.map(item => (
           <View key={item.batchId} style={styles.itemRow}>
             <View style={styles.thumb}>
-              <SvgXml xml={illustrations[item.art] ?? illustrations.bag} width={30} height={30} />
+              <SvgXml xml={productIllustration(item)} width={30} height={30} />
             </View>
             <View style={styles.itemBody}>
               <Label bold numberOfLines={1}>{item.quantity} × {item.name}</Label>
-              {item.listingKind === 'surprise_bag' && <Label size={10} bold tone={color.acid}>SURPRISE BAG</Label>}
-              {pickupWindowLabel(item) && <Label size={11} tone={color.muted}>{pickupWindowLabel(item)}</Label>}
+              {item.listingKind === 'surprise_bag' && <Label size={10} bold tone={color.acid}>{t('surpriseBagUpper')}</Label>}
+              {pickupWindowLabel(item, lang) && <Label size={11} tone={color.muted}>{pickupWindowLabel(item, lang)}</Label>}
             </View>
             <Label bold>{money(item.pricePaise * item.quantity)}</Label>
           </View>
@@ -99,17 +125,19 @@ export function OrderSheet({ order, close, backLabel }) {
           </View>
         )}
       </View>
-      {order.shopLatitude != null && order.shopLongitude != null && (
-        <DirectionsButton latitude={order.shopLatitude} longitude={order.shopLongitude} label={t('directions')} />
+      {(order.shopAddress || (order.shopLatitude != null && order.shopLongitude != null)) && (
+        <DirectionsButton latitude={order.shopLatitude} longitude={order.shopLongitude} address={order.shopAddress} label={t('directions')} />
       )}
+      {order.shopAddress ? <Label size={12} tone={color.muted}>{order.shopAddress}</Label> : null}
+      <ContactShop phone={order.shopPhone} />
       {order.status === 'collected' && (
         rating ? (
           <View style={{ gap: 6, paddingTop: 6 }}>
             <Label bold tone={color.acid}>
-              Your rating: {rating.thumb === 'up' ? '👍 Positive' : '👎 Negative'}
+              {rating.thumb === 'up' ? t('yourRatingPositive') : t('yourRatingNegative')}
             </Label>
             {rating.tags?.length ? (
-              <Label size={12} tone={color.muted}>{rating.tags.map(tag => ratingTagLabels[tag] ?? tag).join(' · ')}</Label>
+              <Label size={12} tone={color.muted}>{rating.tags.map(tag => tRatingTag(lang, tag)).join(' · ')}</Label>
             ) : null}
           </View>
         ) : (
@@ -117,45 +145,55 @@ export function OrderSheet({ order, close, backLabel }) {
             <Label display size={24}>{t('howWasIt')}</Label>
             <View style={{ flexDirection: 'row', gap: 8 }}>
               <View style={{ flex: 1 }}>
-                <Button selected={thumb === 'up'} disabled={rate.isPending} onPress={() => setThumb('up')}>👍 Good</Button>
+                <Button selected={thumb === 'up'} disabled={rate.isPending} onPress={() => setThumb('up')}>{t('goodThumb')}</Button>
               </View>
               <View style={{ flex: 1 }}>
-                <Button selected={thumb === 'down'} disabled={rate.isPending} onPress={() => setThumb('down')}>👎 Bad</Button>
+                <Button selected={thumb === 'down'} disabled={rate.isPending} onPress={() => setThumb('down')}>{t('badThumb')}</Button>
               </View>
             </View>
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
               {ratingTags.map(tag => (
                 <Button key={tag.id} selected={selectedTags.includes(tag.id)} disabled={rate.isPending}
-                  onPress={() => toggleTag(tag.id)}>{tag.label}</Button>
+                  onPress={() => toggleTag(tag.id)}>{tRatingTag(lang, tag.id)}</Button>
               ))}
             </View>
-            {rate.isError && <Label tone={color.orange}>Could not submit rating. Try again.</Label>}
+            {rate.isError && <Label tone={color.orange}>{t('ratingSubmitFailed')}</Label>}
             <Button primary disabled={!thumb || rate.isPending} onPress={() => rate.mutate()}>
-              {rate.isPending ? 'SAVING…' : t('submitRating')}
+              {rate.isPending ? t('savingLabel') : t('submitRating')}
             </Button>
           </View>
         )
       )}
       {order.pickupCode && <>
-        <Label>Collect by {deadline(order.expiresAt)} IST</Label>
-        <View accessible accessibilityLabel="Pickup QR code" style={{ backgroundColor: 'white', alignSelf: 'center', padding: 12 }}>
-          <QRCode value={order.pickupCode} size={160} />
+        <View style={{ padding: 18, borderRadius: 20, backgroundColor: color.surface, alignItems: 'center', gap: 12 }}>
+          <Label bold size={11} tone={color.purple}>{t('qrBigTitle')}</Label>
+          <View accessible accessibilityLabel="Pickup QR code" style={{ backgroundColor: 'white', borderRadius: 18, padding: 18 }}>
+            <QRCode value={order.pickupCode} size={220} />
+          </View>
+          {order.pickupShortCode && (
+            <View style={{ alignItems: 'center', gap: 2 }}>
+              <Label bold size={10} tone={color.muted}>{t('pickupShortCodeLabel')}</Label>
+              <Label display size={42} tone={color.acid} selectable style={{ textAlign: 'center', letterSpacing: 6 }}>
+                {order.pickupShortCode}
+              </Label>
+            </View>
+          )}
+          <View style={{ paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999, backgroundColor: color.coralSurface }}>
+            <Label bold size={12} tone={color.coral}>{t('collectBy')} {deadline(order.expiresAt, lang)} IST</Label>
+          </View>
+          <Label size={11} tone={color.muted} selectable style={{ textAlign: 'center' }}>{order.pickupCode}</Label>
         </View>
-        {order.pickupShortCode && <Label display size={36} tone={color.acid} selectable style={{ textAlign: 'center', letterSpacing: 6 }}>
-          {order.pickupShortCode}
-        </Label>}
-        <Label size={11} tone={color.muted} selectable style={{ textAlign: 'center' }}>{order.pickupCode}</Label>
         {!cancelUnavailable && (
-          <Button disabled={cancel.isPending} onPress={() => cancel.mutate()}>{cancel.isPending ? 'CANCELLING…' : 'CANCEL RESERVATION'}</Button>
+          <Button disabled={cancel.isPending} onPress={() => cancel.mutate()}>{cancel.isPending ? t('cancelling') : t('cancelReservation')}</Button>
         )}
         {cancelFailed && <Label tone={color.orange}>
-          {cancelUnavailable ? 'This reservation can no longer be cancelled. Refresh your pickup history.' : 'Could not cancel this reservation. Refresh your pickups and try again.'}
+          {cancelUnavailable ? t('cancelUnavailableMsg') : t('cancelFailedMsg')}
         </Label>}
         {cancelFailed && <Button onPress={() => {
           void client.invalidateQueries({ queryKey: ['reservations'] })
           void client.invalidateQueries({ queryKey: ['customer-stats'] })
           close()
-        }}>REFRESH PICKUPS</Button>}
+        }}>{t('refreshPickupsBtn')}</Button>}
       </>}
     </Sheet>
   )
@@ -164,7 +202,7 @@ export function OrderSheet({ order, close, backLabel }) {
 function OrderCard({ order, onOrder, compact = false }) {
   const color = useTheme()
   const styles = getStyles(color)
-  const { t } = useT()
+  const { t, lang } = useT()
   const previewItems = compact ? order.items.slice(0, 1) : order.items.slice(0, 2)
   const hiddenCount = Math.max(0, order.items.length - previewItems.length)
   const tone = statusTone(order.status, color)
@@ -172,16 +210,16 @@ function OrderCard({ order, onOrder, compact = false }) {
     ? t('showQr')
     : (order.status === 'collected' && !order.rating ? t('ratePickup') : `${t('showQr')}`)
   return (
-    <Pressable accessibilityRole="button" onPress={() => onOrder(order)} style={styles.card}>
+    <AnimatedPress pressScale={0.98} accessibilityRole="button" onPress={() => onOrder(order)} style={styles.card}>
       <View style={styles.cardTop}>
-        <View style={[styles.statusBadge, { borderColor: tone }]}>
-          <Label size={10} bold tone={tone}>{statusLabel(order.status)}</Label>
+        <View style={styles.statusBadge}>
+          <Label size={10} bold tone={tone}>{statusLabel(order.status, t)}</Label>
         </View>
-        <Label size={11} tone={color.muted}>{deadline(order.createdAt || order.expiresAt)} IST</Label>
+        <Label size={11} tone={color.muted}>{deadline(order.createdAt || order.expiresAt, lang)} IST</Label>
       </View>
       <View style={styles.cardShopRow}>
         <View style={{ flex: 1, minWidth: 0 }}>
-          <Label bold size={15} numberOfLines={1}>{order.shopName || order.items[0]?.name || 'Pickup'}</Label>
+          <Label bold size={15} numberOfLines={1}>{order.shopName || order.items[0]?.name || t('pickupFallback')}</Label>
           {order.shopLocality ? <Label size={11} tone={color.muted} numberOfLines={1}>{order.shopLocality}</Label> : null}
         </View>
         <View style={styles.cardTotalCol}>
@@ -195,16 +233,16 @@ function OrderCard({ order, onOrder, compact = false }) {
         {previewItems.map(item => (
           <View key={item.batchId} style={styles.itemRow}>
             <View style={styles.thumb}>
-              <SvgXml xml={illustrations[item.art] ?? illustrations.bag} width={24} height={24} />
+              <SvgXml xml={productIllustration(item)} width={24} height={24} />
             </View>
             <View style={styles.itemBody}>
               <Label size={13} numberOfLines={1}>{item.quantity} × {item.name}</Label>
-              {!compact && pickupWindowLabel(item) ? <Label size={11} tone={color.muted}>{pickupWindowLabel(item)}</Label> : null}
+              {!compact && pickupWindowLabel(item, lang) ? <Label size={11} tone={color.muted}>{pickupWindowLabel(item, lang)}</Label> : null}
             </View>
             <Label size={12} tone={color.muted}>{money(item.pricePaise * item.quantity)}</Label>
           </View>
         ))}
-        {hiddenCount > 0 && <Label size={11} tone={color.muted}>+{hiddenCount} more {hiddenCount === 1 ? 'item' : 'items'}</Label>}
+        {hiddenCount > 0 && <Label size={11} tone={color.muted}>{translate(lang, hiddenCount === 1 ? 'moreItemOne' : 'moreItemMany', { count: hiddenCount })}</Label>}
       </View>
       {order.status === 'reserved' && order.pickupShortCode ? (
         <View style={styles.codeStrip}>
@@ -226,7 +264,7 @@ function OrderCard({ order, onOrder, compact = false }) {
           </View>
         )}
       </View>
-    </Pressable>
+    </AnimatedPress>
   )
 }
 
@@ -257,11 +295,12 @@ export function PickupHistory({ onOrder, Action = Button, tone = undefined }) {
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterTabs}>
         {tabs.map(tab => {
           const active = filter === tab.id
+          const activeBg = tab.id === 'collected' ? purpleFill : tab.id === 'past' ? coralFill : accentFill
           return (
-            <Pressable key={tab.id} accessibilityRole="tab" accessibilityState={{ selected: active }}
-              onPress={() => setFilter(tab.id)} style={[styles.filterTab, active && styles.filterTabActive]}>
+            <AnimatedPress key={tab.id} pressScale={0.93} accessibilityRole="tab" accessibilityState={{ selected: active }}
+              onPress={() => setFilter(tab.id)} style={[styles.filterTab, active && { backgroundColor: activeBg }]}>
               <Label size={12} bold tone={active ? onAccent : color.text}>{tab.label}{tab.count ? ` (${tab.count})` : ''}</Label>
-            </Pressable>
+            </AnimatedPress>
           )
         })}
       </ScrollView>
@@ -292,6 +331,7 @@ export function RecentOrdersPreview({ onOrder, onViewAll }) {
 
 export function PickupUpdates({ Action = Button } = {}) {
   const color = useTheme()
+  const { t, lang } = useT()
   const client = useQueryClient()
   const preferences = useQuery({ queryKey: ['pickup-preferences'], queryFn: pickupPreferences, enabled: connected })
   const notifications = useQuery({ queryKey: ['pickup-notifications'], queryFn: pickupNotifications, enabled: connected })
@@ -302,15 +342,15 @@ export function PickupUpdates({ Action = Button } = {}) {
   if (!connected || !preferences.data) return null
   return <>
     <Action disabled={change.isPending} onPress={() => change.mutate({ pickupUpdates: !preferences.data.pickupUpdates })}>
-      {preferences.data.pickupUpdates ? 'TURN OFF PICKUP UPDATES' : 'TURN ON PICKUP UPDATES'}
+      {preferences.data.pickupUpdates ? t('turnOffPickupUpdates') : t('turnOnPickupUpdates')}
     </Action>
     <Action disabled={change.isPending} onPress={() => change.mutate({ dropAlerts: !(preferences.data.dropAlerts ?? true) })}>
-      {preferences.data.dropAlerts !== false ? 'TURN OFF FOLLOWED SHOP ALERTS' : 'TURN ON FOLLOWED SHOP ALERTS'}
+      {preferences.data.dropAlerts !== false ? t('turnOffDropAlerts') : t('turnOnDropAlerts')}
     </Action>
-    {change.isError && <Label tone={color.orange}>Could not save your preference.</Label>}
+    {change.isError && <Label tone={color.orange}>{t('prefSaveFailed')}</Label>}
     {notifications.data?.items.slice(0, 3).map(item => (
       <Label key={item.orderId + item.event} tone={color.muted}>
-        {item.event.replace(/_/g, ' ').toUpperCase()} · {deadline(item.createdAt)}
+        {tPickupEvent(lang, item.event)} · {deadline(item.createdAt, lang)}
       </Label>
     ))}
   </>
@@ -327,12 +367,13 @@ const reportReasons = [
   ['other', 'Other'],
 ]
 
-export function ReportListing({ batchId, close }) {
+export function ReportListing({ batchId, close, initialReason = '', initialTarget = 'item' }) {
   const color = useTheme()
   const router = useRouter()
   const client = useQueryClient()
-  const [target, setTarget] = useState('item')
-  const [reason, setReason] = useState('')
+  const { lang, t } = useT()
+  const target = initialTarget === 'shopkeeper' ? 'shopkeeper' : 'item'
+  const [reason, setReason] = useState(initialReason || '')
   const [details, setDetails] = useState('')
   const needsComment = reason === 'listing_inaccurate' || reason === 'other'
   const report = useMutation({
@@ -342,39 +383,39 @@ export function ReportListing({ batchId, close }) {
     },
   })
   if (report.isSuccess) return <>
-    <Label tone={color.acid}>Report received.</Label>
-    <Button primary onPress={close}>Done</Button>
+    <Label tone={color.acid}>{t('reportReceived')}</Label>
+    <Button primary onPress={close}>{t('doneBtn')}</Button>
   </>
+  const commentPlaceholder = reason === 'listing_inaccurate' ? t('reportWrongPlaceholder') : t('reportOtherPlaceholder')
   return <>
-    <View style={{ flexDirection: 'row', gap: 8 }}>
-      <Button selected={target === 'item'} disabled={report.isPending} onPress={() => setTarget('item')}>Item</Button>
-      <Button selected={target === 'shopkeeper'} disabled={report.isPending} onPress={() => setTarget('shopkeeper')}>Shopkeeper</Button>
-    </View>
-    {reportReasons.map(([value, title]) => <Button key={value} selected={reason === value} disabled={report.isPending}
-      onPress={() => { setReason(value); report.reset() }}>{title}</Button>)}
-    {needsComment && <TextInput accessibilityLabel={reason === 'listing_inaccurate' ? 'What exactly was listed wrong?' : 'What happened?'}
-      placeholder={reason === 'listing_inaccurate' ? 'What exactly was listed wrong?' : 'What happened?'}
+    {reportReasons.map(([value]) => <Button key={value} selected={reason === value} disabled={report.isPending}
+      onPress={() => { setReason(value); report.reset() }}>{tReportReason(lang, value)}</Button>)}
+    {needsComment && <TextInput accessibilityLabel={commentPlaceholder}
+      placeholder={commentPlaceholder}
       placeholderTextColor={color.input.hint} underlineColorAndroid="transparent" value={details} onChangeText={setDetails} maxLength={500} multiline
       style={{ minHeight: 72, padding: 14, borderRadius: 14, color: color.input.text, backgroundColor: color.input.fill, textAlignVertical: 'top' }} />}
     {/** @type {Error & { status?: number }} */ (report.error)?.message === 'verified_account_required' || /** @type {Error & { status?: number }} */ (report.error)?.status === 401
-      ? <Button onPress={() => { close(); router.push({ pathname: '/welcome', params: { role: 'customer', mode: 'login' } }) }}>Sign in to send a report</Button>
-      : report.isError ? <Label tone={color.orange}>Report could not be sent. Try again.</Label> : null}
+      ? <Button onPress={() => { close(); router.push({ pathname: '/welcome', params: { role: 'customer', mode: 'login' } }) }}>{t('signInToReport')}</Button>
+      : report.isError ? <Label tone={color.orange}>{t('reportFailed')}</Label> : null}
     <Button primary disabled={!reason || (needsComment && !details.trim()) || report.isPending}
-      onPress={() => report.mutate()}>{report.isPending ? 'Sending…' : 'Send report'}</Button>
+      onPress={() => report.mutate()}>{report.isPending ? t('sendingLabel') : t('sendReportBtn')}</Button>
   </>
 }
 
 const getStyles = themedStyles(color => StyleSheet.create({
   sheetTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   shopHeader: { gap: 2 },
-  statusBadge: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 3, backgroundColor: color.background },
+  statusBadge: { borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4, backgroundColor: color.surface },
   itemList: { gap: 8 },
   itemRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   thumb: { width: 38, height: 38, borderRadius: 10, backgroundColor: color.buttonFill, alignItems: 'center', justifyContent: 'center' },
   itemBody: { flex: 1, minWidth: 0, gap: 2 },
   totalRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingTop: 4 },
   savingsPill: { backgroundColor: color.accentSurface, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4 },
-  card: { borderWidth: 1, borderColor: color.line, borderRadius: 16, backgroundColor: color.panel, padding: 13, gap: 10 },
+  card: {
+    borderRadius: 16, backgroundColor: color.panel, padding: 14, gap: 10,
+    ...(color.mode === 'light' ? { shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.05, shadowRadius: 6, elevation: 1 } : {}),
+  },
   cardTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   cardShopRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
   cardTotalCol: { alignItems: 'flex-end', gap: 2 },

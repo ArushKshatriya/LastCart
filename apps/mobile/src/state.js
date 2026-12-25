@@ -16,7 +16,7 @@ export const useShop = create(persist(set => ({
   locality: localities[0],
   setLocality: locality => set({ locality, place: null }),
   place: null,
-  radius: 3,
+  radius: 10,
   recentPlaces: [],
   recentSearches: [],
   setPlace: place => set(state => {
@@ -44,11 +44,16 @@ export const useShop = create(persist(set => ({
     return { saved, listings }
   }),
   clearSaved: () => set({ saved: [], listings: {} }),
+  savedShopAddresses: {},
+  saveShopAddress: (shopId, address) => set(state => ({
+    savedShopAddresses: shopId ? { ...state.savedShopAddresses, [shopId]: address } : state.savedShopAddresses,
+  })),
+  clearShopAddresses: () => set({ savedShopAddresses: {} }),
 }), {
   name: 'lastcart-demo-v1',
   storage: createJSONStorage(() => AsyncStorage),
-  partialize: ({ shopperTermsVersion, appearance, language, entryRole, locality, place, radius, recentPlaces, recentSearches, saved, listings }) => ({
-    shopperTermsVersion, appearance, language, entryRole, locality, place, radius, recentPlaces, recentSearches, saved, listings,
+  partialize: ({ shopperTermsVersion, appearance, language, entryRole, locality, place, radius, recentPlaces, recentSearches, saved, listings, savedShopAddresses }) => ({
+    shopperTermsVersion, appearance, language, entryRole, locality, place, radius, recentPlaces, recentSearches, saved, listings, savedShopAddresses,
   }),
 }))
 

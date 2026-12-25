@@ -60,7 +60,7 @@ async function api(path, method = 'GET', body) {
   if (!res.ok) throw new Error(data.error || 'request_failed')
   return data
 }
-function item(title, meta, actions) {
+function item(title, meta, actions, extra = null) {
   const box = document.createElement('div')
   box.className = 'card'
   const h = document.createElement('strong')
@@ -79,17 +79,30 @@ function item(title, meta, actions) {
     }
     bar.append(btn)
   }
-  box.append(h, p, bar)
+  box.append(h, p)
+  if (extra) box.append(extra)
+  box.append(bar)
   return box
 }
 async function loadQueue() {
   const [listings, apps, shops] = await Promise.all([api('/listing-review'), api('/merchant-applications'), api('/shops')])
-  el('listings').replaceChildren(...(listings.items.length ? listings.items.map(b =>
-    item(b.name + ' · ' + b.shop, [b.category, b.brand, b.description, b.notes].filter(Boolean).join(' · '), [
+  el('listings').replaceChildren(...(listings.items.length ? listings.items.map(b => {
+    let preview = null
+    if (b.imagePath) {
+      preview = document.createElement('img')
+      preview.width = 140
+      preview.height = 96
+      preview.alt = b.name
+      preview.style.cssText = 'object-fit:cover;border-radius:6px;border:1px solid #363a2e;background:#080908'
+      fetch(b.imagePath, { headers: headers() }).then(r => r.ok ? r.blob() : null).then(blob => {
+        if (blob) preview.src = URL.createObjectURL(blob)
+      }).catch(() => {})
+    }
+    return item(b.name + ' · ' + b.shop, [b.category, b.brand, b.description, b.notes].filter(Boolean).join(' · '), [
       ['Approve', '', async () => { await api('/listing-review/' + encodeURIComponent(b.id), 'POST', { decision: 'approved' }); status('Approved ' + b.name); await loadQueue() }],
       ['Reject', 'danger', async () => { await api('/listing-review/' + encodeURIComponent(b.id), 'POST', { decision: 'rejected' }); status('Rejected ' + b.name); await loadQueue() }],
-    ])
-  ) : [Object.assign(document.createElement('small'), { textContent: 'No pending listings.' })]))
+    ], preview)
+  }) : [Object.assign(document.createElement('small'), { textContent: 'No pending listings.' })]))
   el('apps').replaceChildren(...(apps.items.length ? apps.items.map(a =>
     item(a.name + ' · ' + a.locality, a.email + ' · ' + a.phone + ' · matched=' + a.locationMatched, [
       ['Approve', '', async () => { await api('/merchant-applications/' + encodeURIComponent(a.id) + '/review', 'POST', { decision: 'approved' }); status('Approved ' + a.name); await loadQueue() }],

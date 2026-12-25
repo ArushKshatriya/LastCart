@@ -1,3 +1,4 @@
+import { formatShopAddress, parseShopTimings } from '@lastcart/shared'
 import { digest, pickupShortCode, pickupToken, shortCodeHash } from './crypto.js'
 
 export const expireOrders = (db, now = Date.now()) => db.prepare(
@@ -18,7 +19,14 @@ export async function getOrder(db, row, secret, now = Date.now()) {
       JOIN batches b ON b.id=i.batch_id JOIN products p ON p.id=b.product_id
       WHERE i.order_id=? ORDER BY i.batch_id
     `).bind(row.id).all(),
-    db.prepare('SELECT name, locality, latitude, longitude FROM shops WHERE id=?').bind(row.shop_id).first(),
+    db.prepare(`
+      SELECT s.name, s.locality, s.latitude, s.longitude,
+        (SELECT a.address_json FROM merchant_applications a WHERE a.shop_id=s.id ORDER BY a.created_at,a.id LIMIT 1) AS addressJson,
+        CASE WHEN EXISTS (
+          SELECT 1 FROM order_items oi JOIN batches b ON b.id=oi.batch_id WHERE oi.order_id=? AND b.show_contact=1
+        ) THEN (SELECT a.phone FROM merchant_applications a WHERE a.shop_id=s.id ORDER BY a.created_at,a.id LIMIT 1) END AS shopPhone
+      FROM shops s WHERE s.id=?
+    `).bind(row.id, row.shop_id).first(),
     status === 'collected' ? db.prepare(
       'SELECT thumb, tags_json AS tagsJson, created_at AS createdAt FROM order_ratings WHERE order_id=?'
     ).bind(row.id).first() : Promise.resolve(null),
@@ -30,12 +38,17 @@ export async function getOrder(db, row, secret, now = Date.now()) {
   } : null
   const totalPaise = items.reduce((total, item) => total + item.pricePaise * item.quantity, 0)
   const totalOriginalPaise = items.reduce((total, item) => total + item.originalPaise * item.quantity, 0)
+  const timings = parseShopTimings(shop?.addressJson)
   return {
     id: row.id, shopId: row.shop_id,
     shopName: shop?.name ?? 'Local shop',
     shopLocality: shop?.locality ?? '',
     shopLatitude: shop?.latitude ?? null,
     shopLongitude: shop?.longitude ?? null,
+    shopAddress: formatShopAddress(shop?.addressJson),
+    shopOpenTime: timings.openTime,
+    shopCloseTime: timings.closeTime,
+    ...(shop?.shopPhone ? { shopPhone: shop.shopPhone } : {}),
     status, createdAt: row.created_at, expiresAt: row.expires_at, items,
     totalPaise,
     savingsPaise: Math.max(0, totalOriginalPaise - totalPaise),
@@ -81,6 +94,9 @@ export async function placeOrder(db, user, key, request, secret, now = Date.now(
   } catch (error) {
     const retried = await byKey(db, user, key)
     if (retried) return replay(retried)
+    if (/active_hold_limit/i.test(String(error))) {
+      return { status: 409, body: { error: 'active_hold_limit' } }
+    }
     if (/stock_unavailable|NOT NULL constraint failed: order_items|FOREIGN KEY constraint failed/i.test(String(error))) {
       return { status: 409, body: { error: 'stock_unavailable' } }
     }

@@ -8,6 +8,304 @@ export const illustrations = {
   "bag": "<svg viewBox=\"0 0 200 150\"><defs><radialGradient id=\"g7\"><stop stop-color=\"#fff\" stop-opacity=\".25\"/><stop offset=\"1\" stop-color=\"#000\" stop-opacity=\".16\"/></radialGradient></defs><rect width=\"200\" height=\"150\" fill=\"#212817\"/><rect width=\"200\" height=\"150\" fill=\"url(#g7)\"/><ellipse cx=\"100\" cy=\"126\" rx=\"52\" ry=\"10\" fill=\"#000\" opacity=\".28\"/><path d=\"M76 44C76 23 124 23 124 44\" fill=\"none\" stroke=\"#C8E337\" stroke-width=\"7\" stroke-linecap=\"round\"/><path d=\"M54 44H146L154 122H46Z\" fill=\"#c89b62\"/><path d=\"M54 44H146L149 62H51Z\" fill=\"#b1844d\"/><rect x=\"68\" y=\"72\" width=\"64\" height=\"32\" rx=\"5\" fill=\"#151711\"/><text x=\"100\" y=\"93\" text-anchor=\"middle\" fill=\"#C8E337\" font-size=\"15\" font-weight=\"900\" font-family=\"monospace\">SURPRISE</text><text x=\"190\" y=\"142\" fill=\"#F2F1E8\" opacity=\".45\" text-anchor=\"end\" font-size=\"8\" font-family=\"monospace\">LC / BAG</text></svg>"
 }
 
+function xmlEscape(value) {
+  return String(value ?? '')
+    .replace(/[\u0000-\u001f\u007f]/g, ' ')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;')
+    .trim()
+}
+
+function shortProductTag(name, fallback = 'FRESH') {
+  const cleaned = String(name ?? '')
+    .replace(/[\u0000-\u001f\u007f]/g, ' ')
+    .replace(/[^A-Za-z0-9\s-]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toUpperCase()
+  if (!cleaned) return fallback
+  if (cleaned.length <= 14) return cleaned
+  const words = cleaned.split(' ')
+  let out = ''
+  for (const w of words) {
+    const next = out ? `${out} ${w}` : w
+    if (next.length > 14) break
+    out = next
+  }
+  return out || cleaned.slice(0, 14)
+}
+
+function hashText(str) {
+  let h = 2166136261
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i)
+    h = Math.imul(h, 16777619)
+  }
+  return h >>> 0
+}
+
+function wrapScene(bg, artwork, badgeText = '', badgeBg = '#151711', badgeFg = '#F2F1E8') {
+  const safeText = badgeText ? xmlEscape(badgeText) : ''
+  const pillW = Math.min(148, Math.max(82, safeText.length * 7.6 + 24))
+  const pillX = ((200 - pillW) / 2).toFixed(1)
+  const pill = safeText
+    ? `<rect x="${pillX}" y="84" width="${pillW.toFixed(1)}" height="20" rx="10" fill="${badgeBg}" opacity=".95"/><text x="100" y="97.5" text-anchor="middle" fill="${badgeFg}" font-size="10" font-weight="800" font-family="sans-serif">${safeText}</text>`
+    : ''
+  return `<svg viewBox="0 0 200 150"><defs><radialGradient id="lc-glow"><stop stop-color="#fff" stop-opacity=".32"/><stop offset="1" stop-color="#000" stop-opacity=".14"/></radialGradient></defs><rect width="200" height="150" fill="${bg}"/><rect width="200" height="150" fill="url(#lc-glow)"/>${artwork}${pill}</svg>`
+}
+
+function lycheeSvg(label) {
+  const art = `
+    <ellipse cx="100" cy="83" rx="46" ry="7" fill="#000" opacity=".14"/>
+    <path d="M98 35 C93 44 82 50 80 56 M98 35 C106 44 116 49 118 55" fill="none" stroke="#4a3822" stroke-width="2.8" stroke-linecap="round"/>
+    <path d="M97 38 Q71 31 62 45 Q82 50 97 41Z" fill="#3a6b35"/>
+    <path d="M101 38 Q128 32 137 46 Q117 51 101 41Z" fill="#4f8843"/>
+    <circle cx="77" cy="65" r="17" fill="#c72844"/>
+    <circle cx="72" cy="60" r="4.5" fill="#e85873" opacity=".55"/>
+    <g fill="#9e1931" opacity=".55"><circle cx="71" cy="68" r="1.8"/><circle cx="78" cy="62" r="1.6"/><circle cx="83" cy="69" r="1.8"/><circle cx="75" cy="74" r="1.6"/></g>
+    <circle cx="122" cy="61" r="16" fill="#d83553"/>
+    <circle cx="117" cy="56" r="4" fill="#f2748b" opacity=".55"/>
+    <g fill="#a41c35" opacity=".55"><circle cx="118" cy="64" r="1.6"/><circle cx="126" cy="58" r="1.6"/><circle cx="127" cy="67" r="1.6"/></g>
+    <circle cx="101" cy="70" r="17" fill="#be233f"/>
+    <circle cx="101" cy="70" r="13" fill="#fdf5f6"/>
+    <circle cx="101" cy="70" r="6" fill="#422419"/>
+    <ellipse cx="99" cy="68" rx="2" ry="1.3" fill="#9c7260" opacity=".65"/>
+  `
+  return wrapScene('#ecc0c7', art, label, '#1b2218', '#F2F1E8')
+}
+
+function mangoSvg(label) {
+  const art = `
+    <ellipse cx="100" cy="83" rx="44" ry="7" fill="#000" opacity=".14"/>
+    <path d="M98 34 Q118 29 127 42 Q109 46 98 38Z" fill="#3f7337"/>
+    <path d="M72 48 C59 57 60 79 79 84 C96 89 109 79 105 61 C102 47 85 41 72 48Z" fill="#e97724"/>
+    <path d="M98 44 C87 53 91 78 109 83 C128 87 139 74 133 56 C129 41 111 36 98 44Z" fill="#f4b324"/>
+    <ellipse cx="117" cy="53" rx="10" ry="5.5" fill="#f9d876" opacity=".55" transform="rotate(-25 117 53)"/>
+  `
+  return wrapScene('#f0d08a', art, label, '#1b2218', '#F2F1E8')
+}
+
+function appleSvg(label) {
+  const art = `
+    <ellipse cx="100" cy="83" rx="44" ry="7" fill="#000" opacity=".14"/>
+    <path d="M84 44 C69 43 61 55 64 70 C67 83 77 88 85 85 C92 88 101 83 104 70 C107 55 99 43 84 44Z" fill="#c72834"/>
+    <path d="M85 45 V35" stroke="#573a24" stroke-width="2.8" stroke-linecap="round"/>
+    <path d="M86 37 Q98 32 100 39 Q90 42 86 37Z" fill="#46793b"/>
+    <path d="M117 47 C103 46 96 58 99 71 C102 83 111 88 119 85 C126 88 134 83 137 71 C140 58 131 46 117 47Z" fill="#77a338"/>
+    <path d="M118 48 V39" stroke="#573a24" stroke-width="2.4" stroke-linecap="round"/>
+    <ellipse cx="76" cy="57" rx="4" ry="8" fill="#f27d85" opacity=".4" transform="rotate(-18 76 57)"/>
+  `
+  return wrapScene('#e4d5be', art, label, '#1b2218', '#F2F1E8')
+}
+
+function bananaSvg(label) {
+  const art = `
+    <ellipse cx="100" cy="83" rx="44" ry="7" fill="#000" opacity=".14"/>
+    <path d="M62 60 Q92 86 138 66 Q110 95 62 66Z" fill="#dfaf20"/>
+    <path d="M68 50 Q98 78 143 56 Q118 85 68 56Z" fill="#f4cb38"/>
+    <path d="M77 42 Q106 68 146 47 Q122 73 75 48Z" fill="#fae06b"/>
+    <rect x="59" y="53" width="9" height="7" rx="2.5" fill="#6b5228" transform="rotate(-24 63 56)"/>
+  `
+  return wrapScene('#dfd9a6', art, label, '#1b2218', '#F2F1E8')
+}
+
+function citrusSvg(label) {
+  const art = `
+    <ellipse cx="100" cy="83" rx="44" ry="7" fill="#000" opacity=".14"/>
+    <circle cx="84" cy="60" r="20" fill="#e87917"/>
+    <path d="M84 40 V32" stroke="#4a3822" stroke-width="2.5"/>
+    <path d="M85 33 Q99 28 102 36 Q90 39 85 33Z" fill="#46793b"/>
+    <circle cx="118" cy="66" r="18" fill="#f59a23"/>
+    <circle cx="118" cy="66" r="15" fill="#fff3cf"/>
+    <circle cx="118" cy="66" r="12.5" fill="#ffb129"/>
+    <g stroke="#fff3cf" stroke-width="1.8"><path d="M118 53 V79M105 66 H131M109 57 L127 75M127 57 L109 75"/></g>
+  `
+  return wrapScene('#f0c79b', art, label, '#1b2218', '#F2F1E8')
+}
+
+function melonSvg(label) {
+  const art = `
+    <ellipse cx="100" cy="83" rx="44" ry="7" fill="#000" opacity=".14"/>
+    <circle cx="116" cy="58" r="20" fill="#3a7a3e"/>
+    <path d="M106 41 Q113 58 106 75 M118 39 Q125 58 118 77" fill="none" stroke="#224e25" stroke-width="3"/>
+    <path d="M62 67 A30 30 0 0 0 116 67 Z" fill="#2f6e34"/>
+    <path d="M66 67 A26 26 0 0 0 112 67 Z" fill="#dff0c8"/>
+    <path d="M69 67 A23 23 0 0 0 109 67 Z" fill="#e13b52"/>
+    <g fill="#231c1a"><circle cx="82" cy="74" r="1.4"/><circle cx="89" cy="78" r="1.4"/><circle cx="96" cy="74" r="1.4"/></g>
+  `
+  return wrapScene('#bfd7c1', art, label, '#1b2218', '#F2F1E8')
+}
+
+function grapeSvg(label) {
+  const art = `
+    <ellipse cx="100" cy="83" rx="36" ry="6" fill="#000" opacity=".14"/>
+    <path d="M100 32 V42" stroke="#4f3b23" stroke-width="3" stroke-linecap="round"/>
+    <path d="M101 37 Q120 32 124 43 Q108 47 101 38Z" fill="#46793b"/>
+    <g fill="#6b3b8c"><circle cx="87" cy="49" r="8"/><circle cx="100" cy="48" r="8"/><circle cx="113" cy="49" r="8"/><circle cx="93" cy="60" r="8"/><circle cx="107" cy="60" r="8"/><circle cx="100" cy="71" r="8"/></g>
+    <g fill="#9e6ac4" opacity=".5"><circle cx="85" cy="46" r="2.2"/><circle cx="98" cy="45" r="2.2"/><circle cx="111" cy="46" r="2.2"/></g>
+  `
+  return wrapScene('#d2c5dc', art, label, '#1b2218', '#F2F1E8')
+}
+
+function tropicalFruitSvg(label, bg) {
+  const art = `
+    <ellipse cx="100" cy="83" rx="44" ry="7" fill="#000" opacity=".14"/>
+    <path d="M98 31 L89 47 L98 42 L107 47 Z" fill="#3a6e39"/>
+    <circle cx="88" cy="62" r="19" fill="#d94452"/>
+    <circle cx="114" cy="64" r="17" fill="#f3a83b"/>
+    <circle cx="114" cy="64" r="13.5" fill="#fdf2dc"/>
+    <g fill="#b52236"><circle cx="110" cy="60" r="1.8"/><circle cx="118" cy="61" r="1.8"/><circle cx="112" cy="68" r="1.8"/><circle cx="118" cy="68" r="1.8"/></g>
+  `
+  return wrapScene(bg, art, label, '#1b2218', '#F2F1E8')
+}
+
+function veggieSvg(label) {
+  const art = `
+    <ellipse cx="100" cy="83" rx="44" ry="7" fill="#000" opacity=".14"/>
+    <path d="M104 38 L131 64 L123 71 L96 45 Z" fill="#e87924"/>
+    <path d="M126 62 Q139 54 140 65 Q131 70 126 62Z" fill="#46793b"/>
+    <circle cx="82" cy="64" r="18" fill="#cf2d24"/>
+    <path d="M77 47 L82 41 L87 47 L82 50 Z" fill="#3d6e35"/>
+    <ellipse cx="76" cy="57" rx="3.5" ry="6.5" fill="#f27d75" opacity=".45" transform="rotate(-20 76 57)"/>
+    <circle cx="114" cy="69" r="14" fill="#70a33b"/>
+  `
+  return wrapScene('#c3d3a5', art, label, '#1b2218', '#F2F1E8')
+}
+
+function dessertSvg(label, isDonut) {
+  const art = isDonut
+    ? `<ellipse cx="100" cy="83" rx="40" ry="7" fill="#000" opacity=".15"/><circle cx="100" cy="58" r="24" fill="#d99a5b"/><circle cx="100" cy="57" r="22.5" fill="#e5628c"/><circle cx="100" cy="57" r="8.5" fill="#e2c3b4"/><g fill="#f9e666"><rect x="87" y="42" width="5" height="2.4" rx="1.2" transform="rotate(20 89 43)"/><rect x="108" y="46" width="5" height="2.4" rx="1.2" transform="rotate(-35 110 47)"/><rect x="105" y="69" width="5" height="2.4" rx="1.2" transform="rotate(40 107 70)"/></g>`
+    : `<ellipse cx="100" cy="83" rx="42" ry="7" fill="#000" opacity=".15"/><path d="M67 52 L127 40 L132 79 L67 79 Z" fill="#e6be8a"/><path d="M67 52 L127 40 L129 48 L67 60 Z" fill="#f5e6cf"/><rect x="67" y="64" width="64" height="5.5" fill="#8f4a2e"/><circle cx="98" cy="41" r="6.5" fill="#c72834"/>`
+  return wrapScene('#e2c3b4', art, label, '#1b2218', '#F2F1E8')
+}
+
+function cookieSvg(label) {
+  const art = `
+    <ellipse cx="100" cy="83" rx="44" ry="7" fill="#000" opacity=".15"/>
+    <circle cx="86" cy="61" r="19" fill="#c98e4b"/>
+    <circle cx="114" cy="65" r="18" fill="#d99d58"/>
+    <g fill="#4f2f1e"><circle cx="80" cy="54" r="2.2"/><circle cx="92" cy="58" r="2.5"/><circle cx="83" cy="68" r="2.2"/><circle cx="111" cy="58" r="2.2"/><circle cx="121" cy="67" r="2.5"/><circle cx="109" cy="72" r="2"/></g>
+  `
+  return wrapScene('#dbc4a3', art, label, '#1b2218', '#F2F1E8')
+}
+
+function dairyBlockSvg(label) {
+  const art = `
+    <ellipse cx="100" cy="83" rx="44" ry="7" fill="#000" opacity=".14"/>
+    <rect x="72" y="42" width="56" height="39" rx="8" fill="#fcfaf0"/>
+    <rect x="80" y="49" width="40" height="8" rx="4" fill="#a8c7db"/>
+    <rect x="80" y="61" width="28" height="6" rx="3" fill="#d7e4ec"/>
+  `
+  return wrapScene('#b4cede', art, label, '#1b2218', '#F2F1E8')
+}
+
+function beverageSvg(label) {
+  const art = `
+    <ellipse cx="100" cy="83" rx="36" ry="7" fill="#000" opacity=".15"/>
+    <path d="M111 32 L104 45" stroke="#e86f2c" stroke-width="3" stroke-linecap="round"/>
+    <path d="M81 45 H119 L114 80 H86 Z" fill="#f7f5ea"/>
+    <path d="M83 54 H117 L113 78 H87 Z" fill="#e5972a"/>
+    <circle cx="118" cy="45" r="7" fill="#f4cb38"/>
+  `
+  return wrapScene('#a8ccd1', art, label, '#1b2218', '#F2F1E8')
+}
+
+function pantryJarSvg(label) {
+  const art = `
+    <ellipse cx="100" cy="83" rx="38" ry="7" fill="#000" opacity=".15"/>
+    <rect x="81" y="34" width="38" height="10" rx="3" fill="#8f5f34"/>
+    <rect x="74" y="43" width="52" height="40" rx="9" fill="#f5e6c4"/>
+    <rect x="81" y="53" width="38" height="20" rx="4" fill="#d68c32"/>
+  `
+  return wrapScene('#dcc79f', art, label, '#1b2218', '#F2F1E8')
+}
+
+function customProductSvg(name, category) {
+  const catPalettes = {
+    Bakery: ['#d8be9e', '#b56829'],
+    Produce: ['#b8cc91', '#3a6e39'],
+    Dairy: ['#b2cce0', '#3154a5'],
+    Pantry: ['#dec492', '#a65e23'],
+    Other: ['#c7d2b4', '#466838'],
+  }
+  const extraPalettes = [
+    ['#d7c3cf', '#8c3b64'],
+    ['#b8d0c8', '#2d6858'],
+    ['#dfcaa6', '#9e6223'],
+    ['#c4cae0', '#44548f'],
+  ]
+  const h = hashText(`${name}:${category}`)
+  const [bg, accent] = catPalettes[category] ?? extraPalettes[h % extraPalettes.length]
+  const label = shortProductTag(name, 'LASTCART')
+  const art = `
+    <ellipse cx="100" cy="83" rx="42" ry="7" fill="#000" opacity=".14"/>
+    <circle cx="100" cy="58" r="24" fill="${accent}" opacity=".2"/>
+    <circle cx="100" cy="58" r="17" fill="${accent}"/>
+    <path d="M92 58 L98 63 L109 52" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+  `
+  return wrapScene(bg, art, label, '#151711', '#F2F1E8')
+}
+
+/** Generate clean editorial SVG artwork tailored to a product's name, kind, category, and stored art hint. */
+export function productIllustration(item) {
+  const name = String(item?.name ?? '')
+  const category = String(item?.category ?? '')
+  const art = String(item?.art ?? '')
+  const listingKind = String(item?.listingKind ?? '')
+  const label = shortProductTag(name)
+
+  if (listingKind === 'surprise_bag' || /surprise|mystery\s*bag|assorted\s*bag/i.test(name)) {
+    return illustrations.bag
+  }
+  if (/croissant|puff|patty/i.test(name)) return illustrations.croissant
+  if (/donut|doughnut/i.test(name)) return dessertSvg(label, true)
+  if (/cake|pastry|brownie|cupcake|muffin|tart|cheesecake|pudding|mithai|gulab|laddu|barfi|rasmalai|jalebi|halwa|chocolate|ice\s*cream|kulfi/i.test(name)) {
+    return dessertSvg(label, false)
+  }
+  if (/cookie|biscuit|cracker|rusk|macaron|wafer/i.test(name)) return cookieSvg(label)
+  if (/pasta|penne|spaghetti|macaroni|noodle|maggi|ramen/i.test(name)) return illustrations.pasta
+  if (/bread|loaf|sourdough|baguette|focaccia|bun|pav|toast|bagel|pita|roti|naan|paratha/i.test(name)) {
+    return illustrations.bread
+  }
+  if (/\b(juice|smoothie|shake|tea|chai|coffee|espresso|latte|soda|drink|kombucha|lassi|milkshake)\b/i.test(name)) {
+    return beverageSvg(label)
+  }
+  if (/\bmilk\b|doodh|almond\s*milk|oat\s*milk|soy\s*milk/i.test(name)) return illustrations.milk
+  if (/paneer|tofu|cheese|butter|ghee|curd|dahi|yogurt|cream|malai|egg/i.test(name)) return dairyBlockSvg(label)
+  if (/lychee|litchi|lichi/i.test(name)) return lycheeSvg(label)
+  if (/mango|aam|alphonso|kesar\s*mango/i.test(name)) return mangoSvg(label)
+  if (/\bapple\b|\bseb\b|fuji|shimla/i.test(name)) return appleSvg(label)
+  if (/banana|kela|plantain/i.test(name)) return bananaSvg(label)
+  if (/orange|citrus|mandarin|kinnow|santra|lemon|lime|mosambi/i.test(name)) return citrusSvg(label)
+  if (/watermelon|melon|tarbooz|kharbooz/i.test(name)) return melonSvg(label)
+  if (/grape|angoor/i.test(name)) return grapeSvg(label)
+  if (/strawberr|blueberr|raspberr|berry|berries/i.test(name)) return illustrations.fruit
+  if (/pomegranate|anar|guava|amrud|papaya|pineapple|kiwi|dragonfruit|peach|plum|pear|fig|anjeer|coconut|jackfruit|jamun|sitaphal|fruit/i.test(name)) {
+    return tropicalFruitSvg(label, '#e5b8b4')
+  }
+  if (/spinach|palak|kale|lettuce|methi|coriander|dhania|mint|pudina|greens|herb|salad/i.test(name)) {
+    return illustrations.leaf
+  }
+  if (/tomato|tamatar|carrot|gajar|potato|aloo|onion|pyaz|capsicum|pepper|okra|bhindi|brinjal|baingan|eggplant|broccoli|cauliflower|gobi|cabbage|peas|corn|mushroom|garlic|ginger|cucumber|lauki|gourd|sabzi|veggie|vegetable/i.test(name)) {
+    return veggieSvg(label)
+  }
+  if (/rice|chawal|poha|oats|muesli|dal|lentil|rajma|chana|flour|atta|besan|oil|sugar|salt|spice|masala|honey|jam|almond|cashew|walnut|dates|sauce|ketchup|pickle/i.test(name)) {
+    return pantryJarSvg(label)
+  }
+
+  if (name.trim()) {
+    if (category === 'Produce') return illustrations.leaf
+    if (category === 'Dairy') return dairyBlockSvg(label)
+    if (category === 'Pantry') return pantryJarSvg(label)
+    if (category === 'Bakery') return illustrations.bread
+    return customProductSvg(name, category)
+  }
+  return illustrations[art] ?? customProductSvg('LastCart', category || 'Other')
+}
+
 export const previewMap = "<svg viewBox=\"0 0 350 350\" preserveAspectRatio=\"xMidYMid slice\"><rect width=\"350\" height=\"350\" fill=\"#1d251b\"/><g fill=\"#283525\" stroke=\"#354333\"><path d=\"M0 0H145L135 100H0Z\"/><path d=\"M200 0H350V145L260 100Z\"/><path d=\"M0 160L120 150L158 350H0Z\"/><path d=\"M230 200L350 175V350H210Z\"/></g><g stroke=\"#63705b\" stroke-width=\"10\" fill=\"none\"><path d=\"M-20 120L150 130L365 90\"/><path d=\"M175 -20L157 120L207 365\"/><path d=\"M-10 260L150 200L350 250\"/></g><g stroke=\"#3f513b\" stroke-width=\"4\" fill=\"none\"><path d=\"M0 50L350 330M75 0L90 350M285 0L260 350M0 300L350 170\"/></g><circle cx=\"172\" cy=\"170\" r=\"70\" fill=\"#c8e33712\" stroke=\"#c8e33755\" stroke-dasharray=\"5 5\"/><circle cx=\"172\" cy=\"170\" r=\"6\" fill=\"#c8e337\" stroke=\"white\" stroke-width=\"2\"/></svg>"
 
 export const lightPreviewMap = previewMap

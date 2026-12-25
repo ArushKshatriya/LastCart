@@ -1,24 +1,24 @@
-import { categories, dietaryOptions } from '@lastcart/shared'
+import { categories, dietaryOptions, savingsPercent, shopOpenState } from '@lastcart/shared'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import * as Location from 'expo-location'
-import { useLocalSearchParams, useRouter } from 'expo-router'
-import { Bell, Clock, Compass, Heart, List, Map, Search, ShoppingBag, SlidersHorizontal, X } from './icons'
-import { useEffect, useRef, useState } from 'react'
-import { ActivityIndicator, Alert, FlatList, Linking, Pressable, RefreshControl, ScrollView, Share, StyleSheet, TextInput, View } from 'react-native'
+import * as Crypto from 'expo-crypto'
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router'
+import { Bell, Clock, Compass, Flag, Heart, List, Map, MapPin, Package, ScanLine, Search, Share2, ShoppingBag, SlidersHorizontal, Store, X } from './icons'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { ActivityIndicator, Alert, FlatList, KeyboardAvoidingView, Linking, Modal, RefreshControl, ScrollView, Share, StyleSheet, TextInput, View } from 'react-native'
 import { useReducedMotion } from 'react-native-reanimated'
-import { SafeAreaView } from 'react-native-safe-area-context'
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { AccountPanel, ProfileCard, ProfileRow, ProfileSectionLabel } from './account'
 import { RadarMap } from './radar-map'
-import { connected, customerStats, followedShops, followShop, pickupPreferences, unfollowShop, useDeal, useDeals, useNearbyShops, useSavedDeals } from './api'
+import { capabilities, connected, customerStats, followedShops, followShop, pickupPreferences, reservations, reserveOrder, unfollowShop, useDeal, useDeals, useFollowedShops, useNearbyShops, useRelatedDeals, useSavedDeals, useShopSummary } from './api'
 import { termsUrl } from './config'
 import { OrderSheet, PickupHistory, PickupUpdates, RecentOrdersPreview, ReportListing } from './pickup'
 import { dateLabel, deals, money } from './demo'
 import { Hero } from './hero'
-import { languages, useT } from './i18n'
+import { intlLocale, languages, tCategory, tDietary, tLocality, tRatingTag, useT } from './i18n'
 import { useShop } from './state'
-import { PlaceSearch } from './place-search'
-import { accentFill, onAccent, useTheme, themedStyles, fonts } from './theme'
-import { BrandLockup, Button, ContactShop, DietaryChips, DirectionsButton, ExpiryCountdown, Label, OfflineBanner, pickupWindowLabel, ProductCard, ProductImage, Sheet, ShopScoreBadge } from './ui'
+import { PlaceSearch, useLocateMe } from './place-search'
+import { accentFill, coralFill, onAccent, purpleFill, useTheme, themedStyles, fonts } from './theme'
+import { AnimatedPress, BrandLockup, Button, Collapsible, ContactShop, DietaryChips, DirectionsButton, ExpiryCountdown, FollowShopPill, Label, OfflineBanner, ProductCard, ProductImage, Sheet, ShopScoreBadge, ShopStatusLine, useKeyboardHeight } from './ui'
 
 const defaultFilters = { maxDistance: Infinity, minDiscount: 0, sort: 'nearby', listingKind: undefined, dietary: [] }
 const sortOptions = [
@@ -66,63 +66,528 @@ function useMarketSheet() {
   return { sheet, setSheet, close: () => setSheet(null) }
 }
 
+function formatShortIstDate(ms, lang = 'en') {
+  if (!Number.isFinite(ms)) return ''
+  try {
+    return new Intl.DateTimeFormat(intlLocale(lang), {
+      timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short',
+    }).format(new Date(ms))
+  } catch {
+    return new Intl.DateTimeFormat('en-IN', {
+      timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short',
+    }).format(new Date(ms))
+  }
+}
+
+function formatHeroShelfDateTime(deal, lang = 'en') {
+  const ms = Number.isFinite(deal.dateAt)
+    ? deal.dateAt
+    : Number.isFinite(deal.pickupUntil)
+      ? deal.pickupUntil
+      : Date.now() + (deal.days ?? 1) * 86_400_000
+  const datePart = formatShortIstDate(ms, lang).toUpperCase()
+  try {
+    const timePart = new Intl.DateTimeFormat(intlLocale(lang), {
+      timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit',
+    }).format(new Date(ms)).toUpperCase()
+    return `${datePart} · ${timePart}`
+  } catch {
+    return datePart
+  }
+}
+
+function formatIstDateTime(ms, lang = 'en') {
+  if (!Number.isFinite(ms)) return ''
+  try {
+    return `${new Intl.DateTimeFormat(intlLocale(lang), {
+      timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short',
+    }).format(new Date(ms))} IST`
+  } catch {
+    return `${new Intl.DateTimeFormat('en-IN', {
+      timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short',
+    }).format(new Date(ms))} IST`
+  }
+}
+
+function SpecRow({ label, value, valueTone = undefined }) {
+  const color = useTheme()
+  const styles = getStyles(color)
+  if (!value) return null
+  return (
+    <View style={styles.specRow}>
+      <Label size={13} tone={color.muted} style={styles.specLabel}>{label}</Label>
+      <Label size={14} bold selectable tone={valueTone ?? color.text} style={styles.specValue}>{value}</Label>
+    </View>
+  )
+}
+
+function StorefrontSheet({ shopId, close, onOpenDeal }) {
+  const color = useTheme()
+  const styles = getStyles(color)
+  const { t, lang } = useT()
+  const summary = useShopSummary(shopId)
+  const shop = summary.data
+  const tagEntries = shop?.shopRating?.tags ? Object.entries(shop.shopRating.tags).filter(([, count]) => count > 0) : []
+  return (
+    <Sheet
+      fullScreen
+      title={(shop?.name || t('viewShop')).toUpperCase()}
+      headerRight={<FollowShopPill shopId={shop?.id ?? shopId} />}
+      close={close}
+    >
+      {summary.isPending && <ActivityIndicator color={color.acid} />}
+      {summary.isError && <Button onPress={() => summary.refetch()}>{t('retryNow')}</Button>}
+      {shop && <>
+        <Label bold size={13} tone={color.muted}>
+          {tLocality(lang, shop.locality)} · {t(shop.dealCount === 1 ? 'activeDealOne' : 'activeDealMany', { count: shop.dealCount })}
+        </Label>
+        {shop.address ? <Label tone={color.muted}>{shop.address}</Label> : null}
+        <ShopStatusLine openTime={shop.openTime} closeTime={shop.closeTime} detailed />
+        <ShopScoreBadge shopRating={shop.shopRating} />
+        {tagEntries.length > 0 && (
+          <View style={styles.tagSummaryRow}>
+            {tagEntries.map(([tagId, count]) => (
+              <View key={tagId} style={styles.tagSummaryPill}>
+                <Label size={11} bold tone={color.acid}>{tRatingTag(lang, tagId)} · {count}</Label>
+              </View>
+            ))}
+          </View>
+        )}
+        <RadarShop shop={shop} showFollow={false} onOpen={onOpenDeal} onReport={item => onOpenDeal({ reportBatchId: item.id })} />
+      </>}
+    </Sheet>
+  )
+}
+
+function RelatedDealTile({ item, onPress }) {
+  const color = useTheme()
+  const styles = getStyles(color)
+  const { lang, t } = useT()
+  const tileMs = item.dateAt ?? item.pickupUntil ?? (Date.now() + (item.days ?? 1) * 86_400_000)
+  const shortDate = formatShortIstDate(tileMs, lang)
+  return (
+    <AnimatedPress pressScale={0.97} accessibilityRole="button"
+      accessibilityLabel={`View ${item.name}, ${money(item.pricePaise)}`}
+      onPress={() => onPress(item)} style={styles.relatedTile}>
+      <View style={styles.relatedTileMedia}>
+        <View style={styles.relatedArtBox}>
+          <ProductImage deal={item} contain />
+        </View>
+      </View>
+      <View style={styles.relatedTileBody}>
+        <Label bold size={15} numberOfLines={2} style={{ lineHeight: 20 }} tone={color.text}>{item.name}</Label>
+        <Label size={12} tone={color.muted} numberOfLines={1}>
+          {shortDate ? `${shortDate} · ` : ''}{t(item.shopId ? 'heroStockLeft' : 'heroStockLeftDemo', { stock: item.stock })}
+        </Label>
+        <View style={styles.relatedPriceRow}>
+          <Label display size={22} tone={color.text} style={{ flex: 1 }}>{money(item.pricePaise)}</Label>
+          <Label size={12} tone={color.muted} style={styles.relatedOriginalPrice}>{money(item.originalPaise)}</Label>
+        </View>
+      </View>
+    </AnimatedPress>
+  )
+}
+
 function MarketSheet({ sheet, close, open }) {
   const color = useTheme()
   const styles = getStyles(color)
-  const { t } = useT()
+  const insets = useSafeAreaInsets()
+  const { t, lang } = useT()
+  const client = useQueryClient()
   const saved = useShop(state => state.saved)
   const toggle = useShop(state => state.toggleSaved)
-  const deal = sheet && !sheet.reportBatchId ? sheet : null
-  const follow = useFollowShop(deal?.shopId)
+  const features = useQuery({ queryKey: ['capabilities'], queryFn: capabilities, enabled: connected })
+  const ordersQuery = useQuery({ queryKey: ['reservations'], queryFn: reservations, enabled: connected })
+  const isStorefront = Boolean(sheet?.shopId && !sheet?.id)
+  const liveDeal = useDeal(connected && sheet && !sheet.reportBatchId && !isStorefront && !sheet.reservedOrder && !String(sheet.id ?? '').startsWith('demo-') ? sheet.id : null)
+  const rawDeal = sheet && !sheet.reportBatchId && !isStorefront && !sheet.reservedOrder ? sheet : null
+  const deal = rawDeal ? (liveDeal.data ? { ...rawDeal, ...liveDeal.data } : rawDeal) : null
+  const related = useRelatedDeals(deal)
+  const detailScrollRef = useRef(null)
+  const [qty, setQty] = useState(1)
+  useEffect(() => {
+    setQty(1)
+    detailScrollRef.current?.scrollTo({ y: 0, animated: true })
+  }, [deal?.id])
+  const reserve = useMutation({
+    mutationFn: () => reserveOrder(deal.shopId, [{ batchId: deal.id, quantity: qty }], Crypto.randomUUID()),
+    onSuccess: order => {
+      for (const key of ['deals', 'saved-deals', 'deal', 'related-deals', 'nearby-shops', 'shop-summary', 'followed-shops', 'reservations', 'customer-stats', 'merchant-stock', 'merchant-pickups', 'merchant-analytics']) {
+        void client.invalidateQueries({ queryKey: [key] })
+      }
+      open({ reservedOrder: order })
+    },
+  })
   if (!sheet) return null
-  if (sheet.reportBatchId) return <Sheet title="REPORT A PROBLEM" close={close}>
-    <ReportListing key={sheet.reportBatchId} batchId={sheet.reportBatchId} close={close} />
+  if (sheet.reservedOrder) return <OrderSheet key={sheet.reservedOrder.id} order={sheet.reservedOrder} close={close} />
+  if (isStorefront) return <StorefrontSheet shopId={sheet.shopId} close={close} onOpenDeal={open} />
+  if (sheet.reportBatchId) return <Sheet fullScreen title={t('report').toUpperCase()} close={close}>
+    <ReportListing key={`${sheet.reportBatchId}-${sheet.reportReason || ''}`} batchId={sheet.reportBatchId}
+      initialReason={sheet.reportReason} initialTarget={sheet.reportTarget} close={close} />
   </Sheet>
-  return (
-    <Sheet title={deal.name.toUpperCase()} close={close}>
-      <View style={{ height: 190, overflow: 'hidden' }}><ProductImage deal={deal} /></View>
-      {deal.listingKind === 'surprise_bag' && <Label bold size={11} tone={color.acid}>SURPRISE BAG · CURATED SURPLUS ASSORTMENT</Label>}
-      <Label>{deal.brand} · {deal.shop} · {deal.locality} · {deal.distance.toFixed(1)} km</Label>
-      <ShopScoreBadge shopRating={deal.shopRating} />
-      <DietaryChips tags={deal.dietary} />
-      <View style={styles.row}>
-        <Label size={40} display tone={color.acid}>{money(deal.pricePaise)}</Label>
-        <Label tone={color.muted} style={styles.strike}>{money(deal.originalPaise)}</Label>
+  const maxQty = Math.max(1, Math.min(3, deal.stock ?? 1))
+  const discountPct = savingsPercent(deal)
+  const savedPaise = Math.max(0, (deal.originalPaise ?? 0) - (deal.pricePaise ?? 0))
+  const totalSavedPaise = savedPaise * qty
+  const isSaved = saved.includes(deal.id)
+  const hasCoords = Number.isFinite(deal.latitude) && Number.isFinite(deal.longitude) && (deal.latitude !== 0 || deal.longitude !== 0)
+  const hasDistance = hasCoords || deal.distance > 0
+  const hasDirections = hasCoords || Boolean(deal.shopAddress?.trim())
+  const existingOrder = connected && deal.id
+    ? ordersQuery.data?.items?.find(o => o.status === 'reserved' && o.items?.some(i => i.batchId === deal.id))
+    : null
+  const reservationsAllowed = connected && Boolean(deal.shopId) && deal.stock > 0 && features.data?.reservations !== false
+  const reserveErrorText = reserve.error?.message === 'active_hold_limit'
+    ? t('holdLimitError')
+    : reserve.error?.message === 'stock_unavailable'
+      ? t('reserveUnavailable')
+      : t('reserveFailed')
+  function openDirections() {
+    const dest = hasCoords ? `${deal.latitude},${deal.longitude}` : deal.shopAddress.trim()
+    const url = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(dest)}`
+    const fallback = hasCoords ? t('coordinatesText', { latitude: deal.latitude, longitude: deal.longitude }) : deal.shopAddress
+    Linking.openURL(url).catch(() => Alert.alert(t('couldNotOpenMapsTitle'), fallback))
+  }
+  function shareDeal() {
+    const link = `lastcart://deal/${deal.id}`
+    void Share.share({
+      title: deal.name,
+      message: `${deal.name} at ${deal.shop} (${money(deal.pricePaise)}, was ${money(deal.originalPaise)}) — ${link}`,
+      url: link,
+    }).catch(() => {})
+  }
+  const shopHoursSummary = deal.shopOpenTime && deal.shopCloseTime
+    ? t('shopTimingsDisplay', { open: deal.shopOpenTime, close: deal.shopCloseTime })
+    : t('shopTimingsNotSet')
+  const shopState = shopOpenState(deal.shopOpenTime, deal.shopCloseTime)
+  const hasPublicPhone = /^\+?[0-9]{10,15}$/.test(deal.shopPhone ?? '')
+  const dietaryText = deal.dietary?.length
+    ? deal.dietary.map(tag => tDietary(lang, tag)).join(', ')
+    : ''
+  const heroSubtitle = [
+    deal.category ? tCategory(lang, deal.category) : '',
+    deal.listingKind === 'surprise_bag' ? t('formatSurpriseBag') : (deal.brand || ''),
+  ].filter(Boolean).join(' · ')
+  const stickyFooter = existingOrder ? (
+    <View style={styles.stickyFooterBar}>
+      <View style={styles.stickyFooterRow}>
+        <View style={styles.stickyPriceCol}>
+          <Label size={10} bold tone={color.acid}>{t('statusReserved')}</Label>
+          <Label display size={26} tone={color.acid}>{existingOrder.pickupShortCode || money(existingOrder.totalPaise)}</Label>
+        </View>
+        <AnimatedPress pressScale={0.96} accessibilityRole="button" onPress={() => open({ reservedOrder: existingOrder })} style={styles.stickyCtaBtn}>
+          <ScanLine size={18} color={onAccent} />
+          <Label bold size={13} tone={onAccent}>{t('showQr').toUpperCase()}</Label>
+        </AnimatedPress>
       </View>
-      {pickupWindowLabel(deal) && <Label bold tone={color.acid}>{pickupWindowLabel(deal)}</Label>}
-      <ExpiryCountdown deal={deal} />
-      <Label tone={color.orange}>{dateLabel(deal)}{deal.shopId ? '' : ' · Sample batch date'}</Label>
-      <Label tone={color.muted}>Pickup at {deal.shop}. {deal.shopId ? 'Buy in store during the pickup window. Stock may change before you arrive.' : 'This sample listing has no confirmed pickup window.'}</Label>
-      {deal.description ? <Label>{deal.description}</Label> : null}
-      {deal.notes ? <Label tone={color.muted}>Shop notes · {deal.notes}</Label> : null}
-      <Label>{deal.stock} available{deal.shopId ? '' : ' in demo stock'}</Label>
-      {deal.shopAddress ? <Label tone={color.muted}>{deal.shopAddress}</Label> : null}
-      <DirectionsButton latitude={deal.latitude} longitude={deal.longitude} label={t('directions')} />
-      <Button onPress={() => {
-        const link = `lastcart://deal/${deal.id}`
-        void Share.share({
-          title: deal.name,
-          message: `${deal.name} at ${deal.shop} (${money(deal.pricePaise)}, was ${money(deal.originalPaise)}) — ${link}`,
-          url: link,
-        }).catch(() => {})
-      }}>{t('shareDeal')}</Button>
-      {follow.ready && (
-        <Button selected={follow.isFollowing} disabled={follow.toggle.isPending} onPress={() => follow.toggle.mutate()}>
-          {follow.isFollowing ? t('followingShop') : t('followShop')}
-        </Button>
-      )}
-      {follow.toggle.isError && <Label tone={color.orange}>Could not update shop follow status. Try again.</Label>}
-      <ContactShop phone={deal.shopPhone} />
-      <Button onPress={() => toggle(deal)}>{saved.includes(deal.id) ? t('removeSaved') : t('saveDeal')}</Button>
-      {deal.shopId && <Button onPress={() => open({ reportBatchId: deal.id })}>{t('report')}</Button>}
-    </Sheet>
+    </View>
+  ) : reservationsAllowed ? (
+    <View style={styles.stickyFooterBar}>
+      {reserve.isError && <Label size={12} tone={color.orange}>{reserveErrorText}</Label>}
+      <View style={styles.stickyFooterRow}>
+        <View style={styles.stickyQtyStepper}>
+          <AnimatedPress pressScale={0.9} disabled={qty <= 1 || reserve.isPending} accessibilityRole="button"
+            onPress={() => setQty(q => Math.max(1, q - 1))} style={[styles.qtyStepBtn, qty <= 1 && { opacity: 0.35 }]}>
+            <Label bold size={17}>−</Label>
+          </AnimatedPress>
+          <Label bold size={15} style={{ minWidth: 20, textAlign: 'center' }}>{qty}</Label>
+          <AnimatedPress pressScale={0.9} disabled={qty >= maxQty || reserve.isPending} accessibilityRole="button"
+            onPress={() => setQty(q => Math.min(maxQty, q + 1))} style={[styles.qtyStepBtn, qty >= maxQty && { opacity: 0.35 }]}>
+            <Label bold size={17}>+</Label>
+          </AnimatedPress>
+        </View>
+        <View style={styles.stickyPriceCol}>
+          <Label display size={24} tone={color.acid}>{money(deal.pricePaise * qty)}</Label>
+          {totalSavedPaise > 0 && (
+            <Label size={11} bold tone={color.muted} numberOfLines={1}>{t('saveMoneyShort', { amount: money(totalSavedPaise) })}</Label>
+          )}
+        </View>
+        <AnimatedPress pressScale={0.96} accessibilityRole="button" disabled={reserve.isPending}
+          onPress={() => reserve.mutate()} style={[styles.stickyCtaBtn, reserve.isPending && { opacity: 0.65 }]}>
+          <ScanLine size={17} color={onAccent} />
+          <Label bold size={13} tone={onAccent}>
+            {reserve.isPending ? t('reserving') : t('getQrCodeShort')}
+          </Label>
+        </AnimatedPress>
+      </View>
+    </View>
+  ) : null
+  return (
+    <Modal visible statusBarTranslucent onRequestClose={close} animationType="slide">
+      <View style={[styles.detailScreenRoot, { paddingTop: Math.max(insets.top, 8), paddingBottom: insets.bottom }]}>
+        <View style={styles.detailTopBar}>
+          <AnimatedPress pressScale={0.96} onPress={close} accessibilityRole="button" accessibilityLabel={t('closeLabel')}
+            style={styles.detailTitleBtn}>
+            <Label bold size={18} numberOfLines={1} style={{ flexShrink: 1 }}>{t('productDetailsTitle')}</Label>
+          </AnimatedPress>
+          <View style={styles.topHeaderActions}>
+            <AnimatedPress pressScale={0.86} accessibilityRole="button" accessibilityLabel={t('shareDeal')}
+              onPress={shareDeal} style={styles.topIconBtn}>
+              <Share2 size={20} color={color.text} />
+            </AnimatedPress>
+            <AnimatedPress pressScale={0.86} accessibilityRole="button" accessibilityLabel={isSaved ? t('removeSaved') : t('saveDeal')}
+              onPress={() => toggle(deal)} style={styles.topIconBtn}>
+              <Heart size={20} color={isSaved ? color.coral : color.text} fill={isSaved ? color.coral : 'none'} />
+            </AnimatedPress>
+          </View>
+        </View>
+
+        <ScrollView ref={detailScrollRef} showsVerticalScrollIndicator={false}
+          contentContainerStyle={styles.detailScrollContent}>
+          {/* HERO CARD */}
+          <View style={styles.heroPassCard}>
+            <View style={styles.heroPassTopRow}>
+              <Label bold size={15} tone={onAccent} style={styles.heroBrandText}>LastCart</Label>
+              <View style={[styles.heroSamplePill, deal.listingKind === 'surprise_bag' && { backgroundColor: purpleFill }]}>
+                <Label bold size={12} tone={deal.listingKind === 'surprise_bag' ? onAccent : '#FFFFFF'} style={{ letterSpacing: 0.9 }}>
+                  {!deal.shopId
+                    ? t('sampleListingBadge')
+                    : deal.listingKind === 'surprise_bag'
+                      ? t('surpriseBagUpper')
+                      : discountPct > 0
+                        ? t('discountOffBadge', { pct: discountPct })
+                        : t('verifiedDropBadge')}
+                </Label>
+              </View>
+            </View>
+
+            <View style={styles.heroPassBody}>
+              <View style={styles.heroPassTextCol}>
+                <Label bold size={12} tone={onAccent} style={styles.heroOverline}>{t('heroOverlineFind')}</Label>
+                <Label bold size={22} tone={onAccent} style={styles.heroTitle}>{deal.name}</Label>
+                {heroSubtitle ? (
+                  <Label bold size={12} tone={onAccent} style={{ marginTop: 4 }} numberOfLines={2}>{heroSubtitle}</Label>
+                ) : null}
+                <View style={styles.heroPriceRow}>
+                  <Label display size={34} tone={onAccent} style={{ lineHeight: 40 }}>{money(deal.pricePaise)}</Label>
+                  <Label size={12} tone={onAccent} style={styles.heroOriginalPrice}>{money(deal.originalPaise)}</Label>
+                </View>
+                {savedPaise > 0 && (
+                  <Label bold size={12} tone={onAccent} style={{ marginTop: 3 }}>
+                    {t('heroSavingsLine', { pct: discountPct, amount: money(savedPaise) })}
+                  </Label>
+                )}
+              </View>
+              <View style={styles.heroArtColumn}>
+                <ProductImage deal={deal} contain />
+              </View>
+            </View>
+
+            <View style={styles.heroShelfFooter}>
+              <View style={styles.heroShelfCol}>
+                <Label bold size={12} tone="rgba(255,255,255,0.75)" style={{ letterSpacing: 1 }}>
+                  {deal.dateType === 'Best before' ? t('bestBeforeLabel') : t('useByLabel')}
+                </Label>
+                <Label bold size={15} tone="#FFFFFF" numberOfLines={1}>
+                  {formatHeroShelfDateTime(deal, lang)}
+                </Label>
+              </View>
+              <View style={styles.heroShelfDivider} />
+              <View style={styles.heroShelfCol}>
+                <Label bold size={12} tone="rgba(255,255,255,0.75)" style={{ letterSpacing: 1 }}>{t('onTheShelfLabel')}</Label>
+                <Label bold size={15} tone="#FFFFFF">
+                  {t(deal.shopId ? 'heroStockLeft' : 'heroStockLeftDemo', { stock: deal.stock })}
+                </Label>
+              </View>
+            </View>
+          </View>
+
+          {/* THE SHOP */}
+          <View style={styles.sectionWrap}>
+            <Label bold size={22} style={styles.sectionHeading}>{t('sectionTheShop')}</Label>
+            <View style={styles.detailCard}>
+              <View style={styles.shopCardHead}>
+                <AnimatedPress pressScale={0.97} disabled={!deal.shopId} accessibilityRole="button"
+                  onPress={() => { if (deal.shopId) open({ shopId: deal.shopId }) }} style={styles.shopLogoTile}>
+                  <Store size={23} color={color.purple} />
+                </AnimatedPress>
+                <AnimatedPress pressScale={0.98} disabled={!deal.shopId} accessibilityRole="button"
+                  onPress={() => { if (deal.shopId) open({ shopId: deal.shopId }) }} style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                  <Label bold size={15} tone={color.text} style={{ lineHeight: 20 }} numberOfLines={1}>{deal.shop}</Label>
+                  <Label size={12} tone={color.muted} numberOfLines={1}>
+                    {tLocality(lang, deal.locality)}{hasDistance ? ` · ${deal.distance.toFixed(1)} ${t('kmUnit')}` : ''}
+                    {deal.shopRating?.total ? ` · ★ ${deal.shopRating.scorePercent}%` : ''}
+                  </Label>
+                </AnimatedPress>
+                {connected && deal.shopId ? (
+                  <FollowShopPill shopId={deal.shopId} variant="box" />
+                ) : (
+                  <AnimatedPress pressScale={0.95} accessibilityRole="button"
+                    onPress={() => Alert.alert(t('followPillLabel'), t('connectFollowing'))} style={styles.sampleFollowBox}>
+                    <Label bold size={12} tone={color.text}>{t('followPillLabel')}</Label>
+                  </AnimatedPress>
+                )}
+              </View>
+
+              <View style={styles.shopCardDivider} />
+
+              <AnimatedPress pressScale={0.98} disabled={!hasDirections} accessibilityRole="button"
+                onPress={openDirections} style={styles.shopMetaRow}>
+                <MapPin size={19} color={color.muted} />
+                <View style={{ flex: 1, gap: 2 }}>
+                  <Label bold size={12} tone={color.muted}>{t('addressLabelShort')}</Label>
+                  <Label selectable size={15} tone={color.text} style={{ lineHeight: 22 }}>
+                    {deal.shopAddress || tLocality(lang, deal.locality)}
+                  </Label>
+                </View>
+              </AnimatedPress>
+
+              <View style={styles.shopMetaRow}>
+                <Clock size={19} color={color.muted} />
+                <View style={{ flex: 1, gap: 2 }}>
+                  <Label bold size={12} tone={color.muted}>{t('shopHoursFieldLabel')}</Label>
+                  <Label size={15} tone={color.text} style={{ lineHeight: 22 }}>
+                    {shopHoursSummary}
+                    {shopState ? ` · ${shopState.isOpen ? t('storeOpenPill') : t('storeClosedPill')}` : ''}
+                  </Label>
+                </View>
+              </View>
+
+              {hasPublicPhone && <ContactShop phone={deal.shopPhone} />}
+            </View>
+          </View>
+
+          {/* ABOUT THIS ITEM */}
+          <View style={styles.sectionWrapLarge}>
+            <Label bold size={22} style={styles.sectionHeading}>{t('sectionAboutThisItem')}</Label>
+            <Label size={15} tone={color.text} style={styles.bodyCopy}>
+              {deal.description || t('aboutItemFallback', { name: deal.name, shop: deal.shop })}
+            </Label>
+            {deal.notes ? (
+              <Label size={14} tone={color.muted} style={{ lineHeight: 20, marginTop: 6 }}>{t('shopNotesPrefix', { notes: deal.notes })}</Label>
+            ) : null}
+          </View>
+
+          {/* PRODUCT DETAILS */}
+          <View style={styles.sectionWrap}>
+            <Label bold size={22} style={styles.sectionHeading}>{t('sectionProductDetailsTitle')}</Label>
+            <View style={styles.specList}>
+              <SpecRow label={t('brandFieldLabel')} value={deal.brand || t('brandHouseMade')} />
+              <SpecRow label={t('categoryFieldLabel')} value={deal.category ? tCategory(lang, deal.category) : null} />
+              <SpecRow
+                label={t('listingFormatLabel')}
+                value={deal.listingKind === 'surprise_bag' ? t('formatSurpriseBag') : t('formatSingleProduct')}
+              />
+              <SpecRow
+                label={t('stockFieldLabel')}
+                value={t(deal.shopId ? 'stockAvailable' : 'stockAvailableDemo', { stock: deal.stock })}
+              />
+              <SpecRow
+                label={t('expiryDateFieldLabel')}
+                value={`${dateLabel(deal, lang)}${deal.shopId ? '' : ` · ${t('sampleBatchDate')}`}`}
+              />
+            </View>
+          </View>
+
+          {/* DIETARY & AVAILABILITY */}
+          <View style={styles.sectionWrap}>
+            <Label bold size={22} style={styles.sectionHeading}>{t('sectionDietaryAllergens')}</Label>
+            <Label size={15} tone={color.text} style={styles.bodyCopy}>
+              {dietaryText ? `${dietaryText}.` : t('noDietaryTagsNote')}
+            </Label>
+            <Label size={15} tone={color.muted} style={styles.subCopy}>{t('availabilityCheckBody')}</Label>
+          </View>
+
+          {/* 3-CELL METRIC STRIP */}
+          <View style={styles.sectionWrap}>
+            <Label bold size={22} style={styles.sectionHeading}>{t('sectionDealSnapshot')}</Label>
+            <View style={styles.snapshotRow}>
+              <View style={styles.snapshotTile}>
+                <Label bold size={12} tone={color.muted} numberOfLines={1}>{t('pricePerUnitLabel')}</Label>
+                <Label bold size={15} tone={color.text} numberOfLines={1}>{money(deal.pricePaise)}</Label>
+              </View>
+              <View style={styles.snapshotTile}>
+                <Label bold size={12} tone={color.muted} numberOfLines={1}>{t('youSaveMetric')}</Label>
+                <Label bold size={15} tone={color.text} numberOfLines={1}>{money(savedPaise)}</Label>
+              </View>
+              <View style={styles.snapshotTile}>
+                <Label bold size={12} tone={color.muted} numberOfLines={1}>{t('snapshotSavingsLabel')}</Label>
+                <Label bold size={15} tone={color.text} numberOfLines={1}>{t('snapshotSavingsValue', { pct: discountPct })}</Label>
+              </View>
+            </View>
+          </View>
+
+          {/* PICKUP WINDOW */}
+          <View style={styles.pickupWindowBox}>
+            <Label bold size={12} tone={color.muted} style={{ letterSpacing: 1.4 }}>{t('pickupWindowHeader')}</Label>
+            <View style={styles.pickupWindowRow}>
+              <Clock size={20} color={color.purple} />
+              <Label bold size={15} tone={color.text} style={{ flex: 1 }}>
+                {formatShortIstDate(deal.dateAt ?? deal.pickupUntil ?? (Date.now() + (deal.days ?? 1) * 86_400_000), lang)}
+                {deal.shopOpenTime && deal.shopCloseTime ? ` · ${shopHoursSummary}` : deal.pickupUntil ? ` · ${formatIstDateTime(deal.pickupUntil, lang)}` : ''}
+              </Label>
+            </View>
+          </View>
+
+          {/* REPORT LISTING */}
+          <AnimatedPress pressScale={0.97} accessibilityRole="button"
+            onPress={() => deal.shopId ? open({ reportBatchId: deal.id }) : Alert.alert(t('report'), t('reportSampleNote'))}
+            style={styles.reportRedBtn}>
+            <Flag size={20} color={color.mode === 'light' ? '#FFFFFF' : onAccent} />
+            <Label bold size={15} tone={color.mode === 'light' ? '#FFFFFF' : onAccent} style={{ flex: 1, textAlign: 'center' }}>
+              {t('reportListingBtn')}
+            </Label>
+            <View style={{ width: 20 }} />
+          </AnimatedPress>
+
+          {/* MORE FROM THIS SHOP */}
+          <View style={styles.sectionWrapLarge}>
+            <View style={styles.carouselHeaderRow}>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Label bold size={22} style={styles.sectionHeading}>{t('sectionMoreFromStoreHeading')}</Label>
+                <Label size={12} tone={color.muted} style={{ marginTop: 2 }} numberOfLines={1}>{deal.shop}</Label>
+              </View>
+              {deal.shopId && (
+                <AnimatedPress pressScale={0.94} accessibilityRole="button" onPress={() => open({ shopId: deal.shopId })}>
+                  <Label size={13} bold tone={color.purple}>{t('seeAllFromStore')}</Label>
+                </AnimatedPress>
+              )}
+            </View>
+            {related.isPending ? (
+              <ActivityIndicator size="small" color={color.acid} />
+            ) : related.data?.moreFromStore?.length ? (
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.relatedStrip}>
+                {related.data.moreFromStore.map(item => (
+                  <RelatedDealTile key={item.id} item={item} onPress={open} />
+                ))}
+              </ScrollView>
+            ) : (
+              <Label size={13} tone={color.muted} style={{ marginTop: 8 }}>{t('noMoreFromStore')}</Label>
+            )}
+          </View>
+
+          {/* SIMILAR ITEMS */}
+          <View style={styles.sectionWrapLarge}>
+            <View>
+              <Label bold size={22} style={styles.sectionHeading}>{t('sectionSimilarItemsHeading')}</Label>
+              <Label size={12} tone={color.muted} style={{ marginTop: 2 }}>{t('similarItemsSub')}</Label>
+            </View>
+            {related.isPending ? (
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingTop: 10 }}>
+                <ActivityIndicator size="small" color={color.acid} />
+                <Label size={12} tone={color.muted}>{t('loadingRelatedItems')}</Label>
+              </View>
+            ) : related.data?.similarItems?.length ? (
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.relatedStrip}>
+                {related.data.similarItems.map(item => (
+                  <RelatedDealTile key={item.id} item={item} onPress={open} />
+                ))}
+              </ScrollView>
+            ) : (
+              <Label size={13} tone={color.muted} style={{ marginTop: 8 }}>{t('noSimilarItemsYet')}</Label>
+            )}
+          </View>
+        </ScrollView>
+        {stickyFooter}
+      </View>
+    </Modal>
   )
 }
 
 export function Explore() {
   const color = useTheme()
   const styles = getStyles(color)
-  const { t } = useT()
+  const { t, lang } = useT()
   const { deal: deepLinkDealId } = useLocalSearchParams()
   const requestedDealId = Array.isArray(deepLinkDealId) ? deepLinkDealId[0] : deepLinkDealId
   const { sheet, setSheet, close } = useMarketSheet()
@@ -145,15 +610,16 @@ export function Explore() {
   const list = useRef(null)
   const dealOffset = useRef(0)
   const reduced = useReducedMotion()
+  const kbHeight = useKeyboardHeight()
 
   useEffect(() => {
     if (!requestedDealId || openedDeepLink.current === requestedDealId) return
     if (linkedDeal.isSuccess) {
       openedDeepLink.current = requestedDealId
       if (linkedDeal.data) setSheet(linkedDeal.data)
-      else Alert.alert('Deal unavailable', 'This deal may have expired, sold out, or the link is invalid.')
+      else Alert.alert(t('dealUnavailableTitle'), t('dealUnavailableBody'))
     }
-  }, [requestedDealId, linkedDeal.isSuccess, linkedDeal.data, setSheet])
+  }, [requestedDealId, linkedDeal.isSuccess, linkedDeal.data, setSheet, t])
 
   function openFilters() {
     setDraftRadius(radius)
@@ -170,6 +636,11 @@ export function Explore() {
   }, [query, addRecentSearch])
 
   const feed = useDeals(locality, category, debounced, { ...filters, maxDistance: radius }, undefined, place?.coordinates)
+  const refetchFeed = useRef(feed.refetch)
+  refetchFeed.current = feed.refetch
+  useFocusEffect(useCallback(() => {
+    if (connected) void refetchFeed.current()
+  }, []))
   const data = feed.data?.pages.flatMap(page => page.items) ?? []
   const hasDealFilters = Boolean(debounced.trim()) || category !== 'All' || filters.minDiscount > 0 || Boolean(filters.listingKind) || Boolean(filters.dietary?.length)
 
@@ -190,19 +661,19 @@ export function Explore() {
         <Search size={19} color={color.input.hint} />
         <TextInput value={query} onChangeText={setQuery} placeholder={t('searchPlaceholder')}
           onSubmitEditing={() => { if (query.trim()) addRecentSearch(query) }}
-          accessibilityLabel="Search products" placeholderTextColor={color.input.hint} underlineColorAndroid="transparent" autoCorrect={false} returnKeyType="search"
+          accessibilityLabel={t('searchProductsA11y')} placeholderTextColor={color.input.hint} underlineColorAndroid="transparent" autoCorrect={false} returnKeyType="search"
           style={styles.input} />
-        <Pressable style={styles.hit} onPress={openFilters} accessibilityRole="button" accessibilityLabel="Filters">
-          <SlidersHorizontal size={19} color={color.input.accent} />
-        </Pressable>
+        <AnimatedPress pressScale={0.88} style={styles.hit} onPress={openFilters} accessibilityRole="button" accessibilityLabel={t('filtersA11y')}>
+          <SlidersHorizontal size={19} color={color.purple} />
+        </AnimatedPress>
       </View>
       {recentSearches.length > 0 && !query.trim() && (
         <View style={styles.recentWrap}>
           <View style={styles.recentHead}>
             <Label size={10} bold tone={color.muted}>{t('recentSearches')}</Label>
-            <Pressable accessibilityRole="button" onPress={clearRecentSearches}>
+            <AnimatedPress pressScale={0.92} accessibilityRole="button" onPress={clearRecentSearches}>
               <Label size={11} bold tone={color.muted}>{t('clear')}</Label>
-            </Pressable>
+            </AnimatedPress>
           </View>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled"
             contentContainerStyle={styles.chips}>
@@ -220,24 +691,24 @@ export function Explore() {
         }} />
       )}
       <View onLayout={event => { dealOffset.current = event.nativeEvent.layout.y }} style={styles.section}>
-        <Label bold size={10} tone={color.acid}>{radius} KM RADIUS{connected ? '' : ' / DEMO DEALS'}</Label>
+        <Label bold size={10} tone={color.coral}>{t(connected ? 'radiusLabel' : 'radiusDemoLabel', { radius })}</Label>
         <Label display size={42}>{query.trim() ? t('searchResults') : t('localDrop')}</Label>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled"
           contentContainerStyle={styles.chips}>
-          {categories.map(item => <Button key={item} selected={item === category} onPress={() => setCategory(item)}>{item}</Button>)}
+          {categories.map(item => <Button key={item} selected={item === category} accent="lime" onPress={() => setCategory(item)}>{tCategory(lang, item)}</Button>)}
         </ScrollView>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled"
           contentContainerStyle={styles.chips}>
           {sortOptions.map(([sortKey, labelKey]) => (
-            <Button key={sortKey} selected={filters.sort === sortKey}
+            <Button key={sortKey} selected={filters.sort === sortKey} accent="purple"
               onPress={() => setFilters(current => ({ ...current, sort: sortKey }))}>{t(labelKey)}</Button>
           ))}
         </ScrollView>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled"
           contentContainerStyle={styles.chips}>
           {dietaryOptions.map(option => (
-            <Button key={option.id} selected={(filters.dietary ?? []).includes(option.id)}
-              onPress={() => toggleExploreDietary(option.id)}>{option.label}</Button>
+            <Button key={option.id} selected={(filters.dietary ?? []).includes(option.id)} accent="coral"
+              onPress={() => toggleExploreDietary(option.id)}>{tDietary(lang, option.id)}</Button>
           ))}
         </ScrollView>
       </View>
@@ -247,13 +718,14 @@ export function Explore() {
   return (
     <SafeAreaView edges={['top']} style={{ flex: 1, backgroundColor: color.background }}>
       <Header />
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
       <OfflineBanner
         visible={connected && feed.isError}
         onRetry={() => { void feed.refetch() }}
       />
-      <FlatList ref={list} data={data} numColumns={2} keyExtractor={item => item.id}
-        ListHeaderComponent={header} columnWrapperStyle={styles.columns}
-        contentContainerStyle={styles.content}
+      <FlatList ref={list} data={data} keyExtractor={item => item.id}
+        ListHeaderComponent={header}
+        contentContainerStyle={[styles.content, { paddingBottom: kbHeight > 0 ? 72 : 24 }]}
         keyboardShouldPersistTaps="handled"
         refreshControl={
           <RefreshControl
@@ -264,40 +736,51 @@ export function Explore() {
           />
         }
         renderItem={({ item, index }) => (
-          <View style={{ flex: 1, maxWidth: '49%' }}><ProductCard deal={item} index={index} onOpen={setSheet} /></View>
+          <View style={styles.cardRowWrap}>
+            <ProductCard deal={item} index={index} onOpen={setSheet}
+              onReport={d => setSheet({ reportBatchId: d.id })} />
+          </View>
         )}
         onEndReached={() => {
           if (feed.hasNextPage && !feed.isFetching) void feed.fetchNextPage()
         }}
         ListFooterComponent={feed.isFetchingNextPage ? <ActivityIndicator color={color.acid} /> :
-          feed.isFetchNextPageError ? <Button onPress={() => feed.fetchNextPage()}>RETRY MORE DEALS</Button> : null}
+          feed.isFetchNextPageError ? <Button onPress={() => feed.fetchNextPage()}>{t('retryMoreDeals')}</Button> : null}
         ListEmptyComponent={feed.isPending ? <ActivityIndicator color={color.acid} /> :
-          feed.isError ? <Button onPress={() => feed.refetch()}>RETRY DEALS</Button> :
+          feed.isError ? <Button onPress={() => feed.refetch()}>{t('retryDeals')}</Button> :
           hasDealFilters
             ? <View style={{ gap: 10 }}>
-              <Empty title={t('noDealsFound')} text="No deals match your search or filters in this area." />
+              <Empty title={t('noDealsFound')} text={t('noDealsFoundDesc')} />
               <Button onPress={() => { setQuery(''); setDebounced(''); setCategory('All'); setFilters(defaultFilters); setRadius(25) }}>{t('clearFilters')}</Button>
             </View>
-            : <Empty title={t('noDealsYet')} text="Shops in this area haven’t listed any deals yet. Check back for new listings." />}
+            : <View style={{ gap: 10 }}>
+              <Empty title={t('noDealsYet')} text={t('noDealsYetDesc')} />
+              {radius < 25 && (
+                <Button onPress={() => setRadius(25)}>{t('widenSearch25')}</Button>
+              )}
+              {Boolean(place) && (
+                <Button onPress={() => { useShop.getState().setPlace(null); setRadius(25) }}>{t('resetLocationDefault')}</Button>
+              )}
+            </View>}
       />
       <MarketSheet sheet={sheet} close={close} open={setSheet} />
       {filterOpen && <Sheet title={t('filterDeals')} close={() => setFilterOpen(false)}>
-        <Label bold>Distance</Label>
+        <Label bold>{t('distanceLabel')}</Label>
         <View style={styles.chips}>{[3, 10, 25].map(distance => (
           <Button key={distance} selected={distance === draftRadius}
-            onPress={() => setDraftRadius(distance)}>{distance} km</Button>
+            onPress={() => setDraftRadius(distance)}>{distance} {t('kmUnit')}</Button>
         ))}</View>
-        <Label bold>Minimum discount</Label>
+        <Label bold>{t('minDiscountLabel')}</Label>
         <View style={styles.chips}>{[0, 40, 50, 60].map(percent => (
           <Button key={percent} selected={percent === draftFilters.minDiscount}
-            onPress={() => setDraftFilters({ ...draftFilters, minDiscount: percent })}>{percent === 0 ? 'Any' : `${percent}%+`}</Button>
+            onPress={() => setDraftFilters({ ...draftFilters, minDiscount: percent })}>{percent === 0 ? t('anyDiscount') : `${percent}%+`}</Button>
         ))}</View>
-        <Label bold>Listing type</Label>
-        <View style={styles.chips}>{[[undefined, 'All'], ['item', 'Single items'], ['surprise_bag', 'Surprise bags']].map(([kind, title]) => (
-          <Button key={title} selected={kind === draftFilters.listingKind}
+        <Label bold>{t('listingTypeLabel')}</Label>
+        <View style={styles.chips}>{[[undefined, tCategory(lang, 'All')], ['item', t('listingTypeItems')], ['surprise_bag', t('listingTypeBags')]].map(([kind, title], index) => (
+          <Button key={String(kind ?? index)} selected={kind === draftFilters.listingKind}
             onPress={() => setDraftFilters({ ...draftFilters, listingKind: kind })}>{title}</Button>
         ))}</View>
-        <Label bold>Sort by</Label>
+        <Label bold>{t('sortByLabel')}</Label>
         <View style={styles.chips}>{sortOptions.map(([sort, labelKey]) => (
           <Button key={sort} selected={sort === draftFilters.sort} onPress={() => setDraftFilters({ ...draftFilters, sort })}>{t(labelKey)}</Button>
         ))}</View>
@@ -317,6 +800,7 @@ export function Explore() {
           </View>
         </View>
       </Sheet>}
+      </KeyboardAvoidingView>
     </SafeAreaView>
   )
 }
@@ -324,50 +808,257 @@ export function Explore() {
 function MarketPage({ title, children, refreshControl = undefined, banner = undefined }) {
   const color = useTheme()
   const styles = getStyles(color)
+  const kbHeight = useKeyboardHeight()
   return <SafeAreaView edges={['top']} style={{ flex: 1, backgroundColor: color.background }}>
     <Header />
-    {banner}
-    <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" refreshControl={refreshControl}>
-      <Label display size={53} style={{ marginBottom: 12 }}>{title}</Label>
-      {children}
-    </ScrollView>
+    <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
+      {banner}
+      <ScrollView contentContainerStyle={[styles.content, { paddingBottom: kbHeight > 0 ? 72 : 24 }]} keyboardShouldPersistTaps="handled" refreshControl={refreshControl}>
+        <Label display size={53} style={{ marginBottom: 12 }}>{title}</Label>
+        {children}
+      </ScrollView>
+    </KeyboardAvoidingView>
   </SafeAreaView>
 }
 
-export function Saved() {
+function FollowedShopSection({ shop, onOpen, onOpenShop, onReport, onUnfollow, unfollowing }) {
+  const color = useTheme()
+  const styles = getStyles(color)
+  const { t, lang } = useT()
+  const feed = useDeals(shop.locality || 'Thane West', 'All', '', defaultFilters, shop.shopId)
+  const items = feed.data?.pages.flatMap(page => page.items) ?? []
+  const count = items.length || shop.dealCount || 0
+  return (
+    <View style={styles.followedShopSection}>
+      <View style={styles.followedShopCard}>
+        <View style={styles.followedShopTop}>
+          <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <Store size={16} color={color.acid} />
+              <Label bold size={17} numberOfLines={1} style={{ flexShrink: 1 }}>{shop.name}</Label>
+            </View>
+            <Label size={12} tone={color.muted}>
+              {tLocality(lang, shop.locality)} · {t(count === 1 ? 'activeDealOne' : 'activeDealMany', { count })}
+            </Label>
+          </View>
+          <View style={styles.followedCountPill}>
+            <Label bold size={11} tone={color.acid}>{t('followedShopListedHeader', { count })}</Label>
+          </View>
+        </View>
+        <ShopStatusLine openTime={shop.openTime} closeTime={shop.closeTime} detailed />
+        {shop.address ? (
+          <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 6 }}>
+            <MapPin size={14} color={color.muted} />
+            <Label size={12} tone={color.muted} style={{ flex: 1 }}>{shop.address}</Label>
+          </View>
+        ) : null}
+        <View style={styles.followedShopBtns}>
+          <View style={{ flex: 1 }}>
+            <Button primary onPress={() => onOpenShop(shop.shopId)}>{t('viewShop')}</Button>
+          </View>
+          {(shop.address || (shop.latitude != null && shop.longitude != null && (shop.latitude !== 0 || shop.longitude !== 0))) && (
+            <View style={{ flex: 1 }}>
+              <DirectionsButton latitude={shop.latitude} longitude={shop.longitude} address={shop.address} label={t('directions')} />
+            </View>
+          )}
+          <Button disabled={unfollowing} onPress={() => onUnfollow(shop.shopId)}>{t('unfollow')}</Button>
+        </View>
+      </View>
+
+      {feed.isPending && <ActivityIndicator color={color.acid} />}
+      {feed.isError && <Button onPress={() => feed.refetch()}>{t('retryShopDeals')}</Button>}
+      {feed.isSuccess && items.length === 0 && (
+        <View style={styles.followedEmptyItemsBox}>
+          <Label size={12} tone={color.muted}>{t('noShopDeals')}</Label>
+        </View>
+      )}
+      {items.length > 0 && (
+        <View style={styles.savedGrid}>
+          {items.map((item, index) => (
+            <ProductCard
+              key={item.id}
+              deal={item}
+              index={index}
+              onOpen={onOpen}
+              onReport={onReport}
+            />
+          ))}
+        </View>
+      )}
+      {feed.hasNextPage && (
+        <Button disabled={feed.isFetchingNextPage} onPress={() => feed.fetchNextPage()}>{t('moreDeals')}</Button>
+      )}
+    </View>
+  )
+}
+
+export function Following() {
   const router = useRouter()
+  const client = useQueryClient()
   const { fromProfile } = useLocalSearchParams()
   const color = useTheme()
   const styles = getStyles(color)
   const { t } = useT()
   const { sheet, setSheet, close } = useMarketSheet()
-  const saved = useShop(state => state.saved)
-  const clearSaved = useShop(state => state.clearSaved)
-  const query = useSavedDeals(saved.filter(id => !id.startsWith('demo-')))
-  const items = connected ? query.data ?? [] : deals.filter(item => saved.includes(item.id))
+  const follows = useFollowedShops()
+  const [selectedShopId, setSelectedShopId] = useState(null)
+  const unfollow = useMutation({
+    mutationFn: /** @param {string} shopId */ shopId => unfollowShop(shopId),
+    onSuccess: (_, shopId) => {
+      if (selectedShopId === shopId) setSelectedShopId(null)
+      void client.invalidateQueries({ queryKey: ['followed-shops'] })
+    },
+  })
+  const refetchFollows = useRef(follows.refetch)
+  refetchFollows.current = follows.refetch
+  useFocusEffect(useCallback(() => {
+    if (connected) void refetchFollows.current()
+  }, []))
+
+  const followedList = follows.data?.items ?? []
+  const visibleShops = selectedShopId
+    ? followedList.filter(shop => shop.shopId === selectedShopId)
+    : followedList
+
+  async function refreshAll() {
+    if (!connected) return
+    await Promise.all([
+      follows.refetch(),
+      client.invalidateQueries({ queryKey: ['deals'] }),
+    ])
+  }
+
   return <>
     <MarketPage
-      title={t('savedDeals')}
-      banner={<OfflineBanner visible={connected && query.isError} onRetry={() => { void query.refetch() }} />}
+      title={t('followedShopsPageTitle')}
+      banner={<OfflineBanner visible={connected && follows.isError} onRetry={() => { void refreshAll() }} />}
       refreshControl={
         <RefreshControl
-          refreshing={connected && query.isRefetching}
-          onRefresh={() => { if (connected) void query.refetch() }}
+          refreshing={connected && follows.isRefetching}
+          onRefresh={() => { void refreshAll() }}
           tintColor={color.acid}
           colors={[color.acid]}
         />
       }
     >
-      {fromProfile === '1' && <Button onPress={() => router.navigate('/profile')}>‹ Back to Profile</Button>}
+      {fromProfile === '1' && <Button onPress={() => router.navigate('/profile')}>{t('backToProfileShort')}</Button>}
+      {!connected ? (
+        <View style={styles.detailCard}>
+          <Label tone={color.muted}>{t('connectFollowing')}</Label>
+        </View>
+      ) : follows.isPending ? (
+        <ActivityIndicator color={color.acid} />
+      ) : follows.isError ? (
+        <Button onPress={() => follows.refetch()}>{t('retryNow')}</Button>
+      ) : followedList.length === 0 ? (
+        <View style={{ gap: 12 }}>
+          <Empty title={t('noFollowedTitle')} text={t('noFollowedDesc')} />
+          <View style={styles.chips}>
+            <View style={{ flex: 1 }}>
+              <Button primary onPress={() => router.navigate('/')}>{t('exploreDealsNav')}</Button>
+            </View>
+            <View style={{ flex: 1 }}>
+              <Button onPress={() => router.navigate('/radar')}>{t('openRadarNav')}</Button>
+            </View>
+          </View>
+        </View>
+      ) : (
+        <View style={{ gap: 16 }}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
+            <Button selected={selectedShopId === null} onPress={() => setSelectedShopId(null)}>
+              {t('allFollowedShops', { count: followedList.length })}
+            </Button>
+            {followedList.map(shop => (
+              <Button
+                key={shop.shopId}
+                selected={selectedShopId === shop.shopId}
+                onPress={() => setSelectedShopId(current => current === shop.shopId ? null : shop.shopId)}
+              >
+                {shop.name}{shop.dealCount ? ` (${shop.dealCount})` : ''}
+              </Button>
+            ))}
+          </ScrollView>
+
+          {visibleShops.map(shop => (
+            <FollowedShopSection
+              key={shop.shopId}
+              shop={shop}
+              onOpen={setSheet}
+              onOpenShop={id => setSheet({ shopId: id })}
+              onReport={d => setSheet({ reportBatchId: d.id })}
+              onUnfollow={id => unfollow.mutate(id)}
+              unfollowing={unfollow.isPending}
+            />
+          ))}
+        </View>
+      )}
+    </MarketPage>
+    <MarketSheet sheet={sheet} close={close} open={setSheet} />
+  </>
+}
+
+export function Saved() {
+  const router = useRouter()
+  const client = useQueryClient()
+  const { fromProfile } = useLocalSearchParams()
+  const color = useTheme()
+  const styles = getStyles(color)
+  const { t, lang } = useT()
+  const { sheet, setSheet, close } = useMarketSheet()
+  const saved = useShop(state => state.saved)
+  const clearSaved = useShop(state => state.clearSaved)
+  const query = useSavedDeals(saved.filter(id => !id.startsWith('demo-')))
+  const follows = useFollowedShops()
+  const unfollow = useMutation({
+    mutationFn: /** @param {string} shopId */ shopId => unfollowShop(shopId),
+    onSuccess: () => { void client.invalidateQueries({ queryKey: ['followed-shops'] }) },
+  })
+  const items = connected ? query.data ?? [] : deals.filter(item => saved.includes(item.id))
+  const followedList = follows.data?.items ?? []
+  return <>
+    <MarketPage
+      title={t('savedDeals')}
+      banner={<OfflineBanner visible={connected && (query.isError || follows.isError)} onRetry={() => { void query.refetch(); void follows.refetch() }} />}
+      refreshControl={
+        <RefreshControl
+          refreshing={connected && (query.isRefetching || follows.isRefetching)}
+          onRefresh={() => { if (connected) { void query.refetch(); void follows.refetch() } }}
+          tintColor={color.acid}
+          colors={[color.acid]}
+        />
+      }
+    >
+      {fromProfile === '1' && <Button onPress={() => router.navigate('/profile')}>{t('backToProfileShort')}</Button>}
+      {connected && followedList.length > 0 && (
+        <View style={{ gap: 8, marginBottom: 18 }}>
+          <ProfileSectionLabel>{t('followedShopsTitle')}</ProfileSectionLabel>
+          <ProfileCard>
+            {followedList.map((shop, idx) => (
+              <View key={shop.shopId} style={[styles.followRow, idx > 0 && styles.appearanceDivider]}>
+                <AnimatedPress pressScale={0.98} accessibilityRole="button" onPress={() => setSheet({ shopId: shop.shopId })} style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                  <Label bold size={14} numberOfLines={1}>{shop.name}</Label>
+                  <Label size={12} tone={color.muted} numberOfLines={1}>
+                    {tLocality(lang, shop.locality)}{shop.dealCount != null ? ` · ${t(shop.dealCount === 1 ? 'activeDealOne' : 'activeDealMany', { count: shop.dealCount })}` : ''}
+                  </Label>
+                </AnimatedPress>
+                <Button onPress={() => setSheet({ shopId: shop.shopId })}>{t('viewShop')}</Button>
+                <Button disabled={unfollow.isPending} onPress={() => unfollow.mutate(shop.shopId)}>{t('unfollow')}</Button>
+              </View>
+            ))}
+          </ProfileCard>
+          <Button onPress={() => router.navigate('/following')}>{t('viewAllFollowedBtn', { count: followedList.length })}</Button>
+        </View>
+      )}
       {connected && saved.some(id => !id.startsWith('demo-')) && query.isPending ? <ActivityIndicator color={color.acid} /> :
-        connected && query.isError ? <Button onPress={() => query.refetch()}>Retry saved deals</Button> :
+        connected && query.isError ? <Button onPress={() => query.refetch()}>{t('retryNow')}</Button> :
         items.length === 0 ? <View style={{ gap: 10 }}>
-          <Empty title={saved.length ? 'NO ACTIVE SAVED DEALS' : 'NOTHING SAVED YET'}
-            text={saved.length ? 'Saved deals appear here while they’re available.' : 'Tap the heart on any deal to find it here.'} />
+          <Empty title={saved.length ? t('nothingSavedActiveTitle') : t('nothingSavedTitle')}
+            text={saved.length ? t('nothingSavedActiveDesc') : t('nothingSavedDesc')} />
           {saved.length > 0 && <Button onPress={clearSaved}>{t('clearSaved')}</Button>}
         </View> :
         <View style={styles.savedGrid}>{items.map((item, index) =>
-          <View style={{ width: '48%' }} key={item.id}><ProductCard deal={item} index={index} onOpen={setSheet} /></View>)}</View>}
+          <ProductCard key={item.id} deal={item} index={index} onOpen={setSheet}
+            onReport={d => setSheet({ reportBatchId: d.id })} />)}</View>}
     </MarketPage>
     <MarketSheet sheet={sheet} close={close} open={setSheet} />
   </>
@@ -380,80 +1071,61 @@ const pickupCenters = {
 }
 const emptyShops = []
 
-function RadarShop({ shop, onOpen }) {
+function RadarShop({ shop, onOpen, onReport = undefined, showFollow = true }) {
   const color = useTheme()
   const styles = getStyles(color)
+  const { t } = useT()
   const follow = useFollowShop(shop.id)
   const feed = useDeals(shop.locality, 'All', '', { ...defaultFilters, discounted: true }, shop.id)
   const items = feed.data?.pages.flatMap(page => page.items) ?? []
   return <View style={{ gap: 10 }}>
     <View style={styles.chips}>
-      <View style={{ flex: 1 }}><DirectionsButton latitude={shop.latitude} longitude={shop.longitude} label="Directions" /></View>
-      {follow.ready && <View style={{ flex: 1 }}>
+      <View style={{ flex: 1 }}><DirectionsButton latitude={shop.latitude} longitude={shop.longitude} address={shop.address} label={t('directions')} /></View>
+      {showFollow && follow.ready && <View style={{ flex: 1 }}>
         <Button selected={follow.isFollowing} disabled={follow.toggle.isPending} onPress={() => follow.toggle.mutate()}>
-          {follow.isFollowing ? '✓ Following' : 'Follow shop'}
+          {follow.isFollowing ? t('followingShort') : t('followShort')}
         </Button>
       </View>}
     </View>
     {feed.isPending && <ActivityIndicator color={color.acid} />}
-    {feed.isError && <Button onPress={() => feed.refetch()}>Retry shop deals</Button>}
-    {feed.isSuccess && !items.length && <Label tone={color.muted}>No active deals at this shop.</Label>}
+    {feed.isError && <Button onPress={() => feed.refetch()}>{t('retryShopDeals')}</Button>}
+    {feed.isSuccess && !items.length && <Label tone={color.muted}>{t('noShopDeals')}</Label>}
     <View style={styles.savedGrid}>{items.map((item, index) =>
-      <View style={{ width: '48%' }} key={item.id}><ProductCard deal={item} index={index} onOpen={onOpen} /></View>)}</View>
-    {feed.hasNextPage && <Button disabled={feed.isFetchingNextPage} onPress={() => feed.fetchNextPage()}>More deals</Button>}
+      <ProductCard key={item.id} deal={item} index={index} onOpen={onOpen} onReport={onReport} />)}</View>
+    {feed.hasNextPage && <Button disabled={feed.isFetchingNextPage} onPress={() => feed.fetchNextPage()}>{t('moreDeals')}</Button>}
   </View>
+}
+
+function RadarShopAccordion({ shop, expanded, onOpen, onReport = undefined }) {
+  const mounted = useRef(expanded)
+  if (expanded) mounted.current = true
+  if (!mounted.current) return null
+  return (
+    <Collapsible open={expanded}>
+      <View style={{ padding: 12 }}>
+        <RadarShop shop={shop} onOpen={onOpen} onReport={onReport} />
+      </View>
+    </Collapsible>
+  )
 }
 
 export function Radar() {
   const color = useTheme()
   const styles = getStyles(color)
-  const { t } = useT()
+  const { t, lang } = useT()
   const { sheet, setSheet, close } = useMarketSheet()
   const locality = useShop(state => state.locality)
   const [selected, setSelected] = useState(null)
   const [showMap, setShowMap] = useState(false)
   const [radarShopSheet, setRadarShopSheet] = useState(null)
   const place = useShop(state => state.place)
-  const setPlace = useShop(state => state.setPlace)
   const radius = useShop(state => state.radius)
   const setRadius = useShop(state => state.setRadius)
-  const [finding, setFinding] = useState(false)
-  const [locationStatus, setLocationStatus] = useState('')
+  const { locate, finding, locationStatus } = useLocateMe(() => setSelected(null))
   const center = place?.coordinates ?? pickupCenters[locality] ?? pickupCenters['Thane West']
   const nearby = useNearbyShops(center, radius)
   const shops = nearby.data?.items ?? emptyShops
   const store = shops.find(shop => shop.id === selected)
-
-  async function locate() {
-    setFinding(true)
-    setLocationStatus('')
-    let timeout
-    try {
-      const grant = await Location.requestForegroundPermissionsAsync()
-      if (!grant.granted) {
-        setLocationStatus('Location access is off. Allow it in Settings or search for an address.')
-        return
-      }
-      if (!await Location.hasServicesEnabledAsync()) {
-        setLocationStatus('Turn on Location Services on your phone and try again.')
-        return
-      }
-      const { coords } = await Promise.race([
-        Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High }),
-        new Promise((_, reject) => { timeout = setTimeout(() => reject(new Error('location_timeout')), 15000) }),
-      ])
-      setPlace({ label: 'Current location', coordinates: [coords.longitude, coords.latitude], gps: true })
-      setSelected(null)
-      if (coords.accuracy != null && coords.accuracy > 100) {
-        setLocationStatus('Your phone returned an approximate location. Enable precise location for closer results.')
-      }
-    } catch {
-      setLocationStatus('Could not get your location. Try outdoors or search for an address.')
-    } finally {
-      clearTimeout(timeout)
-      setFinding(false)
-    }
-  }
 
   return <>
     <MarketPage
@@ -468,35 +1140,35 @@ export function Radar() {
         />
       }
     >
-      <ProfileSectionLabel>SEARCH AREA</ProfileSectionLabel>
+      <ProfileSectionLabel>{t('searchAreaTitle')}</ProfileSectionLabel>
       <View style={styles.radarSection}>
         <PlaceSearch />
         <ProfileCard>
           <ProfileRow Icon={Compass} disabled={finding} onPress={locate}
-            subtitle={locationStatus || (place?.gps ? 'Searching around your current location' : undefined)}>
-            {finding ? 'Finding your location…' : t('useMyLocation')}
+            subtitle={locationStatus || (place?.gps ? t('searchingCurrentLoc') : undefined)}>
+            {finding ? t('findingLocation') : t('useMyLocation')}
           </ProfileRow>
           <View style={styles.radarRadius}>
-            <ProfileSectionLabel>SEARCH RADIUS</ProfileSectionLabel>
+            <ProfileSectionLabel>{t('searchRadiusTitle')}</ProfileSectionLabel>
             <View style={styles.radarToggle}>
-              {[3, 10, 25].map(km => <Pressable key={km} accessibilityRole="button"
+              {[3, 10, 25].map(km => <AnimatedPress key={km} pressScale={0.93} accessibilityRole="button"
                 accessibilityState={{ selected: radius === km }} onPress={() => {
                   setRadius(km)
                   setSelected(null)
                 }} style={styles.radarOption}>
                 <View style={[styles.radarChip, radius === km && styles.radarChipActive]}>
-                  <Label bold tone={radius === km ? onAccent : color.text}>{km} km</Label>
+                  <Label bold tone={radius === km ? onAccent : color.text}>{km} {t('kmUnit')}</Label>
                 </View>
-              </Pressable>)}
+              </AnimatedPress>)}
             </View>
           </View>
         </ProfileCard>
       </View>
       <View style={styles.radarSection}>
-        <ProfileSectionLabel>NEARBY DEALS</ProfileSectionLabel>
+        <ProfileSectionLabel>{t('nearbyDealsTitle')}</ProfileSectionLabel>
         <ProfileCard>
           <ProfileRow Icon={showMap ? List : Map} onPress={() => setShowMap(value => !value)}
-            subtitle={nearby.isSuccess ? `${shops.length} ${shops.length === 1 ? 'shop' : 'shops'} within ${radius} km` : undefined}>
+            subtitle={nearby.isSuccess ? t(shops.length === 1 ? 'shopsWithinRadiusOne' : 'shopsWithinRadiusMany', { count: shops.length, radius }) : undefined}>
             {showMap ? t('backToList') : t('openMap')}
           </ProfileRow>
         </ProfileCard>
@@ -509,13 +1181,14 @@ export function Radar() {
                   <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
                     <Label bold size={15} numberOfLines={1}>{store.name}</Label>
                     <Label size={12} tone={color.muted} numberOfLines={1}>
-                      {store.distance.toFixed(1)} km · {store.locality} · {store.dealCount} {store.dealCount === 1 ? 'deal' : 'deals'}
+                      {store.distance.toFixed(1)} {t('kmUnit')} · {tLocality(lang, store.locality)} · {t(store.dealCount === 1 ? 'dealCountOne' : 'dealCountMany', { count: store.dealCount })}
                     </Label>
+                    <ShopStatusLine openTime={store.openTime} closeTime={store.closeTime} />
                     <ShopScoreBadge shopRating={store.shopRating} />
                   </View>
-                  <Pressable accessibilityRole="button" accessibilityLabel="Dismiss shop preview" onPress={() => setSelected(null)} style={styles.previewClose}>
+                  <AnimatedPress pressScale={0.86} accessibilityRole="button" accessibilityLabel="Dismiss shop preview" onPress={() => setSelected(null)} style={styles.previewClose}>
                     <X size={16} color={color.muted} />
-                  </Pressable>
+                  </AnimatedPress>
                 </View>
                 <View style={styles.chips}>
                   <View style={{ flex: 1 }}>
@@ -529,32 +1202,36 @@ export function Radar() {
             )}
           </View>
         )}
-        {!connected && <ProfileCard><Label tone={color.muted} style={styles.radarMessage}>Connect to LastCart to see verified shop locations.</Label></ProfileCard>}
+        {!connected && <ProfileCard><Label tone={color.muted} style={styles.radarMessage}>{t('connectRadar')}</Label></ProfileCard>}
         {connected && nearby.isPending && <ProfileCard><ActivityIndicator style={styles.radarMessage} color={color.acid} accessibilityLabel="Loading nearby shops" /></ProfileCard>}
-        {nearby.isError && <ProfileCard><ProfileRow Icon={Search} onPress={() => nearby.refetch()}>Could not load shops. Retry</ProfileRow></ProfileCard>}
+        {nearby.isError && <ProfileCard><ProfileRow Icon={Search} onPress={() => nearby.refetch()}>{t('radarLoadError')}</ProfileRow></ProfileCard>}
         {nearby.isSuccess && !shops.length && <ProfileCard>
           <View style={styles.radarEmpty}>
             <View style={styles.radarEmptyIcon}><ShoppingBag size={21} color={color.acid} /></View>
             <View style={styles.radarEmptyText}>
-              <Label bold>No shops with active discounts</Label>
-              <Label size={12} tone={color.muted}>Try a wider radius or search a different address.</Label>
+              <Label bold>{t('noNearbyShopsTitle')}</Label>
+              <Label size={12} tone={color.muted}>{t('noNearbyShopsDesc')}</Label>
             </View>
           </View>
         </ProfileCard>}
         {(!showMap ? shops : emptyShops).map(shop => <ProfileCard key={shop.id}>
-          <ProfileRow Icon={ShoppingBag} detail={`${shop.distance.toFixed(1)} km`}
-            subtitle={`${shop.locality} · ${shop.dealCount} active ${shop.dealCount === 1 ? 'deal' : 'deals'}${shop.shopRating?.total ? ` · ★ ${shop.shopRating.scorePercent}% (${shop.shopRating.total})` : ''}`}
+          <ProfileRow Icon={ShoppingBag} detail={`${shop.distance.toFixed(1)} ${t('kmUnit')}`}
+            subtitle={`${tLocality(lang, shop.locality)} · ${t(shop.dealCount === 1 ? 'activeDealOne' : 'activeDealMany', { count: shop.dealCount })}${shop.shopRating?.total ? ` · ★ ${shop.shopRating.scorePercent}% (${shop.shopRating.total})` : ''}`}
             onPress={() => setSelected(store?.id === shop.id ? null : shop.id)}>
             {shop.name}
           </ProfileRow>
-          {store?.id === shop.id && <View style={{ padding: 12 }}>
-            <RadarShop shop={store} onOpen={setSheet} />
-          </View>}
+          <RadarShopAccordion shop={shop} expanded={store?.id === shop.id} onOpen={setSheet} onReport={d => setSheet({ reportBatchId: d.id })} />
         </ProfileCard>)}
       </View>
     </MarketPage>
-    {radarShopSheet && <Sheet title={radarShopSheet.name.toUpperCase()} backLabel={t('backToList')} close={() => setRadarShopSheet(null)}>
-      <RadarShop shop={radarShopSheet} onOpen={deal => { setRadarShopSheet(null); setSheet(deal) }} />
+    {radarShopSheet && <Sheet
+      fullScreen
+      title={radarShopSheet.name.toUpperCase()}
+      headerRight={<FollowShopPill shopId={radarShopSheet.id} />}
+      backLabel={t('backToList')}
+      close={() => setRadarShopSheet(null)}
+    >
+      <RadarShop shop={radarShopSheet} showFollow={false} onOpen={deal => { setRadarShopSheet(null); setSheet(deal) }} onReport={d => { setRadarShopSheet(null); setSheet({ reportBatchId: d.id }) }} />
     </Sheet>}
     <MarketSheet sheet={sheet} close={close} open={setSheet} />
   </>
@@ -567,6 +1244,8 @@ export function Profile() {
   const { sheet, setSheet, close } = useMarketSheet()
   const appearance = useShop(state => state.appearance)
   const setAppearance = useShop(state => state.setAppearance)
+  const radius = useShop(state => state.radius)
+  const setRadius = useShop(state => state.setRadius)
   const savedIds = useShop(state => state.saved)
   const serverSaved = useSavedDeals(savedIds.filter(id => !id.startsWith('demo-')))
   const savedCount = connected
@@ -574,18 +1253,33 @@ export function Profile() {
     : savedIds.length
   const stats = useQuery({ queryKey: ['customer-stats'], queryFn: customerStats, enabled: connected })
   const preferences = useQuery({ queryKey: ['pickup-preferences'], queryFn: pickupPreferences, enabled: connected })
+  const ordersQuery = useQuery({ queryKey: ['reservations'], queryFn: reservations, enabled: connected })
+  const followsQuery = useFollowedShops()
+  const followedCount = followsQuery.data?.items?.length ?? 0
   const client = useQueryClient()
   const [refreshingProfile, setRefreshingProfile] = useState(false)
   const completed = stats.data?.completedOrders
   const savings = stats.data?.totalSavedPaise
   const router = useRouter()
+  const { order: linkedOrderIdParam } = useLocalSearchParams()
+  const linkedOrderId = Array.isArray(linkedOrderIdParam) ? linkedOrderIdParam[0] : linkedOrderIdParam
+  const openedOrderParam = useRef(null)
   const [order, setOrder] = useState(null)
+  const kbHeight = useKeyboardHeight()
+  useEffect(() => {
+    if (!linkedOrderId || openedOrderParam.current === linkedOrderId) return
+    const match = ordersQuery.data?.items?.find(item => item.id === linkedOrderId)
+    if (match) {
+      openedOrderParam.current = linkedOrderId
+      setOrder(match)
+    }
+  }, [linkedOrderId, ordersQuery.data])
   async function refreshProfile() {
     setRefreshingProfile(true)
     try {
       await Promise.all([
         client.invalidateQueries({ queryKey: ['reservations'] }),
-        ...(connected ? [stats.refetch(), preferences.refetch(), serverSaved.refetch()] : []),
+        ...(connected ? [stats.refetch(), preferences.refetch(), serverSaved.refetch(), followsQuery.refetch()] : []),
       ])
     } finally {
       setRefreshingProfile(false)
@@ -597,12 +1291,13 @@ export function Profile() {
         <BrandLockup compact />
         <ProfileSectionLabel>{t('tabProfile').toUpperCase()}</ProfileSectionLabel>
       </View>
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
       <OfflineBanner
         visible={connected && (stats.isError || preferences.isError || serverSaved.isError)}
         onRetry={() => { void refreshProfile() }}
       />
       <ScrollView
-        contentContainerStyle={styles.profileContent}
+        contentContainerStyle={[styles.profileContent, { paddingBottom: kbHeight > 0 ? 72 : 30 }]}
         keyboardShouldPersistTaps="handled"
         refreshControl={
           <RefreshControl
@@ -614,45 +1309,47 @@ export function Profile() {
         }
       >
         <AccountPanel completed={completed} savings={savings}>
-          <ProfileSectionLabel>SEARCH AREA</ProfileSectionLabel>
+          <ProfileSectionLabel>{t('searchAreaTitle')}</ProfileSectionLabel>
           <PlaceSearch />
           <ProfileSectionLabel>{t('orderHistoryTitle')}</ProfileSectionLabel>
           <RecentOrdersPreview onOrder={item => setOrder(item)} onViewAll={() => setSheet('history')} />
-          <ProfileSectionLabel>ACTIVITY &amp; PREFERENCES</ProfileSectionLabel>
+          <ProfileSectionLabel>{t('activityPrefsTitle')}</ProfileSectionLabel>
           <ProfileCard>
-            <ProfileRow Icon={Heart} subtitle={`${savedCount} ${savedCount === 1 ? 'deal' : 'deals'} saved`} onPress={() => router.navigate({ pathname: '/saved', params: { fromProfile: '1' } })}>{t('savedDeals')}</ProfileRow>
-            <ProfileRow Icon={Clock} divided subtitle={completed != null ? `${completed} completed` : 'View your orders'}
+            <ProfileRow Icon={Heart} subtitle={t(savedCount === 1 ? 'savedDealOne' : 'savedDealMany', { count: savedCount })} onPress={() => router.navigate({ pathname: '/saved', params: { fromProfile: '1' } })}>{t('savedDeals')}</ProfileRow>
+            <ProfileRow Icon={Store} divided subtitle={followedCount > 0 ? t(followedCount === 1 ? 'followedShopsCountOne' : 'followedShopsCountMany', { count: followedCount }) : t('followedShopsSub')} onPress={() => router.navigate({ pathname: '/following', params: { fromProfile: '1' } })}>{t('followedShopsTitle')}</ProfileRow>
+            <ProfileRow Icon={Clock} divided subtitle={completed != null ? t('completedOrdersCount', { count: completed }) : t('viewYourOrders')}
               onPress={() => setSheet('history')}>{t('orderHistoryTitle')}</ProfileRow>
-            <ProfileRow Icon={Bell} divided subtitle={preferences.data ? (preferences.data.pickupUpdates ? 'Updates enabled' : 'Updates off') : undefined}
-              onPress={() => setSheet('updates')}>Pickup update preferences</ProfileRow>
-            <ProfileRow Icon={SlidersHorizontal} divided subtitle={`${appearanceLabels[appearance]} · ${languages.find(item => item.id === lang)?.label ?? 'English'}`}
-              onPress={() => setSheet('appearance')}>Preferences</ProfileRow>
+            <ProfileRow Icon={Bell} divided subtitle={preferences.data ? (preferences.data.pickupUpdates ? t('updatesEnabled') : t('updatesOff')) : undefined}
+              onPress={() => setSheet('updates')}>{t('pickupUpdatesRow')}</ProfileRow>
+            <ProfileRow Icon={SlidersHorizontal} divided subtitle={`${t(appearanceLabelKeys[appearance])} · ${languages.find(item => item.id === lang)?.label ?? 'English'} · ${radius} ${t('kmUnit')}`}
+              onPress={() => setSheet('appearance')}>{t('preferencesRow')}</ProfileRow>
             <ProfileRow Icon={List} divided onPress={() => {
-              void Linking.openURL(termsUrl).catch(() => Alert.alert('Could not open terms', 'Visit ' + termsUrl + ' in your browser.'))
-            }}>Marketplace terms</ProfileRow>
+              void Linking.openURL(termsUrl).catch(() => Alert.alert(t('couldNotOpenTermsTitle'), t('couldNotOpenTermsBody', { url: termsUrl })))
+            }}>{t('marketTermsTitle')}</ProfileRow>
           </ProfileCard>
         </AccountPanel>
       </ScrollView>
+      </KeyboardAvoidingView>
     </SafeAreaView>
-    {sheet === 'appearance' && <Sheet title="PREFERENCES" backLabel="Back to Profile" close={close}>
+    {sheet === 'appearance' && <Sheet title={t('preferencesTitle')} backLabel={t('backToProfileLabel')} close={close}>
       <Label bold>{t('appearanceLabel')}</Label>
       <ProfileCard>
-        {Object.entries(appearanceLabels).map(([value, label], index) => (
-          <Pressable key={value} accessibilityRole="radio" accessibilityState={{ checked: value === appearance }}
+        {Object.entries(appearanceLabelKeys).map(([value, key], index) => (
+          <AnimatedPress key={value} pressScale={0.98} accessibilityRole="radio" accessibilityState={{ checked: value === appearance }}
             onPress={() => setAppearance(value)}>
             <View style={[styles.appearanceRow, index > 0 && styles.appearanceDivider]}>
-              <Label bold>{label}</Label>
+              <Label bold>{t(key)}</Label>
               <View style={[styles.radio, value === appearance && styles.radioSelected]}>
                 {value === appearance && <View style={styles.radioDot} />}
               </View>
             </View>
-          </Pressable>
+          </AnimatedPress>
         ))}
       </ProfileCard>
       <Label bold>{t('languageLabel')}</Label>
       <ProfileCard>
         {languages.map((item, index) => (
-          <Pressable key={item.id} accessibilityRole="radio" accessibilityState={{ checked: item.id === lang }}
+          <AnimatedPress key={item.id} pressScale={0.98} accessibilityRole="radio" accessibilityState={{ checked: item.id === lang }}
             onPress={() => setLanguage(item.id)}>
             <View style={[styles.appearanceRow, index > 0 && styles.appearanceDivider]}>
               <Label bold>{item.label}</Label>
@@ -660,49 +1357,67 @@ export function Profile() {
                 {item.id === lang && <View style={styles.radioDot} />}
               </View>
             </View>
-          </Pressable>
+          </AnimatedPress>
+        ))}
+      </ProfileCard>
+      <Label bold>{t('searchRadiusTitle')}</Label>
+      <ProfileCard>
+        {[3, 10, 25].map((km, index) => (
+          <AnimatedPress key={km} pressScale={0.98} accessibilityRole="radio" accessibilityState={{ checked: km === radius }}
+            onPress={() => setRadius(km)}>
+            <View style={[styles.appearanceRow, index > 0 && styles.appearanceDivider]}>
+              <Label bold>{km} {t('kmUnit')}</Label>
+              <View style={[styles.radio, km === radius && styles.radioSelected]}>
+                {km === radius && <View style={styles.radioDot} />}
+              </View>
+            </View>
+          </AnimatedPress>
         ))}
       </ProfileCard>
     </Sheet>}
-    {sheet === 'history' && <Sheet title={t('orderHistoryTitle')} backLabel="Back to Profile" close={close}>
+    {sheet === 'history' && <Sheet title={t('orderHistoryTitle')} backLabel={t('backToProfileLabel')} close={close}>
       <PickupHistory onOrder={item => { close(); setOrder(item) }} />
     </Sheet>}
-    {sheet === 'updates' && <Sheet title="PICKUP UPDATE PREFERENCES" backLabel="Back to Profile" close={close}>
-      {preferences.data ? <PickupUpdates /> : <Label tone={color.muted}>{connected ? 'Pickup preferences are unavailable right now.' : 'Connect to LastCart to manage updates.'}</Label>}
-      {connected && preferences.isError && <Button onPress={() => preferences.refetch()}>Retry</Button>}
+    {sheet === 'updates' && <Sheet title={t('pickupUpdatesTitle')} backLabel={t('backToProfileLabel')} close={close}>
+      {preferences.data ? <PickupUpdates /> : <Label tone={color.muted}>{connected ? t('pickupPrefsUnavailable') : t('pickupPrefsConnect')}</Label>}
+      {connected && preferences.isError && <Button onPress={() => preferences.refetch()}>{t('retryNow')}</Button>}
     </Sheet>}
-    {order && <OrderSheet key={order.id} order={order} backLabel="Back to orders" close={() => { setOrder(null); setSheet('history') }} />}
+    {order && <OrderSheet key={order.id} order={order} backLabel={t('backToOrdersLabel')} close={() => { setOrder(null); setSheet('history') }} />}
   </>
 }
 
-const appearanceLabels = { dark: 'Dark mode', light: 'Light mode', system: 'Same as system' }
+const appearanceLabelKeys = { dark: 'appearanceDark', light: 'appearanceLight', system: 'appearanceSystem' }
 
-const getStyles = themedStyles(color => StyleSheet.create({
+const getStyles = themedStyles(color => {
+  const cardShadow = color.mode === 'light'
+    ? { shadowColor: '#1C2414', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.06, shadowRadius: 8, elevation: 2 }
+    : {}
+  return StyleSheet.create({
   appearanceRow: { minHeight: 50, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  appearanceDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderColor: color.line },
+  appearanceDivider: { paddingTop: 2 },
   radio: { width: 20, height: 20, borderRadius: 10, backgroundColor: color.buttonFill, alignItems: 'center', justifyContent: 'center' },
   radioSelected: { backgroundColor: accentFill },
   radioDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: onAccent },
-  profileHeader: { minHeight: 54, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: color.line },
+  profileHeader: { minHeight: 54, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: color.background },
   profileContent: { paddingHorizontal: 15, paddingTop: 20, paddingBottom: 30, gap: 13 },
-  header: { paddingHorizontal: 17, minHeight: 64, alignItems: 'center', justifyContent: 'space-between', flexDirection: 'row', borderBottomWidth: 1, borderColor: color.line },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  header: { paddingHorizontal: 17, minHeight: 62, alignItems: 'center', justifyContent: 'space-between', flexDirection: 'row', backgroundColor: color.background },
+  row: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 },
   content: { padding: 16, paddingBottom: 24 },
-  search: { height: 48, marginBottom: 14, paddingLeft: 11, flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 14, backgroundColor: color.input.fill },
+  search: { height: 48, marginBottom: 14, paddingLeft: 12, paddingRight: 4, flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 14, backgroundColor: color.input.fill },
   input: { flex: 1, color: color.input.text, fontFamily: fonts.body, paddingVertical: 0, height: 46 },
-  hit: { width: 44, height: 44, backgroundColor: color.buttonFill, borderRadius: 9, alignItems: 'center', justifyContent: 'center' },
-  chips: { flexDirection: 'row', gap: 6 },
-  section: { paddingTop: 16, paddingBottom: 12, gap: 5 },
-  columns: { gap: 9, marginBottom: 9 },
+  hit: { width: 42, height: 42, backgroundColor: color.buttonFill, borderRadius: 11, alignItems: 'center', justifyContent: 'center' },
+  chips: { flexDirection: 'row', gap: 8 },
+  section: { paddingTop: 16, paddingBottom: 12, gap: 6 },
+  cardRowWrap: { marginBottom: 14 },
   empty: { minHeight: 160, justifyContent: 'center', alignItems: 'center', padding: 12, gap: 7 },
   strike: { textDecorationLine: 'line-through' },
-  savedGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 10 },
-  block: { borderWidth: 1, borderColor: color.line, backgroundColor: color.panel, padding: 13, gap: 9, marginBottom: 12 },
+  savedGrid: { gap: 12 },
+  block: { borderRadius: 16, backgroundColor: color.panel, padding: 14, gap: 9, marginBottom: 12, ...cardShadow },
   radarSection: { gap: 9, marginTop: 10, marginBottom: 16 },
-  radarRadius: { paddingHorizontal: 14, paddingVertical: 12, gap: 8, borderTopWidth: StyleSheet.hairlineWidth, borderColor: color.line },
+  radarRadius: { paddingHorizontal: 14, paddingVertical: 12, gap: 8, backgroundColor: color.surface, margin: 8, borderRadius: 12 },
   radarToggle: { flexDirection: 'row', gap: 6, borderRadius: 12, backgroundColor: color.background, padding: 4 },
   radarOption: { flex: 1, minWidth: 0 },
-  radarChip: { minHeight: 44, padding: 5, borderRadius: 8, backgroundColor: color.buttonFill, alignItems: 'center', justifyContent: 'center' },
+  radarChip: { minHeight: 44, padding: 5, borderRadius: 9, backgroundColor: color.buttonFill, alignItems: 'center', justifyContent: 'center' },
   radarChipActive: { backgroundColor: accentFill },
   radarMessage: { padding: 14 },
   radarEmpty: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14 },
@@ -713,9 +1428,99 @@ const getStyles = themedStyles(color => StyleSheet.create({
   mapFrame: { position: 'relative' },
   mapPreview: {
     position: 'absolute', left: 10, right: 10, bottom: 10,
-    borderRadius: 16, borderWidth: 1, borderColor: color.line,
-    backgroundColor: color.panel, padding: 12, gap: 10,
+    borderRadius: 16, backgroundColor: color.panel, padding: 12, gap: 10,
+    ...(color.mode === 'light' ? { shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.08, shadowRadius: 8, elevation: 4 } : {}),
   },
   mapPreviewHead: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
   previewClose: { width: 34, height: 34, alignItems: 'center', justifyContent: 'center' },
-}))
+  detailScreenRoot: { flex: 1, backgroundColor: color.background },
+  detailTopBar: {
+    minHeight: 52, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10,
+  },
+  detailTitleBtn: { flex: 1, minWidth: 0, justifyContent: 'center', minHeight: 40 },
+  detailScrollContent: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 32 },
+  topHeaderActions: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  topIconBtn: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
+  heroPassCard: { borderRadius: 22, overflow: 'hidden', backgroundColor: accentFill, ...cardShadow },
+  heroPassTopRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingTop: 16 },
+  heroBrandText: { flex: 1, letterSpacing: 1.2 },
+  heroSamplePill: {
+    minHeight: 28, paddingHorizontal: 12, borderRadius: 10, backgroundColor: '#000000',
+    alignItems: 'center', justifyContent: 'center',
+  },
+  heroPassBody: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16 },
+  heroPassTextCol: { flex: 1, minWidth: 0 },
+  heroOverline: { letterSpacing: 1.4, opacity: 0.85 },
+  heroTitle: { lineHeight: 26, marginTop: 4 },
+  heroPriceRow: { flexDirection: 'row', alignItems: 'baseline', gap: 6, marginTop: 12 },
+  heroOriginalPrice: { width: 68, textAlign: 'right', textDecorationLine: 'line-through', opacity: 0.72 },
+  heroArtColumn: { width: 136, height: 112, borderRadius: 14, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
+  heroShelfFooter: {
+    flexDirection: 'row', alignItems: 'center', gap: 14,
+    backgroundColor: '#000000', paddingHorizontal: 16, paddingVertical: 14,
+  },
+  heroShelfCol: { flex: 1, minWidth: 0, gap: 4 },
+  heroShelfDivider: { width: 1, height: 34, backgroundColor: 'rgba(255,255,255,0.28)' },
+  sectionWrap: { marginTop: 22 },
+  sectionWrapLarge: { marginTop: 28 },
+  sectionHeading: { lineHeight: 26 },
+  bodyCopy: { marginTop: 10, lineHeight: 22 },
+  subCopy: { marginTop: 6, lineHeight: 22 },
+  detailCard: { marginTop: 10, padding: 16, borderRadius: 18, backgroundColor: color.panel, ...cardShadow },
+  shopCardHead: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  sampleFollowBox: {
+    minHeight: 44, minWidth: 72, paddingHorizontal: 14, borderRadius: 10,
+    backgroundColor: color.buttonFill, alignItems: 'center', justifyContent: 'center', flexShrink: 0,
+  },
+  shopLogoTile: {
+    width: 48, height: 48, borderRadius: 10, backgroundColor: color.purpleSurface,
+    alignItems: 'center', justifyContent: 'center', flexShrink: 0,
+  },
+  shopCardDivider: { height: 1, backgroundColor: color.line, marginVertical: 14 },
+  shopMetaRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, paddingVertical: 6 },
+  specList: { marginTop: 10, gap: 6 },
+  specRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, paddingVertical: 6 },
+  specLabel: { width: 104, flexShrink: 0 },
+  specValue: { flex: 1, lineHeight: 22 },
+  snapshotRow: { flexDirection: 'row', gap: 10, marginTop: 10 },
+  snapshotTile: { flex: 1, padding: 14, borderRadius: 10, backgroundColor: color.surface, gap: 3 },
+  pickupWindowBox: { marginTop: 22, padding: 16, borderRadius: 18, backgroundColor: color.panel, gap: 8, ...cardShadow },
+  pickupWindowRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  reportRedBtn: {
+    marginTop: 22, minHeight: 48, borderRadius: 10, paddingHorizontal: 16,
+    backgroundColor: color.mode === 'light' ? '#C7442B' : coralFill,
+    flexDirection: 'row', alignItems: 'center', gap: 12,
+  },
+  carouselHeaderRow: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', gap: 12 },
+  stickyFooterBar: { paddingHorizontal: 16, paddingTop: 10, paddingBottom: 10, backgroundColor: color.background, gap: 6 },
+  stickyFooterRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  stickyQtyStepper: {
+    flexDirection: 'row', alignItems: 'center', gap: 2, padding: 4, borderRadius: 12, backgroundColor: color.surface,
+  },
+  qtyStepBtn: { width: 34, height: 38, borderRadius: 9, backgroundColor: color.buttonFill, alignItems: 'center', justifyContent: 'center' },
+  stickyPriceCol: { flex: 1, minWidth: 0, gap: 1 },
+  stickyCtaBtn: {
+    minHeight: 48, paddingHorizontal: 18, borderRadius: 12, backgroundColor: accentFill,
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
+  },
+  tagSummaryRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  tagSummaryPill: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999, backgroundColor: color.accentSurface },
+  followRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14, paddingVertical: 12 },
+  followedShopSection: { gap: 12, marginBottom: 10 },
+  followedShopCard: { padding: 16, borderRadius: 18, backgroundColor: color.panel, gap: 10, ...cardShadow },
+  followedShopTop: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 },
+  followedCountPill: { paddingHorizontal: 9, paddingVertical: 4, borderRadius: 9, backgroundColor: color.accentSurface },
+  followedShopBtns: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingTop: 2 },
+  followedEmptyItemsBox: { padding: 14, borderRadius: 14, backgroundColor: color.surface },
+  advisoryBox: { padding: 13, borderRadius: 14, backgroundColor: color.dangerSurface, gap: 6 },
+  relatedStrip: { gap: 12, paddingTop: 12, paddingRight: 16 },
+  relatedTile: { width: 232, borderRadius: 18, backgroundColor: color.panel, overflow: 'hidden', ...cardShadow },
+  relatedTileMedia: {
+    height: 158, backgroundColor: accentFill, paddingHorizontal: 14, paddingVertical: 10,
+    alignItems: 'center', justifyContent: 'center',
+  },
+  relatedArtBox: { width: '100%', height: '100%', borderRadius: 12, overflow: 'hidden' },
+  relatedTileBody: { padding: 14, gap: 6 },
+  relatedPriceRow: { flexDirection: 'row', alignItems: 'baseline', gap: 6 },
+  relatedOriginalPrice: { width: 52, textAlign: 'right', textDecorationLine: 'line-through' },
+}) })

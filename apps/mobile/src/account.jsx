@@ -1,29 +1,30 @@
+import { TERMS_VERSION } from '@lastcart/shared'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import Constants from 'expo-constants'
 import { useRouter } from 'expo-router'
 import { useState } from 'react'
-import { Platform, Pressable, StyleSheet, TextInput, View } from 'react-native'
+import { Platform, StyleSheet, TextInput, View } from 'react-native'
 import {
-  capabilities, connected, currentAccount, deleteAccount, registerDevice, signOut, unregisterDevice,
+  capabilities, completeProfile, connected, currentAccount, deleteAccount, registerDevice, signOut, unregisterDevice,
 } from './api'
 import { resetAccountQueries } from './entry'
 import { useShop } from './state'
-import { Bell, ChevronRight, Key, LogOut, ShoppingBag, Trash, User } from './icons'
+import { Bell, ChevronRight, Edit, Key, LogOut, ShoppingBag, Trash, User } from './icons'
 import { money } from './demo'
+import { useT } from './i18n'
 import { accentFill, onAccent, useTheme, themedStyles } from './theme'
-import { Button, Label, Sheet } from './ui'
+import { AnimatedPress, Button, Label, Sheet } from './ui'
 
 export function ProfileRow({ children, onPress, detail = undefined, subtitle = undefined, disabled = false, Icon = User, destructive = false, divided = false }) {
   const color = useTheme()
   const styles = getStyles(color)
   const change = detail === 'Change'
-  return <Pressable accessibilityRole="button" accessibilityState={{ disabled: Boolean(disabled) }}
+  return <AnimatedPress accessibilityRole="button" accessibilityState={{ disabled: Boolean(disabled) }}
     accessibilityLabel={[children, subtitle, detail].filter(value => value != null).join(', ')}
-    disabled={disabled} onPress={onPress} android_ripple={{ color: '#ffffff16' }}
-    style={({ pressed }) => [pressed && !disabled && { opacity: 0.72 }]}>
+    disabled={disabled} pressScale={0.985} pressOpacity={0.78} onPress={onPress} android_ripple={{ color: '#80808025' }}>
     <View style={[styles.row, divided && styles.divided, destructive && styles.destructive, disabled && styles.disabled]}>
-      <View style={[styles.icon, destructive && styles.deleteIcon]}>
-        <Icon size={destructive ? 16 : 20} color={destructive ? color.orange : color.acid} />
+      <View style={[styles.icon, Icon === ShoppingBag && { backgroundColor: color.purpleSurface }, destructive && styles.deleteIcon]}>
+        <Icon size={destructive ? 16 : 20} color={destructive ? color.coral : (Icon === ShoppingBag ? color.purple : color.acid)} />
       </View>
       <View style={destructive ? undefined : styles.rowLabel}>
         <Label bold size={14}>{children}</Label>
@@ -32,9 +33,9 @@ export function ProfileRow({ children, onPress, detail = undefined, subtitle = u
       {detail != null && <View style={change ? styles.change : styles.badge}>
         <Label bold size={11} tone={change ? color.text : onAccent}>{detail}</Label>
       </View>}
-      {!change && !destructive && <ChevronRight size={17} color={Icon === ShoppingBag && detail == null ? color.acid : color.muted} />}
+      {!change && !destructive && <ChevronRight size={17} color={Icon === ShoppingBag && detail == null ? color.purple : color.muted} />}
     </View>
-  </Pressable>
+  </AnimatedPress>
 }
 
 export function ProfileCard({ children }) {
@@ -52,14 +53,25 @@ export function ProfileSectionLabel({ children }) {
 export function AccountPanel({ children, completed = undefined, savings = 0 }) {
   const color = useTheme()
   const styles = getStyles(color)
+  const { t } = useT()
   const client = useQueryClient()
   const router = useRouter()
   const features = useQuery({ queryKey: ['capabilities'], queryFn: capabilities, enabled: connected })
   const account = useQuery({ queryKey: ['account'], queryFn: currentAccount, enabled: connected })
   const [mode, setMode] = useState(null)
+  const [editName, setEditName] = useState('')
+  const [editPhone, setEditPhone] = useState('')
   const [password, setPassword] = useState('')
   const [deleteConfirm, setDeleteConfirm] = useState('')
   const [notice, setNotice] = useState('')
+  const editProfile = useMutation({
+    mutationFn: () => completeProfile({ name: editName.trim(), phone: editPhone.trim(), termsVersion: TERMS_VERSION }),
+    onSuccess: updated => {
+      client.setQueryData(['account'], updated)
+      setNotice('profileSavedNotice')
+      setMode(null)
+    },
+  })
   const act = useMutation({
     mutationFn: /** @param {string} next */ next => next === 'exit' ? signOut() : deleteAccount(password),
     onSuccess: () => {
@@ -83,15 +95,20 @@ export function AccountPanel({ children, completed = undefined, savings = 0 }) {
       const token = await notifications.getExpoPushTokenAsync({ projectId })
       await registerDevice(token.data)
     },
-    onSuccess: (_result, enable) => setNotice(enable ? 'Device notifications enabled.' : 'Device notifications disabled.'),
+    onSuccess: (_result, enable) => setNotice(enable ? 'notifEnabledNotice' : 'notifDisabledNotice'),
   })
   const signedIn = account.data
   const checking = connected && account.isPending
   const openEntry = mode => router.push({ pathname: '/welcome', params: { role: 'customer', mode, fromProfile: '1' } })
   function open(next) {
     act.reset()
+    editProfile.reset()
     setPassword('')
     setDeleteConfirm('')
+    if (next === 'edit' && signedIn) {
+      setEditName(signedIn.name || '')
+      setEditPhone(signedIn.phone || '')
+    }
     setMode(next)
   }
   return (
@@ -103,67 +120,84 @@ export function AccountPanel({ children, completed = undefined, savings = 0 }) {
             : <User size={22} color={onAccent} />}</View>
           <View style={styles.rowLabel}>
             <Label accessibilityRole="header" bold size={23}>
-              {signedIn ? signedIn.name || 'Your account' : checking || account.isError ? 'Your profile' : 'Guest shopper'}
+              {signedIn ? signedIn.name || t('yourAccount') : checking || account.isError ? t('yourProfile') : t('guestShopper')}
             </Label>
-            {signedIn && <Label tone={color.muted} size={12} numberOfLines={2}>{signedIn.email}</Label>}
-            {!checking && !account.isError && !signedIn && <Label tone={color.muted} size={12}>Guest reservations stay on this device.</Label>}
+            {signedIn && <Label tone={color.muted} size={12} numberOfLines={2}>{signedIn.email}{signedIn.phone ? ` · ${signedIn.phone}` : ''}</Label>}
+            {!checking && !account.isError && !signedIn && <Label tone={color.muted} size={12}>{t('guestReservationsNote')}</Label>}
           </View>
-          {signedIn && <Label bold size={10} tone={color.acid} style={styles.provider}>{signedIn.provider === 'google' ? 'GOOGLE' : 'EMAIL'}</Label>}
+          {signedIn && <Label bold size={10} tone={color.purple} style={styles.provider}>{signedIn.provider === 'google' ? t('providerGoogle') : t('providerEmail')}</Label>}
         </View>
         {completed != null && <View style={styles.stats}>
-          <View style={styles.rowLabel}><ProfileSectionLabel>PICKUPS COLLECTED</ProfileSectionLabel><Label bold size={18}>{completed}</Label></View>
-          <View style={styles.rowLabel}><ProfileSectionLabel>TOTAL SAVED</ProfileSectionLabel><Label bold size={18} tone={color.acid}>{money(savings)}</Label></View>
+          <View style={styles.rowLabel}><ProfileSectionLabel>{t('pickupsCollectedLabel')}</ProfileSectionLabel><Label bold size={18}>{completed}</Label></View>
+          <View style={styles.rowLabel}><ProfileSectionLabel>{t('totalSavedLabel')}</ProfileSectionLabel><Label bold size={18} tone={color.acid}>{money(savings)}</Label></View>
         </View>}
-        {checking && <Label tone={color.muted}>Loading account…</Label>}
-        {account.isError && <Button onPress={() => account.refetch()}>Retry account</Button>}
+        {checking && <Label tone={color.muted}>{t('loadingAccount')}</Label>}
+        {account.isError && <Button onPress={() => account.refetch()}>{t('retryAccount')}</Button>}
         {!checking && !account.isError && !signedIn && <View style={styles.actions}>
-          <Button primary onPress={() => openEntry('login')}>Sign in</Button>
-          <Button onPress={() => openEntry('register')}>Create an account</Button>
+          <Button primary onPress={() => openEntry('login')}>{t('signInBtn')}</Button>
+          <Button onPress={() => openEntry('register')}>{t('createAccountBtn')}</Button>
         </View>}
       </View>
       {children}
       <ProfileCard>
-        <ProfileRow Icon={ShoppingBag} subtitle="List surplus stock and verify pickups" onPress={() => router.push({ pathname: '/welcome', params: { fromProfile: '1' } })}>Switch to Shopkeeper</ProfileRow>
+        <ProfileRow Icon={ShoppingBag} subtitle={t('switchToShopkeeperSub')} onPress={() => router.push({ pathname: '/welcome', params: { role: 'shopkeeper', fromProfile: '1' } })}>{t('switchToShopkeeper')}</ProfileRow>
       </ProfileCard>
       {(signedIn || features.data?.push) && <>
-        <ProfileSectionLabel>ACCOUNT &amp; SECURITY</ProfileSectionLabel>
+        <ProfileSectionLabel>{t('accountSecurityTitle')}</ProfileSectionLabel>
         <ProfileCard>
+          {signedIn && (
+            <ProfileRow Icon={Edit} subtitle={t('editProfileSub')} onPress={() => open('edit')}>
+              {t('editProfileBtn')}
+            </ProfileRow>
+          )}
           {signedIn && signedIn.provider !== 'google' && features.data?.emailAuth &&
-            <ProfileRow Icon={Key} subtitle="Send a password reset link" onPress={() => openEntry('reset')}>Reset password</ProfileRow>}
+            <ProfileRow Icon={Key} divided subtitle={t('resetPasswordSub')} onPress={() => openEntry('reset')}>{t('resetPasswordBtn')}</ProfileRow>}
           {features.data?.push && <>
-            <ProfileRow Icon={Bell} disabled={push.isPending} onPress={() => push.mutate(true)}>Enable notifications</ProfileRow>
-            <ProfileRow Icon={Bell} divided disabled={push.isPending} onPress={() => push.mutate(false)}>Disable notifications</ProfileRow>
+            <ProfileRow Icon={Bell} divided={Boolean(signedIn)} disabled={push.isPending} onPress={() => push.mutate(true)}>{t('enableNotifsBtn')}</ProfileRow>
+            <ProfileRow Icon={Bell} divided disabled={push.isPending} onPress={() => push.mutate(false)}>{t('disableNotifsBtn')}</ProfileRow>
           </>}
-          {signedIn && <ProfileRow Icon={LogOut} divided={Boolean(features.data?.push || (signedIn.provider !== 'google' && features.data?.emailAuth))}
+          {signedIn && <ProfileRow Icon={LogOut} divided
             disabled={act.isPending} onPress={() => act.mutate('exit')}>
-            {act.isPending && act.variables === 'exit' ? 'Signing out…' : 'Sign out'}
+            {act.isPending && act.variables === 'exit' ? t('signingOutBtn') : t('signOutBtn')}
           </ProfileRow>}
         </ProfileCard>
       </>}
-      {push.isError && <Label tone={color.orange}>Check notification permission and use a configured native build.</Label>}
-      {notice ? <Label tone={color.acid}>{notice}</Label> : null}
-      {signedIn && <ProfileRow Icon={Trash} disabled={act.isPending} destructive onPress={() => open('delete')}>Delete account</ProfileRow>}
-      {act.isError && act.variables === 'exit' && <Label tone={color.orange}>Sign-out could not be confirmed. Check your connection.</Label>}
-      {mode === 'delete' && <Sheet title="DELETE ACCOUNT" backLabel="Back to Profile" close={() => { if (!act.isPending) setMode(null) }}>
+      {push.isError && <Label tone={color.orange}>{t('notifPermissionError')}</Label>}
+      {notice ? <Label tone={color.acid}>{t(notice)}</Label> : null}
+      {signedIn && <ProfileRow Icon={Trash} disabled={act.isPending} destructive onPress={() => open('delete')}>{t('deleteAccountBtn')}</ProfileRow>}
+      {act.isError && act.variables === 'exit' && <Label tone={color.orange}>{t('signOutError')}</Label>}
+      {mode === 'edit' && <Sheet title={t('editProfileTitle')} backLabel={t('backToProfileLabel')} close={() => { if (!editProfile.isPending) setMode(null) }}>
+        <Label bold size={11} tone={color.muted}>{t('fieldFullName').toUpperCase()}</Label>
+        <TextInput placeholder={t('fieldFullName')} placeholderTextColor={color.input.hint} accessibilityLabel={t('fieldFullName')} underlineColorAndroid="transparent"
+          maxLength={80} autoComplete="name" value={editName} onChangeText={setEditName} style={styles.field} />
+        <Label bold size={11} tone={color.muted}>{t('fieldPhoneWithHint').toUpperCase()}</Label>
+        <TextInput placeholder={t('fieldPhoneWithHint')} placeholderTextColor={color.input.hint} accessibilityLabel={t('fieldPhoneWithHint')} underlineColorAndroid="transparent"
+          keyboardType="phone-pad" autoComplete="tel" maxLength={20} value={editPhone} onChangeText={setEditPhone} style={styles.field} />
+        {editProfile.isError && <Label tone={color.orange}>{t('profileSaveError')}</Label>}
+        <Button primary disabled={editProfile.isPending || editName.trim().length < 2 || !/^\+?[0-9]{10,15}$/.test(editPhone.replace(/[\s().-]/g, ''))} onPress={() => editProfile.mutate()}>
+          {editProfile.isPending ? t('savingUpper') : t('saveProfileBtn')}
+        </Button>
+      </Sheet>}
+      {mode === 'delete' && <Sheet title={t('deleteAccountTitle')} backLabel={t('backToProfileLabel')} close={() => { if (!act.isPending) setMode(null) }}>
         {signedIn?.provider === 'google' ? <>
           <Label tone={color.orange}>
-            Type DELETE to permanently delete your Google-linked account. Active pickups will be cancelled and you will lose access to your history.
+            {t('deleteGoogleWarn')}
           </Label>
-          <TextInput placeholder="Type DELETE" placeholderTextColor={color.input.hint} accessibilityLabel="Type DELETE to confirm" underlineColorAndroid="transparent"
+          <TextInput placeholder={t('typeDeletePlaceholder')} placeholderTextColor={color.input.hint} accessibilityLabel={t('typeDeleteA11y')} underlineColorAndroid="transparent"
             autoCapitalize="characters" autoCorrect={false} maxLength={16} value={deleteConfirm} onChangeText={setDeleteConfirm} style={styles.field} />
-          {act.isError && <Label tone={color.orange}>Could not delete your account. Try again.</Label>}
+          {act.isError && <Label tone={color.orange}>{t('deleteErrorMsg')}</Label>}
           <Button primary disabled={act.isPending || deleteConfirm.trim() !== 'DELETE'} onPress={() => act.mutate('delete')}>
-            {act.isPending ? 'PLEASE WAIT…' : 'PERMANENTLY DELETE'}
+            {act.isPending ? t('pleaseWaitUpper') : t('permanentlyDeleteUpper')}
           </Button>
         </> : <>
           <Label tone={color.orange}>
-            Enter your password to permanently delete your account. Active pickups will be cancelled and you will lose access to your history.
+            {t('deletePasswordWarn')}
           </Label>
-          <TextInput placeholder="Password" placeholderTextColor={color.input.hint} accessibilityLabel="Password" underlineColorAndroid="transparent"
+          <TextInput placeholder={t('fieldPassword')} placeholderTextColor={color.input.hint} accessibilityLabel={t('fieldPassword')} underlineColorAndroid="transparent"
             secureTextEntry maxLength={128} autoComplete="current-password" value={password} onChangeText={setPassword} style={styles.field} />
-          {act.isError && <Label tone={color.orange}>Could not delete your account. Check your password and try again.</Label>}
+          {act.isError && <Label tone={color.orange}>{t('deletePasswordErrorMsg')}</Label>}
           <Button primary disabled={act.isPending || password.length < 8} onPress={() => act.mutate('delete')}>
-            {act.isPending ? 'PLEASE WAIT…' : 'PERMANENTLY DELETE'}
+            {act.isPending ? t('pleaseWaitUpper') : t('permanentlyDeleteUpper')}
           </Button>
         </>}
       </Sheet>}
@@ -173,17 +207,23 @@ export function AccountPanel({ children, completed = undefined, savings = 0 }) {
 
 const getStyles = themedStyles(color => StyleSheet.create({
   field: { borderRadius: 14, backgroundColor: color.input.fill, color: color.input.text, minHeight: 49, padding: 14 },
-  card: { backgroundColor: color.panel, borderWidth: 1, borderColor: color.line, borderRadius: 16, overflow: 'hidden' },
-  hero: { backgroundColor: color.panel, borderWidth: 1, borderColor: color.line, borderRadius: 16, padding: 15, gap: 14 },
+  card: {
+    backgroundColor: color.panel, borderRadius: 16, overflow: 'hidden',
+    ...(color.mode === 'light' ? { shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.05, shadowRadius: 6, elevation: 1 } : {}),
+  },
+  hero: {
+    backgroundColor: color.panel, borderRadius: 18, padding: 16, gap: 14,
+    ...(color.mode === 'light' ? { shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.05, shadowRadius: 8, elevation: 2 } : {}),
+  },
   identity: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   avatar: { width: 44, height: 44, borderRadius: 22, flexShrink: 0, backgroundColor: accentFill, alignItems: 'center', justifyContent: 'center' },
-  provider: { padding: 7, borderRadius: 6, backgroundColor: color.accentSurface },
-  stats: { flexDirection: 'row', gap: 12, borderTopWidth: 1, borderTopColor: color.line, paddingTop: 12 },
+  provider: { paddingHorizontal: 8, paddingVertical: 5, borderRadius: 8, backgroundColor: color.purpleSurface },
+  stats: { flexDirection: 'row', gap: 12, borderRadius: 12, backgroundColor: color.surface, padding: 12 },
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   icon: { width: 37, height: 37, flexShrink: 0, backgroundColor: color.accentSurface, alignItems: 'center', justifyContent: 'center', borderRadius: 10 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 62, paddingHorizontal: 14, paddingVertical: 10 },
-  divided: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: color.line },
-  destructive: { backgroundColor: color.dangerSurface, borderRadius: 24, minHeight: 44, justifyContent: 'center', gap: 7 },
+  divided: { paddingTop: 10 },
+  destructive: { backgroundColor: color.coralSurface, borderRadius: 24, minHeight: 44, justifyContent: 'center', gap: 7 },
   rowLabel: { flex: 1, minWidth: 0, gap: 3 },
   disabled: { opacity: 0.65 },
   deleteIcon: { width: 20, height: 20, backgroundColor: 'transparent' },

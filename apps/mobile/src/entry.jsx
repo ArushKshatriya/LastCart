@@ -1,49 +1,60 @@
-import { allergenOptions, categories, dietaryLabels, dietaryOptions, indiaDistrictsByState, indiaStatesAndTerritories, TERMS_VERSION } from '@lastcart/shared'
+import { allergenOptions, categories, dietaryOptions, hasRequiredDietaryTag, indiaDistrictsByState, indiaStatesAndTerritories, inIndiaBounds, savingsPercent, TERMS_VERSION } from '@lastcart/shared'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Redirect, useLocalSearchParams, useRouter } from 'expo-router'
-import { useRef, useState } from 'react'
-import { Alert, Keyboard, KeyboardAvoidingView, Linking, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native'
-import { SafeAreaView } from 'react-native-safe-area-context'
+import * as ImagePicker from 'expo-image-picker'
+import * as Location from 'expo-location'
+import { Redirect, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { AppState, Alert, Image, Keyboard, KeyboardAvoidingView, Linking, Platform, RefreshControl, ScrollView, StyleSheet, Switch, TextInput, useWindowDimensions, View } from 'react-native'
+import Animated, { FadeIn, FadeInDown, useReducedMotion } from 'react-native-reanimated'
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import Svg, { Path } from 'react-native-svg'
-import { capabilities, connected, currentAccount, merchantApplications, registerShop, resendVerification, sendReset, shopRequest, signIn, signInWithGoogle, signOut, signUp } from './api'
-import { termsUrl } from './config'
-import { isExpoGo, supportsNativeGoogle } from './google-auth'
-import { ArrowUpRight, ShoppingBag, User } from './icons'
-import { languages, useT } from './i18n'
+import { capabilities, completeProfile, connected, currentAccount, lookupPin, merchantApplications, registerShop, resendVerification, sendReset, shopRequest, signIn, signInWithGoogle, signOut, signUp, uploadBatchImage } from './api'
+import { apiOrigin, publicBaseOrigin, termsUrl } from './config'
+import { supportsNativeGoogle } from './google-auth'
+import { ArrowUpRight, BarChart, CreditCard, MapPin, Package, PlusSquare, ScanLine, ShoppingBag, User } from './icons'
+import { languages, tAuthError, tCategory, tDateType, tDietary, tMerchantError, tModeration, useT } from './i18n'
+import { detectCurrentLocation } from './location'
 import { QrScanner } from './qr-scanner'
+import { BillingSection, ExpiryCalendarSheet, formatClockTime, formatIstDateDisplay, formatIstInput, parseIstInput, ShopPinPickerSheet, ShopTimePickerSheet } from './shop-pickers'
 import { useEntryRole, useShop } from './state'
-import { useTheme, themedStyles, fonts } from './theme'
-import { BrandLockup, Button, Label, OfflineBanner, Sheet } from './ui'
+import { accentFill, onAccent, useTheme, themedStyles, fonts } from './theme'
+import { AnimatedPress, AnimatedRotate, BrandLockup, Button, Label, OfflineBanner, ProductImage, Sheet, useKeyboardHeight } from './ui'
 
 const roles = [
   { id: 'customer', title: 'I’M SHOPPING', copy: 'Find nearby deals and buy in store.', Icon: User },
   { id: 'shopkeeper', title: 'I RUN A SHOP', copy: 'Get your shop verified and list surplus stock.', Icon: ShoppingBag },
 ]
-const modes = { login: 'SIGN IN', register: 'CREATE ACCOUNT', reset: 'RESET PASSWORD', verify: 'RESEND VERIFICATION' }
+const modeKeys = {
+  login: 'modeLogin',
+  register: 'modeRegister',
+  verify_wait: 'modeVerifyWait',
+  reset: 'modeReset',
+  verify: 'modeVerify',
+  google_details: 'modeGoogleDetails',
+}
 
 export function resetAccountQueries(client) {
-  for (const key of ['account', 'reservations', 'customer-stats', 'followed-shops', 'pickup-preferences', 'pickup-notifications', 'shop-applications', 'merchant-stock', 'merchant-billing', 'merchant-analytics']) {
+  useShop.getState().clearShopAddresses()
+  for (const key of ['account', 'reservations', 'customer-stats', 'followed-shops', 'pickup-preferences', 'pickup-notifications', 'shop-applications', 'merchant-stock', 'merchant-billing', 'merchant-analytics', 'merchant-pickups']) {
     void client.resetQueries({ queryKey: [key] })
   }
 }
 
-function authError(error) {
-  if (error.status === 429) return 'Too many attempts. Wait a minute and try again.'
-  if (error.message === 'account_not_linked') return 'This email uses another sign-in method. Sign in with that method.'
-  if (error.status === 403 || error.message === 'EMAIL_NOT_VERIFIED') return 'Verify your email before signing in. You can resend the link below.'
-  if (error.status === 401 || error.message === 'INVALID_EMAIL_OR_PASSWORD') return 'Check your email and password and try again.'
-  if (error.status === 409 || error.message === 'USER_ALREADY_EXISTS') return 'An account already uses that email. Try signing in.'
-  if (error.status === 503 || error.message === 'api_not_configured') return 'Sign-in is unavailable right now. Try again shortly.'
-  return 'Could not complete the request. Check your connection and try again.'
+/** @param {(key: string, vars?: Record<string, string | number>) => string} t @param {string | { key: string, vars?: Record<string, string | number> } | null | undefined} msg */
+function resolveMsg(t, msg) {
+  if (!msg) return ''
+  return typeof msg === 'string' ? msg : t(msg.key, msg.vars)
 }
 
 function Panel({ children, footer = undefined, scrollRef = undefined, refreshControl = undefined }) {
   const color = useTheme()
   const styles = getStyles(color)
+  const kbHeight = useKeyboardHeight()
   return (
     <SafeAreaView style={styles.safe}>
-      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <ScrollView ref={scrollRef} keyboardShouldPersistTaps="handled" refreshControl={refreshControl} contentContainerStyle={styles.scroll}>
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
+        <ScrollView ref={scrollRef} keyboardShouldPersistTaps="handled" refreshControl={refreshControl}
+          contentContainerStyle={[styles.scroll, { paddingBottom: kbHeight > 0 ? 72 : 28 }]}>
           <View style={styles.brand}>
             <BrandLockup />
           </View>
@@ -73,13 +84,13 @@ function Masthead({ first, second, outline = false }) {
   )
 }
 
-function RoleCard({ role, select }) {
+function RoleCard({ role, a11yLabel, select }) {
   const color = useTheme()
   const styles = getStyles(color)
   const { Icon } = role
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={role.id === 'customer' ? 'Continue as a customer' : 'Continue as a shopkeeper'}
-      accessibilityHint={role.copy} onPress={() => select(role)} android_ripple={{ color: '#ffffff16' }}>
+    <AnimatedPress pressScale={0.975} accessibilityRole="button" accessibilityLabel={a11yLabel}
+      accessibilityHint={role.copy} onPress={() => select(role)} android_ripple={{ color: '#80808025' }}>
       <View style={styles.role}>
         <View style={styles.roleIcon}><Icon size={22} color={color.acid} /></View>
         <View style={styles.roleCopy}>
@@ -88,7 +99,7 @@ function RoleCard({ role, select }) {
         </View>
         <View style={styles.roleArrow}><ArrowUpRight color={color.acid} size={17} /></View>
       </View>
-    </Pressable>
+    </AnimatedPress>
   )
 }
 
@@ -115,56 +126,183 @@ export function Welcome() {
   const account = useQuery({ queryKey: ['account'], queryFn: currentAccount, enabled: connected })
   const params = useLocalSearchParams()
   const paramMode = Array.isArray(params.mode) ? params.mode[0] : params.mode
-  const [role, setRole] = useState(() => params.role === 'customer' ? roles[0] : null)
-  const [mode, setMode] = useState(() => paramMode === 'register' || paramMode === 'reset' ? paramMode : 'login')
+  const paramRole = Array.isArray(params.role) ? params.role[0] : params.role
+  const [role, setRole] = useState(() => roles.find(item => item.id === paramRole) ?? null)
+  const [mode, setMode] = useState(() => paramMode === 'register' || paramMode === 'reset' || paramMode === 'google_details' ? paramMode : 'login')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [name, setName] = useState('')
-  const [notice, setNotice] = useState('')
+  const [phone, setPhone] = useState('')
+  const [profileTerms, setProfileTerms] = useState(false)
+  const [pendingCreds, setPendingCreds] = useState(null)
+  const [verifyStatus, setVerifyStatus] = useState(/** @type {any} */ (null))
+  const [notice, setNotice] = useState(/** @type {any} */ (null))
   const [showPassword, setShowPassword] = useState(false)
+  const prefilledResetEmail = useRef(false)
+  const prefilledGoogleName = useRef(false)
+  const checkingVerify = useRef(false)
+
+  useEffect(() => {
+    if (!prefilledResetEmail.current && paramMode === 'reset' && account.data?.email && !email) {
+      prefilledResetEmail.current = true
+      setEmail(account.data.email)
+    }
+  }, [paramMode, account.data?.email, email])
+
+  useEffect(() => {
+    if (account.data?.provider === 'google' && !account.data?.profileCompleted) {
+      setRole(current => current ?? roles[0])
+      setMode('google_details')
+      if (!prefilledGoogleName.current && account.data.name) {
+        prefilledGoogleName.current = true
+        setName(current => current || account.data.name)
+      }
+    }
+  }, [account.data?.provider, account.data?.profileCompleted, account.data?.name])
 
   function enter(destination) {
     setEntryRole(destination)
     router.replace(destination === 'shopkeeper' ? '/shopkeeper' : '/')
   }
 
+  function finishSignIn(accountResult) {
+    resetAccountQueries(client)
+    client.setQueryData(['account'], accountResult)
+    setPendingCreds(null)
+    setVerifyStatus(null)
+    if (accountResult.provider === 'google' && !accountResult.profileCompleted) {
+      setName(accountResult.name || '')
+      setNotice({ key: 'completeDetailsNotice' })
+      setMode('google_details')
+      return
+    }
+    enter(role?.id ?? 'customer')
+  }
+
+  const useFirebaseEmail = Boolean(features.data?.firebaseEmailAuth)
+
   const auth = useMutation({
-    mutationFn: /** @param {string} action */ action => {
+    mutationFn: /** @param {string} action */ async action => {
       const address = email.trim().toLowerCase()
       if (action === 'google') return signInWithGoogle()
-      if (action === 'register') return signUp(address, password, name.trim())
-      if (action === 'reset') return sendReset(address)
-      if (action === 'verify') return resendVerification(address)
-      return signIn(address, password)
+      if (action === 'profile') {
+        const updated = await completeProfile({ name: name.trim(), phone: phone.trim(), termsVersion: TERMS_VERSION })
+        useShop.getState().acceptShopperTerms(TERMS_VERSION)
+        return updated
+      }
+      if (action === 'register') {
+        await signUp(address, password, name.trim(), useFirebaseEmail)
+        return { email: address, password }
+      }
+      if (action === 'reset') {
+        await sendReset(address, useFirebaseEmail)
+        return { email: address }
+      }
+      if (action === 'verify') {
+        const targetEmail = pendingCreds?.email || address
+        const targetPassword = pendingCreds?.password || password
+        const res = await resendVerification(targetEmail, targetPassword, useFirebaseEmail)
+        return { email: targetEmail, alreadyVerified: Boolean(res?.alreadyVerified) }
+      }
+      if (action === 'verify_login') {
+        if (!pendingCreds?.password) throw Object.assign(new Error('EMAIL_NOT_VERIFIED'), { status: 403 })
+        return signIn(pendingCreds.email, pendingCreds.password, useFirebaseEmail)
+      }
+      return signIn(address, password, useFirebaseEmail)
     },
     onSuccess: (result, action) => {
-      setPassword('')
-      if (action === 'login' || (action === 'google' && result)) {
-        resetAccountQueries(client)
-        client.setQueryData(['account'], result)
-        enter(role.id)
+      if (action === 'login' || action === 'verify_login' || action === 'profile' || (action === 'google' && result)) {
+        setPassword('')
+        finishSignIn(result)
         return
       }
-      setNotice(action === 'google' ? 'Google sign-in was cancelled.'
-        : action === 'reset' ? 'If an account exists for that email, a reset link is on its way.'
-          : 'Check your email for a verification link. Then return here to sign in.')
-      setMode('login')
+      if (action === 'register') {
+        setPassword('')
+        setPendingCreds(result)
+        setVerifyStatus(null)
+        setNotice({ key: 'verifyWaitSentNotice', vars: { email: result.email } })
+        setMode('verify_wait')
+        return
+      }
+      if (action === 'verify') {
+        setVerifyStatus(null)
+        if (result.alreadyVerified) {
+          setNotice({ key: 'alreadyVerifiedNotice' })
+          setPendingCreds(null)
+          setMode('login')
+          return
+        }
+        setNotice({ key: 'verifySentSignInNotice', vars: { email: result.email } })
+        if (pendingCreds?.password) setMode('verify_wait')
+        else {
+          setPassword('')
+          setMode('login')
+        }
+        return
+      }
+      if (action === 'reset') {
+        setPassword('')
+        setNotice({ key: 'resetSentNotice', vars: { email: result.email } })
+        setMode('login')
+        return
+      }
+      setNotice({ key: 'googleCancelledNotice' })
+    },
+    onError: (error, action) => {
+      const code = /** @type {{ message?: string }} */ (error)?.message
+      if (action === 'verify_login' && code === 'EMAIL_NOT_VERIFIED') {
+        setVerifyStatus({ key: 'errVerifyPollNotYet' })
+      } else if (action === 'login' && code === 'EMAIL_NOT_VERIFIED' && password) {
+        setPendingCreds({ email: email.trim().toLowerCase(), password })
+      }
     },
   })
 
+  useEffect(() => {
+    if (mode !== 'verify_wait' || !pendingCreds?.password || !role) return undefined
+    async function tryAutoLogin() {
+      if (checkingVerify.current || auth.isPending) return
+      checkingVerify.current = true
+      try {
+        await auth.mutateAsync('verify_login')
+      } catch {}
+      finally {
+        checkingVerify.current = false
+      }
+    }
+    const sub = AppState.addEventListener('change', state => {
+      if (state === 'active') void tryAutoLogin()
+    })
+    let onFocus
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      onFocus = () => { void tryAutoLogin() }
+      window.addEventListener('focus', onFocus)
+    }
+    return () => {
+      sub.remove()
+      if (onFocus && typeof window !== 'undefined') window.removeEventListener('focus', onFocus)
+    }
+  }, [mode, pendingCreds, role])
+
   function changeMode(next) {
     auth.reset()
-    setNotice('')
-    setPassword('')
+    setNotice(null)
+    setVerifyStatus(null)
     setShowPassword(false)
+    if (next === 'verify' && useFirebaseEmail && pendingCreds?.email === email.trim().toLowerCase() && pendingCreds?.password) {
+      setPassword(pendingCreds.password)
+    } else {
+      setPassword('')
+    }
+    if (next === 'login' || next === 'register') setPendingCreds(null)
     setMode(next)
   }
 
   const backToProfile = params.fromProfile === '1' && router.canGoBack()
-  const profileBackButton = backToProfile ? <Pressable accessibilityRole="button" disabled={auth.isPending}
+  const profileBackButton = backToProfile ? <AnimatedPress pressScale={0.93} disabledOpacity={0.45} accessibilityRole="button" disabled={auth.isPending}
     onPress={() => router.back()} style={styles.back}>
-    <Label bold tone={color.acid}>‹ BACK TO PROFILE</Label>
-  </Pressable> : null
+    <Label bold tone={color.acid}>{t('backToProfileUpper')}</Label>
+  </AnimatedPress> : null
 
   if (!role) return (
     <Panel>
@@ -176,72 +314,127 @@ export function Welcome() {
       </View>
       <Masthead first="GOOD FOOD." second="LAST CALL." outline />
       <Label display size={32}>{t('rolePrompt')}</Label>
-      <View style={styles.roles}>{roles.map(option => <RoleCard key={option.id} role={{
-        ...option,
-        title: option.id === 'customer' ? t('roleCustomerTitle') : t('roleShopTitle'),
-        copy: option.id === 'customer' ? t('roleCustomerCopy') : t('roleShopCopy'),
-      }} select={setRole} />)}</View>
+      <View style={styles.roles}>{roles.map(option => <RoleCard key={option.id}
+        a11yLabel={t(option.id === 'customer' ? 'roleCustomerA11y' : 'roleShopA11y')}
+        role={{
+          ...option,
+          title: option.id === 'customer' ? t('roleCustomerTitle') : t('roleShopTitle'),
+          copy: option.id === 'customer' ? t('roleCustomerCopy') : t('roleShopCopy'),
+        }} select={setRole} />)}</View>
     </Panel>
   )
 
   const emailEnabled = Boolean(features.data?.emailAuth)
   const googleEnabled = Boolean(features.data?.googleAuth)
-  const passwordForm = mode === 'login' || mode === 'register'
+  const passwordForm = mode === 'login' || mode === 'register' || (mode === 'verify' && useFirebaseEmail)
   const validEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())
   const validForm = validEmail && (!passwordForm || password.length >= (mode === 'register' ? 8 : 1))
     && (mode !== 'register' || name.trim().length >= 2)
+  const cleanPhoneDigits = phone.replace(/[\s().-]/g, '')
+  const validGoogleProfile = name.trim().length >= 2 && /^\+?[0-9]{10,15}$/.test(cleanPhoneDigits) && profileTerms
+  const emailHint = email.trim().length > 0 && !validEmail ? t('validEmailHint')
+    : mode === 'register' && name.trim().length > 0 && name.trim().length < 2 ? t('errValidNameHint')
+      : mode === 'register' && password.length > 0 && password.length < 8 ? t('errPasswordHintLong')
+        : ''
+  const verifyNoticeText = resolveMsg(t, verifyStatus)
+  const noticeText = resolveMsg(t, notice)
 
   return (
     <Panel>
       {profileBackButton}
-      <Pressable accessibilityRole="button" disabled={auth.isPending} onPress={() => { changeMode('login'); setRole(null) }} style={styles.back}>
+      <AnimatedPress pressScale={0.93} disabledOpacity={0.45} accessibilityRole="button" disabled={auth.isPending} onPress={() => { changeMode('login'); setRole(null) }} style={styles.back}>
         <Label bold tone={color.acid}>‹ {t('changeRole')}</Label>
-      </Pressable>
+      </AnimatedPress>
       <Masthead first={role.id === 'customer' ? 'SHOP' : 'SELL'} second="SMARTER." outline />
-      <Label display size={35}>{modes[mode]}</Label>
-      {account.data && mode !== 'reset' && <Button primary onPress={() => enter(role.id)}>CONTINUE AS {account.data.email}</Button>}
-      {!connected && <Label tone={color.muted}>This preview is using demo data. A LastCart server is required for accounts.</Label>}
-      {connected && features.isPending && <Label tone={color.muted}>Checking available sign-in options…</Label>}
-      {features.isError && <Button onPress={() => features.refetch()}>RETRY CONNECTION</Button>}
-      {features.data && !emailEnabled && !googleEnabled && <Label tone={color.muted}>Account sign-in is unavailable on this server.</Label>}
-      {passwordForm && googleEnabled && supportsNativeGoogle && <Button disabled={auth.isPending} onPress={() => auth.mutate('google')}>
-        {auth.isPending && auth.variables === 'google' ? 'OPENING GOOGLE…' : 'Continue with Google'}
+      <Label display size={35}>{t(modeKeys[mode])}</Label>
+      {account.data && mode !== 'reset' && mode !== 'google_details' && (
+        <Button primary onPress={() => {
+          if (account.data.provider === 'google' && !account.data.profileCompleted) {
+            setName(account.data.name || '')
+            setMode('google_details')
+            return
+          }
+          enter(role.id)
+        }}>{t('continueAsEmail', { email: account.data.email })}</Button>
+      )}
+      {!connected && <Label tone={color.muted}>{t('demoAccountsNotice')}</Label>}
+      {connected && features.isPending && <Label tone={color.muted}>{t('checkingSignInOptions')}</Label>}
+      {features.isError && <Button onPress={() => features.refetch()}>{t('retryConnection')}</Button>}
+      {features.data && !emailEnabled && !googleEnabled && <Label tone={color.muted}>{t('signInUnavailableServer')}</Label>}
+      {mode === 'google_details' && <View style={styles.form}>
+        <Label tone={color.muted}>{t('completeProfileCopy')}</Label>
+        <EntryField label={t('fieldFullName')} value={name} onChangeText={setName} autoComplete="name" maxLength={80} />
+        <EntryField label={t('fieldPhoneWithHint')} value={phone} onChangeText={setPhone} keyboardType="phone-pad" autoComplete="tel" maxLength={20} />
+        <Button onPress={() => Linking.openURL(termsUrl).catch(() => Alert.alert(t('couldNotOpenTermsTitle'), t('couldNotOpenTermsBody', { url: termsUrl })))}>{t('readLastCartTermsUpper')}</Button>
+        <Button selected={profileTerms} onPress={() => setProfileTerms(value => !value)}>
+          {profileTerms ? t('termsAcceptedCheck') : t('termsAcceptCheck')}
+        </Button>
+        <Button primary disabled={auth.isPending || !validGoogleProfile} onPress={() => auth.mutate('profile')}>
+          {auth.isPending ? t('savingUpper') : t('saveAndContinue')}
+        </Button>
+        <Button disabled={auth.isPending} onPress={() => signOut().then(() => { resetAccountQueries(client); changeMode('login') })}>
+          {t('signOutUpper')}
+        </Button>
+      </View>}
+      {mode === 'verify_wait' && <View style={styles.form}>
+        <Label size={13} tone={color.text}>{t('checkEmailSpamWait', { email: pendingCreds?.email || email.trim().toLowerCase() })}</Label>
+        {verifyNoticeText ? <Label tone={color.orange} accessibilityLiveRegion="polite">{verifyNoticeText}</Label> : null}
+        {pendingCreds?.password ? (
+          <Button primary disabled={auth.isPending} onPress={() => auth.mutate('verify_login')}>
+            {auth.isPending && auth.variables === 'verify_login' ? t('checkingBtn') : t('iVerifiedMyEmail')}
+          </Button>
+        ) : null}
+        <Button disabled={auth.isPending} onPress={() => auth.mutate('verify')}>
+          {auth.isPending && auth.variables === 'verify' ? t('sendingUpper') : t('resendVerificationEmailBtn')}
+        </Button>
+        <Button disabled={auth.isPending} onPress={() => changeMode('login')}>
+          {t('backToSignIn')}
+        </Button>
+      </View>}
+      {(mode === 'login' || mode === 'register') && googleEnabled && supportsNativeGoogle && <Button disabled={auth.isPending} onPress={() => auth.mutate('google')}>
+        {auth.isPending && auth.variables === 'google' ? t('openingGoogle') : t('continueWithGoogle')}
       </Button>}
-      {passwordForm && googleEnabled && !supportsNativeGoogle && <Label size={12} tone={color.muted}>
-        {isExpoGo
-          ? 'Google sign-in opens in an installed LastCart build.'
-          : 'Google sign-in is available in the installed LastCart app.'}
+      {(mode === 'login' || mode === 'register') && features.data && !googleEnabled && __DEV__ && <Label size={12} tone={color.muted}>
+        {t('devGoogleNote')}
       </Label>}
-      {emailEnabled && <View style={styles.form}>
-        {mode === 'register' && <EntryField label="Name" value={name} onChangeText={setName} autoComplete="name" maxLength={80} />}
-        <EntryField label="Email" value={email} onChangeText={setEmail} keyboardType="email-address" autoCapitalize="none" autoCorrect={false} autoComplete="email" maxLength={254} />
+      {emailEnabled && mode !== 'verify_wait' && mode !== 'google_details' && <View style={styles.form}>
+        {mode === 'register' && <EntryField label={t('fieldName')} value={name} onChangeText={setName} autoComplete="name" maxLength={80} />}
+        <EntryField label={t('fieldEmail')} value={email} onChangeText={setEmail} keyboardType="email-address" autoCapitalize="none" autoCorrect={false} autoComplete="email" maxLength={254} />
         {passwordForm && <>
-          <EntryField label="Password" value={password} onChangeText={setPassword} secureTextEntry={!showPassword} maxLength={128}
+          <EntryField label={t('fieldPassword')} value={password} onChangeText={setPassword} secureTextEntry={!showPassword} maxLength={128}
             autoCapitalize="none" autoComplete={mode === 'register' ? 'new-password' : 'current-password'} />
-          <Pressable accessibilityRole="button" accessibilityLabel={showPassword ? 'Hide password' : 'Show password'}
+          <AnimatedPress pressScale={0.94} accessibilityRole="button" accessibilityLabel={showPassword ? t('hidePassword') : t('showPassword')}
             onPress={() => setShowPassword(value => !value)} style={styles.textAction}>
-            <Label bold tone={color.muted}>{showPassword ? 'HIDE PASSWORD' : 'SHOW PASSWORD'}</Label>
-          </Pressable>
-          {mode === 'register' && <Label size={12} tone={color.muted}>Use at least 8 characters.</Label>}
+            <Label bold tone={color.muted}>{showPassword ? t('hidePassword') : t('showPassword')}</Label>
+          </AnimatedPress>
+          {mode === 'register' && <Label size={12} tone={color.muted}>{t('passwordMinHint')}</Label>}
         </>}
+        {emailHint ? <Label size={12} tone={color.orange}>{emailHint}</Label> : null}
         <Button primary disabled={auth.isPending || !validForm || !emailEnabled} onPress={() => auth.mutate(mode)}>
-          {auth.isPending && auth.variables !== 'google' ? 'PLEASE WAIT…' : modes[mode]}
+          {auth.isPending && auth.variables !== 'google' ? t('pleaseWaitUpper') : t(modeKeys[mode])}
         </Button>
         <Button disabled={auth.isPending} onPress={() => changeMode(mode === 'login' ? 'register' : 'login')}>
-          {mode === 'login' ? 'CREATE AN ACCOUNT' : 'BACK TO SIGN IN'}
+          {mode === 'login' ? t('switchToRegister') : t('switchToLogin')}
         </Button>
         {mode === 'login' && <View style={styles.recovery}>
-          <Pressable accessibilityRole="button" disabled={auth.isPending} style={styles.textAction} onPress={() => changeMode('reset')}>
-            <Label bold tone={color.acid}>FORGOT PASSWORD</Label>
-          </Pressable>
-          <Pressable accessibilityRole="button" disabled={auth.isPending} style={styles.textAction} onPress={() => changeMode('verify')}>
-            <Label bold tone={color.acid}>RESEND VERIFICATION</Label>
-          </Pressable>
+          <AnimatedPress pressScale={0.94} disabledOpacity={0.45} accessibilityRole="button" disabled={auth.isPending} style={styles.textAction} onPress={() => changeMode('reset')}>
+            <Label bold tone={color.acid}>{t('forgotPasswordUpper')}</Label>
+          </AnimatedPress>
+          <AnimatedPress pressScale={0.94} disabledOpacity={0.45} accessibilityRole="button" disabled={auth.isPending} style={styles.textAction} onPress={() => changeMode('verify')}>
+            <Label bold tone={color.acid}>{t('resendVerificationUpper')}</Label>
+          </AnimatedPress>
         </View>}
       </View>}
-      {auth.isError && <Label accessibilityLiveRegion="polite" tone={color.orange}>{authError(auth.error)}</Label>}
-      {notice ? <Label accessibilityLiveRegion="polite" tone={color.acid}>{notice}</Label> : null}
-      {role.id === 'customer' && <Button disabled={auth.isPending} onPress={() => enter('customer')}>BROWSE AS GUEST</Button>}
+      {auth.isError && !(mode === 'verify_wait' && verifyNoticeText) && (
+        <Label accessibilityLiveRegion="polite" tone={color.orange}>{tAuthError(lang, auth.error)}</Label>
+      )}
+      {noticeText ? <Label accessibilityLiveRegion="polite" tone={color.acid}>{noticeText}</Label> : null}
+      {noticeText && features.data?.localMailbox && apiOrigin ? (
+        <Button onPress={() => Linking.openURL(`${apiOrigin}/__local/mailbox`).catch(() => {})}>
+          {t('openLocalInbox')}
+        </Button>
+      ) : null}
+      {role.id === 'customer' && mode !== 'google_details' && <Button disabled={auth.isPending} onPress={() => enter('customer')}>{t('browseAsGuest')}</Button>}
     </Panel>
   )
 }
@@ -249,10 +442,14 @@ export function Welcome() {
 const getStyles = themedStyles(color => StyleSheet.create({
   safe: { flex: 1, backgroundColor: color.background },
   scroll: { paddingHorizontal: 16, paddingBottom: 28, gap: 12, maxWidth: 520, width: '100%', alignSelf: 'center' },
-  brand: { flexDirection: 'row', gap: 7, alignItems: 'center', minHeight: 58, borderBottomWidth: 1, borderColor: color.line },
-  masthead: { paddingHorizontal: 12, paddingVertical: 20, backgroundColor: color.panel, borderWidth: 1, borderColor: color.line, overflow: 'hidden' },
+  brand: { flexDirection: 'row', gap: 7, alignItems: 'center', minHeight: 58 },
+  masthead: { paddingHorizontal: 14, paddingVertical: 20, backgroundColor: color.panel, borderRadius: 18, overflow: 'hidden' },
   roles: { gap: 8 },
-  role: { minHeight: 82, borderRadius: 14, backgroundColor: color.buttonFill, padding: 12, flexDirection: 'row', alignItems: 'center', gap: 11 },
+  role: {
+    minHeight: 82, borderRadius: 14, backgroundColor: color.mode === 'light' ? color.panel : color.buttonFill,
+    padding: 12, flexDirection: 'row', alignItems: 'center', gap: 11,
+    ...(color.mode === 'light' ? { shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.05, shadowRadius: 6, elevation: 1 } : {}),
+  },
   roleIcon: { width: 40, height: 40, flexShrink: 0, justifyContent: 'center', alignItems: 'center', borderRadius: 10, backgroundColor: color.accentSurface },
   roleCopy: { flex: 1, minWidth: 0, gap: 3 },
   roleArrow: { flexShrink: 0 },
@@ -260,58 +457,58 @@ const getStyles = themedStyles(color => StyleSheet.create({
   form: { gap: 9 },
   fieldGroup: { gap: 5 },
   field: { paddingHorizontal: 14, minHeight: 49, borderRadius: 14, backgroundColor: color.input.fill, color: color.input.text, fontFamily: fonts.body },
+  pickerBtn: { paddingHorizontal: 14, minHeight: 49, borderRadius: 14, backgroundColor: color.input.fill, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  stepperRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  stepperBtn: { minWidth: 48, minHeight: 49, borderRadius: 14, backgroundColor: color.buttonFill, alignItems: 'center', justifyContent: 'center' },
+  bagItemCard: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingHorizontal: 12, paddingVertical: 10, borderRadius: 12, backgroundColor: color.surface },
+  pinStatusBox: { padding: 12, borderRadius: 12, backgroundColor: color.surface, gap: 8 },
   textAction: { minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start', backgroundColor: color.buttonFill, borderRadius: 9, paddingHorizontal: 12 },
-  recovery: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
+  recovery: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
   statsGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
-  statCard: { flexBasis: '48%', flexGrow: 1, minWidth: 140, padding: 12, borderRadius: 12, borderWidth: 1, borderColor: color.line, backgroundColor: color.panel, gap: 4 },
+  statCard: {
+    flexBasis: '48%', flexGrow: 1, minWidth: 140, padding: 14, borderRadius: 14, backgroundColor: color.panel, gap: 4,
+    ...(color.mode === 'light' ? { shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.05, shadowRadius: 6, elevation: 1 } : {}),
+  },
   footer: { width: '100%', maxWidth: 520, alignSelf: 'center', paddingHorizontal: 16, paddingVertical: 10, gap: 6, backgroundColor: color.background },
+  shopHeader: { minHeight: 54, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, backgroundColor: color.background },
+  shopSectionCard: {
+    padding: 15, borderRadius: 16, backgroundColor: color.panel, gap: 10,
+    ...(color.mode === 'light' ? { shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.05, shadowRadius: 6, elevation: 1 } : {}),
+  },
+  shopNoticeBox: { padding: 12, borderRadius: 12, backgroundColor: color.accentSurface, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
+  shopNavBar: { flexDirection: 'row', backgroundColor: color.panel, paddingTop: 5, paddingHorizontal: 4, gap: 2 },
+  shopNavTab: { flex: 1, minHeight: 50, alignItems: 'center', justifyContent: 'center', gap: 3, position: 'relative', paddingHorizontal: 2, paddingVertical: 6, borderRadius: 14, overflow: 'hidden' },
+  shopNavTabActive: { backgroundColor: color.accentSurface },
+  shopNavIconWrap: { position: 'relative', alignItems: 'center', justifyContent: 'center' },
+  shopNavBadge: { position: 'absolute', right: -11, top: -5, minWidth: 16, height: 16, borderRadius: 8, paddingHorizontal: 4, backgroundColor: accentFill, alignItems: 'center', justifyContent: 'center' },
+  stockItemHead: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  stockThumb: { width: 58, height: 58, borderRadius: 12, overflow: 'hidden', backgroundColor: color.surface, flexShrink: 0 },
+  stockStatusPill: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8, flexShrink: 0 },
+  stockControlBox: { padding: 11, borderRadius: 12, backgroundColor: color.surface, gap: 8 },
+  stockStepRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  stockInput: { minWidth: 54, height: 42, borderRadius: 10, paddingHorizontal: 8, backgroundColor: color.input.fill, color: color.input.text, fontFamily: fonts.bold, textAlign: 'center' },
+  stockMiniBtn: { minWidth: 42, height: 42, borderRadius: 10, backgroundColor: color.buttonFill, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 8 },
 }))
 
 const merchantTermsVersion = TERMS_VERSION
 /** @type {Array<[string, string, number, import('react-native').KeyboardTypeOptions?]>} */
 const shopFields = [
-  ['name', 'Shop name', 80], ['city', 'City', 80], ['area', 'Area / neighbourhood (optional)', 80],
-  ['street', 'Street / road', 120], ['shopNumber', 'Shop number / building', 50],
-  ['pin', 'PIN code', 12, 'number-pad'], ['phone', 'Contact phone', 28, 'phone-pad'],
+  ['name', 'fieldShopName', 80],
+  ['pin', 'fieldPinCode', 12, 'number-pad'],
+  ['area', 'fieldAreaOpt', 80],
+  ['city', 'fieldCity', 80],
+  ['street', 'fieldStreet', 120],
+  ['shopNumber', 'fieldShopNumber', 50],
+  ['phone', 'fieldContactPhone', 28, 'phone-pad'],
 ]
 /** @type {Array<[string, string, number, import('react-native').KeyboardTypeOptions?]>} */
 const listingFields = [
-  ['name', 'Product name', 90], ['brand', 'Brand', 60],
-  ['price', 'Discounted price (₹)', 8, 'decimal-pad'], ['original', 'MRP (₹)', 8, 'decimal-pad'],
-  ['stock', 'Inventory (whole pieces)', 4, 'number-pad'],
-  ['pickupFrom', 'Pickup opens (YYYY-MM-DD HH:MM IST, optional)', 16],
-  ['pickupUntil', 'Pickup closes (YYYY-MM-DD HH:MM IST)', 16],
-  ['dateAt', 'Expiry date/time (YYYY-MM-DD HH:MM IST)', 16],
-  ['description', 'Description (optional)', 420], ['notes', 'Notes for shoppers (optional)', 220],
+  ['name', 'fieldProductName', 90], ['brand', 'fieldBrand', 60],
+  ['price', 'fieldDiscountedPrice', 8, 'decimal-pad'], ['original', 'fieldMrp', 8, 'decimal-pad'],
+  ['stock', 'fieldInventoryStock', 4, 'number-pad'],
+  ['dateAt', 'fieldExpiryAt', 16],
+  ['description', 'fieldDescriptionOpt', 420], ['notes', 'fieldNotesOpt', 220],
 ]
-const merchantErrors = {
-  invalid_shop_name: 'Enter a shop name with at least 2 characters.',
-  invalid_shop_number: 'Enter a shop number or building name.',
-  invalid_shop_street: 'Enter a street or road name with at least 2 characters.',
-  invalid_shop_area: 'Use 80 characters or fewer for the area.',
-  invalid_shop_city: 'Enter a city with at least 2 characters.',
-  invalid_shop_district: 'Select a district in the chosen state or union territory.',
-  invalid_shop_state: 'Select an Indian state or union territory.',
-  invalid_shop_pin: 'Enter a 6-digit PIN code that does not start with zero.',
-  invalid_shop_phone: 'Enter a valid phone number, such as 9876543210 or +91 98765 43210.',
-  invalid_shop_terms: 'Accept the current shopkeeper terms and try again.',
-
-  invalid_application: 'Check the shop address, PIN code and phone number.',
-  invalid_batch: 'Check the required fields, prices, inventory, pickup window and expiry.',
-  invalid_listing_details: 'Enter valid prices, stock, pickup window (closes before expiry) and future IST times in YYYY-MM-DD HH:MM format.',
-  discount_too_low: 'The discount must be at least 15% off MRP.',
-  shop_limit_reached: 'You’ve reached the maximum number of shops for this account.',
-  invalid_pickup_code: 'Enter a valid 6-char code (no 0, O, 1, or I) or 64-char QR hex.',
-  rate_limited: 'Too many attempts. Wait a minute and try again.',
-  batch_not_pending: 'Only pending listings can be withdrawn.',
-  application_not_found: 'No shop application was found for this shop.',
-  account_required: 'Sign in with the shop owner account to update the address.',
-  listing_plan_required: 'You’ve used all your available listing credits.',
-  prohibited_listing: 'This item cannot be listed under the marketplace rules.',
-  shop_address_not_matched: 'The shop address could not be matched. Check the registered address before listing.',
-  merchant_required: 'Merchant access expired. Sign out and sign in again.',
-  challenge_failed: 'Security verification is required on this server and is unavailable in the app right now.',
-}
 
 function parseRupeesToPaise(raw) {
   const [rupees, paise = ''] = String(raw).trim().split('.')
@@ -322,15 +519,30 @@ function formatPaiseInput(paise) {
   return (paise / 100).toFixed(paise % 100 ? 2 : 0)
 }
 
-function formatIstInput(ms) {
-  return new Date(ms + 19_800_000).toISOString().slice(0, 16).replace('T', ' ')
+function buildBagDescription(bagItems, extraDescription) {
+  const itemsPart = bagItems.map(item => `${item.qty}× ${item.name}`).join(', ')
+  const prefix = itemsPart ? `Includes: ${itemsPart}` : ''
+  const extra = (extraDescription ?? '').trim()
+  if (!prefix) return extra.slice(0, 420)
+  if (!extra || extra === prefix || extra.startsWith('Includes:')) return prefix.slice(0, 420)
+  return `${prefix} · ${extra}`.slice(0, 420)
 }
 
-function parseIstInput(raw) {
-  const text = raw?.trim()
-  if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(text || '')) return NaN
-  const ms = Date.parse(text.replace(' ', 'T') + ':00+05:30')
-  return Number.isFinite(ms) && formatIstInput(ms) === text ? ms : NaN
+function parseBagDescription(rawDescription) {
+  const text = String(rawDescription ?? '').trim()
+  if (!text.startsWith('Includes:')) return { items: [], rest: text }
+  const dotIdx = text.indexOf(' · ')
+  const head = (dotIdx >= 0 ? text.slice(9, dotIdx) : text.slice(9)).trim()
+  const rest = dotIdx >= 0 ? text.slice(dotIdx + 3).trim() : ''
+  const items = head.split(',').map((part, idx) => {
+    const chunk = part.trim()
+    const match = chunk.match(/^(\d+)\s*[×xX]\s+(.+)$/)
+    if (match) {
+      return { id: `dup-${idx}-${Date.now()}`, qty: Math.max(1, Math.min(99, Number(match[1]))), name: match[2].trim(), mrp: '' }
+    }
+    return chunk ? { id: `dup-${idx}-${Date.now()}`, qty: 1, name: chunk, mrp: '' } : null
+  }).filter(Boolean)
+  return { items, rest }
 }
 
 function shiftClockForward(ms, now = Date.now()) {
@@ -356,44 +568,119 @@ function toggleDietaryList(current, id) {
   return [...current.filter(item => !exclusive.includes(item)), id]
 }
 
-function listingPayload(fields, category, dateType, showContact = false, listingKind = 'item', dietary = []) {
+function listingPayload(fields, category, dateType, showContact = false, listingKind = 'item', dietary = [], bagItems = []) {
   const priceFormat = /^\d+(?:\.\d{1,2})?$/
   const dateAt = parseIstInput(fields.dateAt)
-  const pickupUntil = parseIstInput(fields.pickupUntil)
-  const hasFrom = Boolean(fields.pickupFrom?.trim())
-  const pickupFrom = hasFrom ? parseIstInput(fields.pickupFrom) : undefined
-  if (!fields.name?.trim() || !fields.brand?.trim() || !priceFormat.test(fields.price?.trim() || '') ||
+  if ((fields.name?.trim() || '').length < 2 || !priceFormat.test(fields.price?.trim() || '') ||
     !priceFormat.test(fields.original?.trim() || '') || !/^[1-9]\d{0,3}$/.test(fields.stock?.trim() || '') ||
-    !Number.isFinite(dateAt) || !Number.isFinite(pickupUntil) || pickupUntil <= Date.now() || dateAt < pickupUntil ||
-    (hasFrom && (!Number.isFinite(pickupFrom) || pickupFrom >= pickupUntil))) {
+    !Number.isFinite(dateAt) || dateAt <= Date.now()) {
     throw new Error('invalid_listing_details')
   }
+  if (listingKind === 'surprise_bag' && bagItems.length === 0) {
+    throw new Error('bag_items_required')
+  }
+  if (!hasRequiredDietaryTag(dietary)) {
+    throw new Error('dietary_required')
+  }
+  const pricePaise = parseRupeesToPaise(fields.price)
+  const originalPaise = parseRupeesToPaise(fields.original)
+  if (pricePaise < 100 || originalPaise <= pricePaise) {
+    throw new Error('listing_price_not_discounted')
+  }
+  if (100 * (originalPaise - pricePaise) < 15 * originalPaise) {
+    throw new Error('listing_discount_too_low')
+  }
+  const description = listingKind === 'surprise_bag'
+    ? buildBagDescription(bagItems, fields.description)
+    : fields.description?.trim()
   return {
-    name: fields.name.trim(), brand: fields.brand.trim(), description: fields.description?.trim(),
-    notes: fields.notes?.trim(), category, dateType, dateAt, pickupUntil,
-    ...(pickupFrom !== undefined && { pickupFrom }),
+    name: fields.name.trim(), brand: fields.brand?.trim() ?? '', description,
+    notes: fields.notes?.trim(), category, dateType, dateAt, pickupUntil: dateAt,
     listingKind,
     dietary,
-    pricePaise: parseRupeesToPaise(fields.price), originalPaise: parseRupeesToPaise(fields.original),
+    pricePaise, originalPaise,
     stock: Number(fields.stock.trim()), showContact: Boolean(showContact), termsVersion: merchantTermsVersion,
   }
 }
 
-function confirmAction(title, message, confirmLabel, onConfirm) {
+function TurnstileSheet({ siteKey, close, onToken }) {
+  const { t } = useT()
+  if (Platform.OS === 'web') {
+    return (
+      <Sheet title={t('verifyHumanity')} close={close}>
+        <Label>{t('securityWidgetNativeRequired')}</Label>
+        <Button onPress={close}>{t('closeTitleCase')}</Button>
+      </Sheet>
+    )
+  }
+  const { WebView } = require('react-native-webview')
+  const safeKey = JSON.stringify(String(siteKey || '')).replace(/</g, '\\u003c')
+  const html = `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
+    <style>body{margin:0;background:#151711;color:#f2f1e8;display:flex;align-items:center;justify-content:center;min-height:180px;font-family:system-ui}</style>
+    <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script></head>
+    <body><div id="ts"></div><script>
+    window.addEventListener('load',function(){
+      if(!window.turnstile)return;
+      window.turnstile.render('#ts',{
+        sitekey:${safeKey},
+        action:'merchant_application',
+        theme:'dark',
+        callback:function(token){window.ReactNativeWebView&&window.ReactNativeWebView.postMessage(JSON.stringify({type:'turnstile',token:token}))}
+      });
+    });
+    </script></body></html>`
+  return (
+    <Sheet title={t('verifyHumanity')} close={close}>
+      <View style={{ height: 190, borderRadius: 12, overflow: 'hidden', backgroundColor: '#151711' }}>
+        <WebView
+          source={{ baseUrl: publicBaseOrigin, html }}
+          originWhitelist={['about:blank', publicBaseOrigin, 'https://challenges.cloudflare.com']}
+          onMessage={({ nativeEvent }) => {
+            try {
+              const msg = JSON.parse(nativeEvent.data)
+              if (msg?.type === 'turnstile' && typeof msg.token === 'string' && msg.token) {
+                onToken(msg.token)
+                close()
+              }
+            } catch {}
+          }}
+        />
+      </View>
+    </Sheet>
+  )
+}
+
+function confirmAction(title, message, confirmLabel, cancelLabel, onConfirm) {
   if (Platform.OS === 'web') {
     if (typeof window !== 'undefined' && window.confirm(`${title}\n\n${message}`)) onConfirm()
     return
   }
   Alert.alert(title, message, [
-    { text: 'Cancel', style: 'cancel' },
+    { text: cancelLabel, style: 'cancel' },
     { text: confirmLabel, style: 'destructive', onPress: onConfirm },
   ])
 }
 
+const shopAppearanceKeys = { dark: 'appearanceDark', light: 'appearanceLight', system: 'appearanceSystem' }
+
+/** @type {Array<[string, string, (props: { color?: any, size?: number, strokeWidth?: number }) => any]>} */
+const shopNavTabs = [
+  ['list', 'shopNavList', PlusSquare],
+  ['stock', 'shopNavStock', Package],
+  ['verify', 'shopNavVerify', ScanLine],
+  ['stats', 'shopNavStats', BarChart],
+  ['billing', 'shopNavBilling', CreditCard],
+  ['shop', 'shopNavShop', ShoppingBag],
+]
+
 export function Shopkeeper() {
   const color = useTheme()
   const styles = getStyles(color)
+  const insets = useSafeAreaInsets()
+  const reduced = useReducedMotion()
   const { t, lang, setLanguage } = useT()
+  const appearance = useShop(state => state.appearance)
+  const setAppearance = useShop(state => state.setAppearance)
   const router = useRouter()
   const client = useQueryClient()
   const { ready, role } = useEntryRole()
@@ -401,12 +688,35 @@ export function Shopkeeper() {
   const applications = useQuery({ queryKey: ['shop-applications'], queryFn: merchantApplications, enabled: Boolean(account.data) })
   const features = useQuery({ queryKey: ['capabilities'], queryFn: capabilities, enabled: connected })
   const [selectedShop, setSelectedShop] = useState(null)
-  const [shopTab, setShopTab] = useState('desk')
+  const [shopTab, setShopTab] = useState('list')
+  const kbHeight = useKeyboardHeight()
+  const keyboardOpen = kbHeight > 0
   const [shopForm, setShopForm] = useState(/** @type {Record<string, string>} */ ({}))
   const [shopPicker, setShopPicker] = useState(/** @type {'state' | 'district' | null} */ (null))
-  const [listingForm, setListingForm] = useState(/** @type {Record<string, string>} */ ({}))
+  const [listingForm, setListingForm] = useState(/** @type {Record<string, string>} */ ({ stock: '1' }))
+  const [listingSubmitError, setListingSubmitError] = useState(/** @type {any} */ (null))
+  const [bagItems, setBagItems] = useState(/** @type {Array<{ id: string, name: string, qty: number, mrp?: string }>} */ ([]))
+  const [bagDraft, setBagDraft] = useState({ name: '', qty: '1', mrp: '' })
+  const [bagError, setBagError] = useState('')
+  const [datePickerField, setDatePickerField] = useState(/** @type {'dateAt' | null} */ (null))
+  const [shopTimings, setShopTimings] = useState(/** @type {{ openTime: string, closeTime: string }} */ ({ openTime: '', closeTime: '' }))
+  const [shopTimePicker, setShopTimePicker] = useState(/** @type {'setupOpen' | 'setupClose' | 'shopOpen' | 'shopClose' | null} */ (null))
+  const [pinPickerOpen, setPinPickerOpen] = useState(false)
+  const [pinCoords, setPinCoords] = useState(/** @type {{ latitude: number, longitude: number, source: 'pin' | 'gps' | 'map' | 'saved' } | null} */ (null))
+  const [pinLookup, setPinLookup] = useState(/** @type {{ pin: string, loading: boolean, areas: string[], city: string, state: string, district: string, latitude: number | null, longitude: number | null, notFound: boolean }} */ ({ pin: '', loading: false, areas: [], city: '', state: '', district: '', latitude: null, longitude: null, notFound: false }))
+  const [locatingGps, setLocatingGps] = useState(false)
+  const [loadingEditAddress, setLoadingEditAddress] = useState(false)
+  const lastAutoPinRef = useRef('')
+  const autoGpsTriedRef = useRef(false)
+  const editedShopFieldsRef = useRef(/** @type {Set<string>} */ (new Set()))
+  const savedShopAddresses = useShop(state => state.savedShopAddresses)
+  const saveShopAddress = useShop(state => state.saveShopAddress)
   const [pickupCode, setPickupCode] = useState('')
   const [scanningQr, setScanningQr] = useState(false)
+  const [stockFilter, setStockFilter] = useState(/** @type {'all' | 'live' | 'off'} */ ('all'))
+  const [stockDrafts, setStockDrafts] = useState(/** @type {Record<string, string>} */ ({}))
+  const [editingCostId, setEditingCostId] = useState(/** @type {string | null} */ (null))
+  const [costDrafts, setCostDrafts] = useState(/** @type {Record<string, string>} */ ({}))
   const [category, setCategory] = useState('Bakery')
   const [dateType, setDateType] = useState('Use by')
   const [listingKind, setListingKind] = useState('item')
@@ -414,68 +724,191 @@ export function Shopkeeper() {
   const [setup, setSetup] = useState(false)
   const [editingAddress, setEditingAddress] = useState(false)
   const [shopTerms, setShopTerms] = useState(false)
-  const [shopValidation, setShopValidation] = useState('')
+  const [shopValidation, setShopValidation] = useState(/** @type {any} */ (null))
   const [listingTerms, setListingTerms] = useState(false)
-  const [showContact, setShowContact] = useState(false)
-  const [notice, setNotice] = useState('')
+  const [showContact, setShowContact] = useState(true)
+  const [challengeToken, setChallengeToken] = useState('')
+  const [challengeOpen, setChallengeOpen] = useState(false)
+  const [photoUri, setPhotoUri] = useState('')
+  const [photoUploading, setPhotoUploading] = useState(false)
+  const [savingTimings, setSavingTimings] = useState(false)
+  const [notice, setNotice] = useState(/** @type {any} */ (null))
   const panelScroll = useRef(null)
   const listingOffset = useRef(0)
   const shops = applications.data?.items.filter(item => item.status === 'approved') ?? []
   const shop = shops.find(item => item.shopId === selectedShop) ?? shops[0]
   const shopId = shop?.shopId
   const stock = useQuery({
-    queryKey: ['merchant-stock', shopId], queryFn: () => shopRequest(shopId, '/batches'), enabled: Boolean(shopId),
+    queryKey: ['merchant-stock', shopId], queryFn: () => shopRequest(shopId, '/batches'), enabled: Boolean(shopId), refetchInterval: 20_000,
   })
   const billing = useQuery({
     queryKey: ['merchant-billing', shopId], queryFn: () => shopRequest(shopId, '/billing'), enabled: Boolean(shopId),
   })
   const analytics = useQuery({
-    queryKey: ['merchant-analytics', shopId], queryFn: () => shopRequest(shopId, '/analytics'), enabled: Boolean(shopId),
+    queryKey: ['merchant-analytics', shopId], queryFn: () => shopRequest(shopId, '/analytics'), enabled: Boolean(shopId), refetchInterval: 20_000,
   })
+  const pickups = useQuery({
+    queryKey: ['merchant-pickups', shopId], queryFn: () => shopRequest(shopId, '/pickups'), enabled: Boolean(shopId), refetchInterval: 20_000,
+  })
+  const focusSyncRef = useRef({ shopId, stock: stock.refetch, pickups: pickups.refetch, analytics: analytics.refetch })
+  focusSyncRef.current = { shopId, stock: stock.refetch, pickups: pickups.refetch, analytics: analytics.refetch }
+  useFocusEffect(useCallback(() => {
+    if (!focusSyncRef.current.shopId) return
+    void focusSyncRef.current.stock()
+    void focusSyncRef.current.pickups()
+    void focusSyncRef.current.analytics()
+  }, []))
+  const coordsPayload = pinCoords && inIndiaBounds(pinCoords.latitude, pinCoords.longitude)
+    ? { latitude: pinCoords.latitude, longitude: pinCoords.longitude }
+    : {}
+  const timingsPayload = shopTimings.openTime && shopTimings.closeTime
+    ? { openTime: shopTimings.openTime, closeTime: shopTimings.closeTime }
+    : {}
   const registration = useMutation({
     mutationFn: () => editingAddress
       ? shopRequest(shopId, '/location', { method: 'PATCH', body: {
           shopNumber: shopForm.shopNumber, street: shopForm.street, area: shopForm.area,
           city: shopForm.city, state: shopForm.state, district: shopForm.district, pin: shopForm.pin,
+          ...coordsPayload,
+          ...timingsPayload,
         } })
-      : registerShop({ ...shopForm, termsVersion: merchantTermsVersion }),
+      : registerShop({ ...shopForm, ...coordsPayload, ...timingsPayload, ...(challengeToken && { challenge: challengeToken }), termsVersion: merchantTermsVersion }),
     onSuccess: result => {
+      const targetShopId = editingAddress ? shopId : result.shopId
+      const cachedPayload = {
+        shopNumber: shopForm.shopNumber ?? '',
+        street: shopForm.street ?? '',
+        area: shopForm.area ?? '',
+        city: shopForm.city ?? '',
+        state: shopForm.state ?? '',
+        district: shopForm.district ?? '',
+        pin: shopForm.pin ?? '',
+        ...timingsPayload,
+        ...(result?.latitude != null && result?.longitude != null
+          ? { latitude: result.latitude, longitude: result.longitude }
+          : coordsPayload),
+      }
+      if (targetShopId) saveShopAddress(targetShopId, result?.address ? { ...cachedPayload, ...result.address } : cachedPayload)
       if (!editingAddress) setSelectedShop(result.shopId)
       setShopForm({})
+      setPinCoords(null)
+      lastAutoPinRef.current = ''
+      editedShopFieldsRef.current = new Set()
       setShopTerms(false)
-      setShopValidation('')
+      setChallengeToken('')
+      setShopValidation(null)
       setSetup(false)
       setEditingAddress(false)
-      setNotice(result.locationMatched
-        ? (editingAddress ? 'Shop address updated and matched.' : 'Shop created.')
-        : 'Shop saved. Its address still could not be matched.')
+      setNotice({ key: result.locationMatched
+        ? (editingAddress ? 'shopUpdatedMatched' : 'shopCreatedNotice')
+        : 'shopSavedNoMatch' })
       void applications.refetch()
+      void stock.refetch()
+      void billing.refetch()
+      void analytics.refetch()
+      void pickups.refetch()
+      for (const key of ['deals', 'saved-deals', 'deal', 'related-deals', 'nearby-shops', 'shop-summary', 'followed-shops', 'reservations']) {
+        void client.invalidateQueries({ queryKey: [key] })
+      }
+    },
+    onError: () => {
+      setChallengeToken('')
     },
   })
   const change = useMutation({
     mutationFn: /** @param {{ path: string, method?: string, body?: unknown }} req */ ({ path, method = 'POST', body }) => shopRequest(shopId, path, { method, body }),
-    onSuccess: (_data, { path, method }) => {
+    onSuccess: (data, { path, method }) => {
       if (path === '/batches') {
-        setListingForm({})
+        setListingForm({ stock: '1' })
+        setListingSubmitError(null)
+        setBagItems([])
+        setBagDraft({ name: '', qty: '1', mrp: '' })
+        setBagError('')
         setListingTerms(false)
-        setShowContact(false)
+        setShowContact(true)
         setListingKind('item')
         setDietary([])
-        setNotice('Listing submitted for review.')
+        setNotice({ key: 'noticeListingSubmitted' })
+        requestAnimationFrame(() => panelScroll.current?.scrollTo({ y: 0, animated: true }))
       } else if (path === '/pickups/redeem') {
         setPickupCode('')
-        setNotice('Pickup marked collected.')
+        const redeemedItems = Array.isArray(data?.items) ? data.items : []
+        if (shopId && redeemedItems.length) {
+          const stockByBatch = new Map(redeemedItems.map(entry => [entry.batchId, entry.remainingStock]))
+          client.setQueryData(['merchant-stock', shopId], /** @param {{ items?: any[] } | undefined} current */ current => {
+            if (!current || !Array.isArray(current.items)) return current
+            return {
+              ...current,
+              items: current.items.map(item => (
+                stockByBatch.has(item.id)
+                  ? { ...item, stock: stockByBatch.get(item.id) }
+                  : item
+              )),
+            }
+          })
+        }
+        if (shopId && data?.id) {
+          client.setQueryData(['merchant-pickups', shopId], /** @param {{ items?: any[] } | undefined} current */ current => {
+            if (!current || !Array.isArray(current.items)) return current
+            return { ...current, items: current.items.filter(item => item.id !== data.id) }
+          })
+        }
+        if (redeemedItems.length) {
+          const summary = redeemedItems
+            .map(entry => `${entry.quantity} × ${entry.name} (${t('heroStockLeft', { stock: entry.remainingStock })})`)
+            .join(', ')
+          setNotice({ key: 'noticePickupCollectedDetails', vars: { items: summary } })
+        } else {
+          setNotice({ key: 'noticePickupCollected' })
+        }
+      } else if (path === '/radar') {
+        const nextRadar = Boolean(data?.showOnRadar)
+        if (shopId) {
+          client.setQueryData(['shop-applications'], /** @param {{ items?: any[] } | undefined} current */ current => {
+            if (!current || !Array.isArray(current.items)) return current
+            return {
+              ...current,
+              items: current.items.map(item => (
+                item.shopId === shopId
+                  ? { ...item, showOnRadar: nextRadar, address: item.address ? { ...item.address, showOnRadar: nextRadar } : item.address }
+                  : item
+              )),
+            }
+          })
+        }
+        setNotice({ key: nextRadar ? 'noticeRadarShown' : 'noticeRadarHidden' })
       } else if (path.endsWith('/withdraw')) {
-        setNotice('Listing withdrawn and credit refunded.')
+        setNotice({ key: 'noticeListingWithdrawn' })
+      } else if (path.endsWith('/suspend')) {
+        setNotice({ key: 'noticeItemUnlisted' })
       } else if (method === 'PATCH') {
-        setNotice('Stock updated.')
+        if (data?.id) {
+          setStockDrafts(current => {
+            if (!(data.id in current)) return current
+            const next = { ...current }
+            delete next[data.id]
+            return next
+          })
+          setCostDrafts(current => {
+            if (!(data.id in current)) return current
+            const next = { ...current }
+            delete next[data.id]
+            return next
+          })
+          setEditingCostId(current => (current === data.id ? null : current))
+        }
+        setNotice({ key: 'noticeListingUpdated' })
       } else {
-        setNotice(path === '/location' ? 'Shop location matched.' : 'Item marked sold out.')
+        setNotice({ key: path === '/location' ? 'noticeLocationMatched' : 'noticeItemSoldOut' })
       }
       void stock.refetch()
       void billing.refetch()
       void analytics.refetch()
+      void pickups.refetch()
       void applications.refetch()
+      for (const key of ['deals', 'saved-deals', 'deal', 'related-deals', 'nearby-shops', 'shop-summary', 'followed-shops', 'reservations', 'customer-stats', 'pickup-notifications']) {
+        void client.invalidateQueries({ queryKey: [key] })
+      }
     },
   })
   const exit = useMutation({
@@ -487,50 +920,369 @@ export function Shopkeeper() {
     },
   })
 
+  useEffect(() => {
+    const errors = [
+      applications.error, stock.error, billing.error, analytics.error, pickups.error, registration.error, change.error,
+    ]
+    if (errors.some(error => /** @type {{ status?: number } | null} */ (error)?.status === 401)) {
+      void client.invalidateQueries({ queryKey: ['account'] })
+    }
+  }, [applications.error, stock.error, billing.error, analytics.error, pickups.error, registration.error, change.error, client])
+
+  const rawPin = (shopForm.pin ?? '').replace(/\D/g, '')
+  const showSetup = setup || editingAddress || Boolean(applications.data && !shop)
+
+  useEffect(() => {
+    setListingSubmitError(null)
+  }, [listingForm, shopTimings.openTime, shopTimings.closeTime, listingTerms, bagItems.length, listingKind, category, dateType])
+
+  useEffect(() => {
+    if (!shopId || showSetup) return
+    const cached = savedShopAddresses?.[shopId]
+    const openTime = shop?.address?.openTime ?? cached?.openTime ?? ''
+    const closeTime = shop?.address?.closeTime ?? cached?.closeTime ?? ''
+    setShopTimings({ openTime, closeTime })
+  }, [shopId, shop?.address?.openTime, shop?.address?.closeTime, savedShopAddresses, showSetup])
+
+  useEffect(() => {
+    if (!showSetup) {
+      autoGpsTriedRef.current = false
+      return
+    }
+    if (editingAddress || autoGpsTriedRef.current || pinCoords?.source === 'gps' || pinCoords?.source === 'map') return
+    autoGpsTriedRef.current = true
+    void requestCurrentLocation({ silent: true })
+  }, [showSetup, editingAddress])
+
+  useEffect(() => {
+    if (!showSetup) return
+    if (rawPin.length !== 6) {
+      setPinLookup(current => (current.pin || current.areas.length || current.notFound || current.loading)
+        ? { pin: '', loading: false, areas: [], city: '', state: '', district: '', latitude: null, longitude: null, notFound: false }
+        : current)
+      return
+    }
+    let active = true
+    const pinChanged = lastAutoPinRef.current !== rawPin
+    if (pinChanged) {
+      setPinCoords(current => (current?.source === 'saved' || current?.source === 'pin' ? null : current))
+    }
+    setPinLookup(current => ({ ...current, pin: rawPin, loading: true, notFound: false }))
+    const timer = setTimeout(() => {
+      lookupPin(rawPin).then(res => {
+        if (!active) return
+        if (!res) {
+          setPinLookup({ pin: rawPin, loading: false, areas: [], city: '', state: '', district: '', latitude: null, longitude: null, notFound: true })
+          return
+        }
+        lastAutoPinRef.current = rawPin
+        setPinLookup({
+          pin: rawPin,
+          loading: false,
+          areas: Array.isArray(res.areas) ? res.areas : [],
+          city: res.city || '',
+          state: res.state || '',
+          district: res.district || '',
+          latitude: res.latitude ?? null,
+          longitude: res.longitude ?? null,
+          notFound: false,
+        })
+        setShopForm(current => ({
+          ...current,
+          ...(res.state && (!current.state || pinChanged) && { state: res.state }),
+          ...(res.district && (!current.district || pinChanged) && { district: res.district }),
+          ...(res.city && (!current.city || pinChanged) && { city: res.city }),
+          ...(res.areas?.[0] && !current.area && (!editingAddress || pinChanged) && { area: res.areas[0] }),
+        }))
+        if (inIndiaBounds(res.latitude, res.longitude)) {
+          setPinCoords(current => {
+            if (!pinChanged && current?.source === 'saved') return current
+            if (current?.source === 'gps' || current?.source === 'map') return current
+            return { latitude: res.latitude, longitude: res.longitude, source: 'pin' }
+          })
+        }
+      }).catch(() => {
+        if (active) setPinLookup({ pin: rawPin, loading: false, areas: [], city: '', state: '', district: '', latitude: null, longitude: null, notFound: true })
+      })
+    }, 220)
+    return () => {
+      active = false
+      clearTimeout(timer)
+    }
+  }, [rawPin, showSetup])
+
   if (!ready) return null
   if (role !== 'shopkeeper') return <Redirect href="/welcome" />
   if (!connected || (!account.isPending && !account.data)) return <Redirect href="/welcome" />
+  if (account.data?.provider === 'google' && !account.data?.profileCompleted) {
+    return <Redirect href="/welcome?role=shopkeeper&mode=google_details" />
+  }
 
-  const showSetup = setup || editingAddress || Boolean(applications.data && !shop)
-  const busy = registration.isPending || change.isPending
-  const canShowCreateShop = showSetup && (editingAddress || (features.isSuccess && !features.data?.merchantChallengeSiteKey))
+  const busy = registration.isPending || change.isPending || photoUploading || savingTimings
+  const requiresChallenge = !editingAddress && Boolean(features.data?.merchantChallengeSiteKey)
+  const canShowCreateShop = showSetup && (editingAddress || features.isSuccess)
+  function setShopField(key, value) {
+    editedShopFieldsRef.current.add(key)
+    setShopForm(current => ({ ...current, [key]: value }))
+  }
+  function openEditAddress() {
+    registration.reset()
+    setShopValidation(null)
+    editedShopFieldsRef.current = new Set()
+    const cached = (shopId && savedShopAddresses?.[shopId]) || {}
+    const addr = shop?.address ?? {}
+    const merged = {
+      shopNumber: addr.shopNumber ?? cached.shopNumber ?? '',
+      street: addr.street ?? cached.street ?? '',
+      area: addr.area ?? cached.area ?? '',
+      city: addr.city ?? cached.city ?? shop?.locality ?? '',
+      state: addr.state ?? cached.state ?? '',
+      district: addr.district ?? cached.district ?? '',
+      pin: addr.pin ?? cached.pin ?? '',
+    }
+    lastAutoPinRef.current = String(merged.pin ?? '').replace(/\D/g, '')
+    setShopForm(merged)
+    setShopTimings({
+      openTime: addr.openTime ?? cached.openTime ?? '',
+      closeTime: addr.closeTime ?? cached.closeTime ?? '',
+    })
+    const lat = Number(shop?.latitude ?? addr.latitude ?? cached.latitude)
+    const lng = Number(shop?.longitude ?? addr.longitude ?? cached.longitude)
+    setPinCoords(inIndiaBounds(lat, lng) ? { latitude: lat, longitude: lng, source: 'saved' } : null)
+    setEditingAddress(true)
+    if (shopId && connected) {
+      setLoadingEditAddress(true)
+      void shopRequest(shopId, '/location').then(loc => {
+        if (!loc) return
+        const fresh = loc.address ?? {}
+        const dirty = editedShopFieldsRef.current
+        if (!dirty.has('pin') && fresh.pin) lastAutoPinRef.current = String(fresh.pin).replace(/\D/g, '')
+        setShopForm(current => ({
+          ...current,
+          ...(!dirty.has('shopNumber') && fresh.shopNumber && { shopNumber: fresh.shopNumber }),
+          ...(!dirty.has('street') && fresh.street && { street: fresh.street }),
+          ...(!dirty.has('area') && fresh.area && { area: fresh.area }),
+          ...(!dirty.has('city') && (fresh.city || loc.locality) && { city: fresh.city || loc.locality }),
+          ...(!dirty.has('state') && fresh.state && { state: fresh.state }),
+          ...(!dirty.has('district') && fresh.district && { district: fresh.district }),
+          ...(!dirty.has('pin') && fresh.pin && { pin: fresh.pin }),
+        }))
+        if (!dirty.has('openTime') && !dirty.has('closeTime') && fresh.openTime && fresh.closeTime) {
+          setShopTimings({ openTime: fresh.openTime, closeTime: fresh.closeTime })
+        }
+        const fLat = Number(loc.latitude ?? fresh.latitude)
+        const fLng = Number(loc.longitude ?? fresh.longitude)
+        if (!dirty.has('pinCoords') && inIndiaBounds(fLat, fLng)) {
+          setPinCoords(current => (current?.source === 'gps' || current?.source === 'map')
+            ? current
+            : { latitude: fLat, longitude: fLng, source: 'saved' })
+        }
+      }).catch(() => {}).finally(() => setLoadingEditAddress(false))
+    }
+  }
+  async function requestCurrentLocation({ silent = false } = {}) {
+    if (!silent) Keyboard.dismiss()
+    setLocatingGps(true)
+    if (!silent) setShopValidation(null)
+    try {
+      const gps = await detectCurrentLocation({ requestPermission: true, requireIndia: true })
+      if (!gps.ok) {
+        if (!silent) {
+          if (gps.reason === 'permission_denied') setShopValidation({ key: 'gpsPermissionNeeded' })
+          else if (gps.reason === 'services_off') setShopValidation({ key: 'locServicesOff' })
+          else if (gps.reason === 'outside_india') setShopValidation({ key: 'gpsOutsideIndia' })
+          else setShopValidation({ key: 'gpsFetchFailed' })
+        }
+        return
+      }
+      const { latitude: lat, longitude: lng } = gps
+      editedShopFieldsRef.current.add('pinCoords')
+      setPinCoords({ latitude: lat, longitude: lng, source: 'gps' })
+      try {
+        const [place] = await Location.reverseGeocodeAsync({ latitude: lat, longitude: lng })
+        if (place) {
+          setShopForm(current => ({
+            ...current,
+            ...(!current.pin && place.postalCode && { pin: place.postalCode.replace(/\D/g, '').slice(0, 6) }),
+            ...(!current.city && (place.city || place.subregion) && { city: place.city || place.subregion || '' }),
+            ...(!current.area && (place.district || place.name) && { area: place.district || place.name || '' }),
+            ...(!current.street && place.street && { street: place.street }),
+          }))
+        }
+      } catch {}
+    } catch {
+      if (!silent) setShopValidation({ key: 'gpsFetchFailed' })
+    } finally {
+      setLocatingGps(false)
+    }
+  }
   function submitShop() {
     Keyboard.dismiss()
     registration.reset()
     const requiredFields = editingAddress ? shopFields.slice(1, -1) : shopFields.filter(([key]) => key !== 'area')
     const missing = requiredFields.filter(([key]) => key !== 'area' && !shopForm[key]?.trim())
-      .map(([, label]) => label)
-    if (!shopForm.state) missing.push('State / Union Territory')
-    if (!shopForm.district) missing.push('District')
+      .map(([, labelKey]) => t(labelKey))
+    if (!shopForm.state) missing.push(t('stateUtLabel'))
+    if (!shopForm.district) missing.push(t('districtLabel'))
     if (!editingAddress && !shopTerms) {
-      setShopValidation('Accept the shopkeeper terms to continue.')
+      setShopValidation({ key: 'acceptShopTermsError' })
+    } else if (Boolean(shopTimings.openTime) !== Boolean(shopTimings.closeTime)) {
+      setShopValidation({ key: 'shopTimingsRequiredError' })
+    } else if (requiresChallenge && !challengeToken) {
+      setShopValidation({ key: 'completeSecurityError' })
     } else if (missing.length) {
-      setShopValidation('Complete the required fields: ' + missing.join(', ') + '.')
+      setShopValidation({ key: 'completeRequiredFields', vars: { fields: missing.join(', ') } })
     } else {
-      setShopValidation('')
-      setNotice('')
+      setShopValidation(null)
+      setNotice(null)
       registration.mutate()
     }
   }
   const openTerms = () => {
-    Linking.openURL(termsUrl).catch(() => Alert.alert('Could not open terms', 'Visit ' + termsUrl + ' in your browser.'))
+    Linking.openURL(termsUrl).catch(() => Alert.alert(t('couldNotOpenTermsTitle'), t('couldNotOpenTermsBody', { url: termsUrl })))
   }
-  function submitListing() {
+  async function pickPhoto(onPicked) {
+    const grant = await ImagePicker.requestMediaLibraryPermissionsAsync()
+    if (!grant.granted) {
+      Alert.alert(t('photoAccessTitle'), t('photoAccessBody'))
+      return
+    }
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      allowsEditing: true,
+      aspect: [4, 3],
+      quality: 0.7,
+    })
+    if (!result.canceled && result.assets?.[0]?.uri) {
+      await onPicked(result.assets[0].uri)
+    }
+  }
+  function syncBagWorth(items, forceOriginal = false) {
+    const mrpTotalPaise = items.reduce((sum, item) => {
+      if (!item.mrp || !/^\d+(?:\.\d{1,2})?$/.test(item.mrp)) return sum
+      return sum + item.qty * parseRupeesToPaise(item.mrp)
+    }, 0)
+    if (mrpTotalPaise > 0) {
+      setListingForm(current => ({ ...current, original: formatPaiseInput(mrpTotalPaise) }))
+    } else if (forceOriginal) {
+      setListingForm(current => ({ ...current, original: '' }))
+    }
+  }
+  function addBagItem() {
+    const name = bagDraft.name.trim()
+    const qtyText = bagDraft.qty.trim() || '1'
+    const mrpText = bagDraft.mrp.trim()
+    if (!name || !/^[1-9]\d{0,1}$/.test(qtyText) || (mrpText && !/^\d+(?:\.\d{1,2})?$/.test(mrpText))) {
+      setBagError(t('bagItemInvalidError'))
+      return
+    }
+    const next = [...bagItems, { id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, name, qty: Number(qtyText), ...(mrpText && { mrp: mrpText }) }]
+    setBagItems(next)
+    setBagDraft({ name: '', qty: '1', mrp: '' })
+    setBagError('')
+    syncBagWorth(next)
+  }
+  function removeBagItem(id) {
+    const next = bagItems.filter(item => item.id !== id)
+    setBagItems(next)
+    syncBagWorth(next)
+  }
+  function stepStock(delta) {
+    const current = /^[1-9]\d{0,3}$/.test(listingForm.stock?.trim() || '') ? Number(listingForm.stock.trim()) : 1
+    const next = Math.max(1, Math.min(9999, current + delta))
+    setListingForm(prev => ({ ...prev, stock: String(next) }))
+  }
+  async function submitListing() {
+    Keyboard.dismiss()
+    change.reset()
+    setNotice(null)
+    setListingSubmitError(null)
+
+    const priceFormat = /^\d+(?:\.\d{1,2})?$/
+    const nameTrim = listingForm.name?.trim() || ''
+    const priceTrim = listingForm.price?.trim() || ''
+    const origTrim = listingForm.original?.trim() || ''
+    const stockTrim = listingForm.stock?.trim() || ''
+    const dateAt = parseIstInput(listingForm.dateAt)
+
+    /** @param {any} errMsg */
+    const failSubmit = errMsg => setListingSubmitError(errMsg)
+
+    if (nameTrim.length < 2) return failSubmit({ key: 'errMissingProductName' })
+    if (listingKind === 'surprise_bag' && bagItems.length === 0) return failSubmit({ key: 'bagRequiresItemError' })
+    if (!priceFormat.test(origTrim) || !priceFormat.test(priceTrim)) return failSubmit({ key: 'errMissingPrices' })
+    const pricePaise = parseRupeesToPaise(priceTrim)
+    const originalPaise = parseRupeesToPaise(origTrim)
+    if (pricePaise < 100 || originalPaise <= pricePaise) return failSubmit({ key: 'discountPreviewHigher' })
+    if (100 * (originalPaise - pricePaise) < 15 * originalPaise) {
+      return failSubmit({ key: 'discountPreviewLow', vars: { max: money(Math.floor((originalPaise * 85) / 100)) } })
+    }
+    if (!/^[1-9]\d{0,3}$/.test(stockTrim)) return failSubmit({ key: 'errMissingStock' })
+    if (!shopTimings.openTime || !shopTimings.closeTime) return failSubmit({ key: 'shopTimingsRequiredError' })
+    if (!Number.isFinite(dateAt) || dateAt <= Date.now()) return failSubmit({ key: 'errMissingExpiryDate' })
+    if (!hasRequiredDietaryTag(dietary)) return failSubmit({ key: 'errMissingDietary' })
+    if (!listingTerms) return failSubmit({ key: 'errAcceptTermsSubmit' })
+
     try {
-      setNotice('')
-      change.mutate({ path: '/batches', body: listingPayload(listingForm, category, dateType, showContact, listingKind, dietary) })
+      const body = listingPayload(listingForm, category, dateType, showContact, listingKind, dietary, bagItems)
+      const serverOpen = shop?.address?.openTime ?? savedShopAddresses?.[shopId]?.openTime ?? ''
+      const serverClose = shop?.address?.closeTime ?? savedShopAddresses?.[shopId]?.closeTime ?? ''
+      if (shopId && (shopTimings.openTime !== serverOpen || shopTimings.closeTime !== serverClose)) {
+        setSavingTimings(true)
+        try {
+          const savedTimings = await shopRequest(shopId, '/timings', { method: 'PATCH', body: shopTimings })
+          saveShopAddress(shopId, { ...(savedShopAddresses?.[shopId] ?? shop?.address ?? {}), ...savedTimings })
+        } catch (timingsErr) {
+          const e = /** @type {{ status?: number, message?: string }} */ (timingsErr)
+          if (e?.status === 404 && e?.message === 'request_failed') {
+            saveShopAddress(shopId, { ...(savedShopAddresses?.[shopId] ?? shop?.address ?? {}), ...shopTimings })
+          } else {
+            throw timingsErr
+          }
+        } finally {
+          setSavingTimings(false)
+        }
+      }
+      const pendingPhoto = photoUri
+      const created = await change.mutateAsync({ path: '/batches', body })
+      if (pendingPhoto && created?.id && shopId) {
+        setPhotoUploading(true)
+        try {
+          await uploadBatchImage(shopId, created.id, pendingPhoto)
+          setPhotoUri('')
+          setNotice({ key: 'noticeListingWithPhoto' })
+          void stock.refetch()
+        } catch {
+          setPhotoUri('')
+          setNotice({ key: 'noticeListingPhotoFailed' })
+        } finally {
+          setPhotoUploading(false)
+        }
+      }
     } catch (failure) {
-      setNotice(merchantErrors[/** @type {Error} */ (failure)?.message])
+      const f = /** @type {{ message?: string, category?: string }} */ (failure)
+      const code = f?.message
+      const customKey = code === 'prohibited_listing'
+        ? (f?.category === 'firearms' ? 'mErrProhibitedFirearms' : f?.category === 'intoxicatives' ? 'mErrProhibitedIntoxicatives' : 'mErrProhibitedListing')
+        : {
+            bag_items_required: 'bagRequiresItemError',
+            listing_price_not_discounted: 'discountPreviewHigher',
+            listing_discount_too_low: 'bagInvalidDiscountError',
+          }[code]
+      const translated = customKey ? { key: customKey } : tMerchantError(lang, code)
+      const msg = translated || { key: 'mErrGeneric' }
+      failSubmit(msg)
     }
   }
   function duplicateBatch(item) {
     const now = Date.now()
-    const nextUntil = shiftClockForward(item.pickupUntil, now)
-    const durationFromTo = item.pickupFrom ? Math.max(60_000, item.pickupUntil - item.pickupFrom) : 0
-    const nextFrom = durationFromTo ? nextUntil - durationFromTo : undefined
-    const expiryOffset = Math.max(0, (item.dateAt ?? item.pickupUntil) - item.pickupUntil)
-    const nextDateAt = nextUntil + expiryOffset
-    setListingKind(item.listingKind === 'surprise_bag' ? 'surprise_bag' : 'item')
+    const nextDateAt = Math.max(now + 3_600_000, shiftClockForward(item.dateAt ?? item.pickupUntil ?? now + 86_400_000, now))
+    const isBag = item.listingKind === 'surprise_bag'
+    const parsedBag = isBag ? parseBagDescription(item.description) : { items: [], rest: item.description ?? '' }
+    setListingKind(isBag ? 'surprise_bag' : 'item')
+    setBagItems(parsedBag.items)
+    setBagDraft({ name: '', qty: '1', mrp: '' })
+    setBagError('')
     setDietary(Array.isArray(item.dietary) ? item.dietary : [])
     setCategory(categories.includes(item.category) ? item.category : 'Bakery')
     setDateType(item.dateType === 'Best before' ? 'Best before' : 'Use by')
@@ -538,22 +1290,21 @@ export function Shopkeeper() {
     setListingTerms(false)
     setListingForm({
       name: item.name ?? '',
-      brand: item.brand ?? shop?.name ?? '',
+      brand: item.brand ?? '',
       price: formatPaiseInput(item.pricePaise),
       original: item.originalPaise ? formatPaiseInput(item.originalPaise) : '',
       stock: item.stock > 0 ? String(item.stock) : '1',
-      pickupFrom: nextFrom ? formatIstInput(nextFrom) : '',
-      pickupUntil: formatIstInput(nextUntil),
-      dateAt: formatIstInput(nextDateAt),
-      description: item.description ?? '',
+      dateAt: `${formatIstInput(nextDateAt).slice(0, 10)} 23:59`,
+      description: parsedBag.rest ?? '',
       notes: item.notes ?? '',
     })
     change.reset()
-    setNotice(`Loaded template from "${item.name}". Confirm stock, times, and terms below.`)
-    panelScroll.current?.scrollTo({ y: listingOffset.current, animated: true })
+    setShopTab('list')
+    setNotice({ key: 'noticeLoadedTemplate', vars: { name: item.name } })
+    requestAnimationFrame(() => panelScroll.current?.scrollTo({ y: 0, animated: true }))
   }
-  const field = ([key, label, maxLength, keyboardType = undefined], values, setValues) => (
-    <EntryField key={key} label={label} maxLength={maxLength} keyboardType={keyboardType}
+  const field = ([key, labelKey, maxLength, keyboardType = undefined], values, setValues) => (
+    <EntryField key={key} label={t(labelKey)} maxLength={maxLength} keyboardType={keyboardType}
       value={values[key] ?? ''} onChangeText={value => setValues(current => ({ ...current, [key]: value }))} />
   )
   const money = paise => '₹' + (paise / 100).toFixed(paise % 100 ? 2 : 0)
@@ -564,296 +1315,1062 @@ export function Shopkeeper() {
       void stock.refetch()
       void billing.refetch()
       void analytics.refetch()
+      void pickups.refetch()
     }
   }
 
-  return (
-    <Panel
-      scrollRef={panelScroll}
-      refreshControl={
-        <RefreshControl
-          refreshing={applications.isRefetching || stock.isRefetching || analytics.isRefetching}
-          onRefresh={refreshShop}
-          tintColor={color.acid}
-          colors={[color.acid]}
-        />
-      }
-      footer={canShowCreateShop ? <>
-      {(shopValidation || registration.isError) && <Label size={12} tone={color.orange} accessibilityLiveRegion="polite">
-        {shopValidation || merchantErrors[registration.error?.message] || 'Could not create the shop. Try again.'}
-      </Label>}
-      <Button primary disabled={busy} onPress={submitShop}>
-        {registration.isPending
-          ? (editingAddress ? 'UPDATING ADDRESS…' : 'CREATING SHOP…')
-          : (editingAddress ? 'SAVE ADDRESS' : 'CREATE SHOP')}
-      </Button>
-    </> : null}>
-      <Masthead first="THE SHOP" second="DESK." outline />
-      <OfflineBanner
-        visible={connected && (applications.isError || stock.isError || billing.isError || analytics.isError)}
-        onRetry={refreshShop}
-      />
-      <View style={styles.recovery}>
-        {languages.map(item => (
-          <Button key={item.id} selected={lang === item.id} onPress={() => setLanguage(item.id)}>{item.label}</Button>
-        ))}
+  const shopValidationText = resolveMsg(t, shopValidation)
+  const noticeText = resolveMsg(t, notice)
+  const upcomingCount = pickups.data?.items?.length ?? 0
+
+  function selectNavTab(nextTab) {
+    if (nextTab !== 'verify' && scanningQr) setScanningQr(false)
+    setShopTab(nextTab)
+    if (shopId) {
+      if (nextTab === 'stock' || nextTab === 'shop') void stock.refetch()
+      if (nextTab === 'verify') void pickups.refetch()
+      if (nextTab === 'stats') void analytics.refetch()
+    }
+    requestAnimationFrame(() => panelScroll.current?.scrollTo({ y: 0, animated: false }))
+  }
+
+  const refreshControl = (
+    <RefreshControl
+      refreshing={applications.isRefetching || stock.isRefetching || analytics.isRefetching || pickups.isRefetching}
+      onRefresh={refreshShop}
+      tintColor={color.acid}
+      colors={[color.acid]}
+    />
+  )
+
+  const feedbackBanners = <>
+    {noticeText ? (
+      <View style={styles.shopNoticeBox}>
+        <Label accessibilityLiveRegion="polite" size={13} tone={color.acid} style={{ flex: 1 }}>{noticeText}</Label>
+        <AnimatedPress pressScale={0.84} accessibilityRole="button" accessibilityLabel={t('closeTitleCase')} onPress={() => setNotice(null)}>
+          <Label bold tone={color.muted}>✕</Label>
+        </AnimatedPress>
       </View>
-      <Label display size={34}>{t('shopDashboard')}</Label>
-      {account.data && <Label tone={color.muted}>Signed in as {account.data.email}</Label>}
-      {applications.isPending && <Label tone={color.muted}>Loading shops…</Label>}
-      {applications.isError && <Button onPress={() => applications.refetch()}>RETRY LOADING SHOPS</Button>}
-      {notice ? <Label accessibilityLiveRegion="polite">{notice}</Label> : null}
-      {change.isError && <Label tone={color.orange} accessibilityLiveRegion="polite">
-        {merchantErrors[change.error.message] || 'Could not complete the request. Try again.'}
-      </Label>}
-      {shops.length > 1 && <View style={styles.recovery}>{shops.map(item =>
-        <Button key={item.shopId} selected={shopId === item.shopId} disabled={busy} onPress={() => {
-          setSelectedShop(item.shopId)
-          setShopTab('desk')
-          setListingForm({})
-          setListingTerms(false)
-          setShowContact(false)
-          setListingKind('item')
-          setDietary([])
-          setCategory('Bakery')
-          setDateType('Use by')
-          setPickupCode('')
-          setScanningQr(false)
-          change.reset()
-          setNotice('')
-        }}>{item.name}</Button>
-      )}</View>}
-      {shop && <Button disabled={busy} onPress={() => {
-        registration.reset()
-        setShopValidation('')
-        setEditingAddress(false)
-        setSetup(value => editingAddress ? false : !value)
-      }}>
-        {showSetup ? 'BACK TO SHOP' : 'SET UP ANOTHER SHOP'}
-      </Button>}
-      {showSetup && <View style={styles.form}>
-        <Label display size={28}>{editingAddress ? 'EDIT SHOP ADDRESS' : 'SET UP YOUR SHOP'}</Label>
-        {!editingAddress && features.isPending ? <Label>Checking registration options…</Label>
-          : !editingAddress && features.isError ? <Button onPress={() => features.refetch()}>RETRY REGISTRATION OPTIONS</Button>
-          : !editingAddress && features.data?.merchantChallengeSiteKey ? <>
-            <Label tone={color.muted}>Shop registration requires a security check that is not available in the mobile app on this server.</Label>
-          </> : <>
-            {!editingAddress && field(shopFields[0], shopForm, setShopForm)}
-            {/** @type {Array<['state' | 'district', string, boolean]>} */ ([
-              ['state', 'State / Union Territory', false],
-              ['district', 'District', !shopForm.state],
-            ]).map(([key, label, disabled]) => (
-              <View key={key} style={styles.fieldGroup}>
-                <Label bold size={12} tone={color.muted}>{label.toUpperCase()}</Label>
-                <Pressable accessibilityRole="button" accessibilityLabel={shopForm[key] || label}
-                  accessibilityState={{ disabled, expanded: shopPicker === key }} disabled={disabled}
-                  style={[styles.field, { justifyContent: 'center' }]} onPress={() => setShopPicker(key)}>
-                  <Label tone={shopForm[key] ? color.input.text : color.input.hint}>
-                    {shopForm[key] || (disabled ? 'Select a state first' : 'Select ' + label.toLowerCase())} ▾
-                  </Label>
-                </Pressable>
-              </View>
-            ))}
-            {(editingAddress ? shopFields.slice(1, -1) : shopFields.slice(1)).map(item => field(item, shopForm, setShopForm))}
-            {!editingAddress && <>
-              <Button onPress={openTerms}>READ SHOPKEEPER TERMS</Button>
-              <Button selected={shopTerms} onPress={() => { setShopValidation(''); setShopTerms(value => !value) }}>
-                {shopTerms ? '✓ TERMS ACCEPTED' : 'ACCEPT SHOPKEEPER TERMS'}
-              </Button>
-            </>}
-          </>}
-      </View>}
-      {shop && !showSetup && <>
-        <Label display size={28}>{shop.name}</Label>
-        <View style={styles.recovery}>
-          <View style={{ flex: 1 }}>
-            <Button selected={shopTab === 'desk'} onPress={() => setShopTab('desk')}>{t('deskTab')}</Button>
-          </View>
-          <View style={{ flex: 1 }}>
-            <Button selected={shopTab === 'analytics'} onPress={() => setShopTab('analytics')}>{t('analyticsTab')}</Button>
-          </View>
-        </View>
-        {shopTab === 'analytics' ? (
-          <View style={styles.form}>
-            <Label display size={24}>{t('analyticsSummaryTitle')}</Label>
-            {analytics.isPending && <Label tone={color.muted}>Loading analytics…</Label>}
-            {analytics.isError && <Button onPress={() => analytics.refetch()}>{t('retryNow')}</Button>}
-            {analytics.data && (
-              <View style={styles.statsGrid}>
-                <View style={styles.statCard}>
-                  <Label size={11} bold tone={color.muted}>{t('itemsListedLabel').toUpperCase()}</Label>
-                  <Label display size={34} tone={color.acid}>{analytics.data.itemsListed}</Label>
-                </View>
-                <View style={styles.statCard}>
-                  <Label size={11} bold tone={color.muted}>{t('pickupsCompletedLabel').toUpperCase()}</Label>
-                  <Label display size={34} tone={color.acid}>{analytics.data.pickupsCompleted}</Label>
-                  {analytics.data.unitsRescued > 0 && (
-                    <Label size={11} tone={color.muted}>{analytics.data.unitsRescued} units rescued</Label>
-                  )}
-                </View>
-                <View style={styles.statCard}>
-                  <Label size={11} bold tone={color.muted}>{t('cancelledExpiredLabel').toUpperCase()}</Label>
-                  <Label display size={34} tone={color.orange}>{analytics.data.cancelledOrExpired}</Label>
-                </View>
-                <View style={styles.statCard}>
-                  <Label size={11} bold tone={color.muted}>{t('peakRescueHourLabel').toUpperCase()}</Label>
-                  <Label bold size={16} tone={analytics.data.peakRescueHour ? color.acid : color.muted}>
-                    {analytics.data.peakRescueHour?.label ?? t('noPickupsYet')}
-                  </Label>
-                  {analytics.data.peakRescueHour && (
-                    <Label size={11} tone={color.muted}>{analytics.data.peakRescueHour.count} collected</Label>
-                  )}
-                </View>
-              </View>
-            )}
-          </View>
-        ) : <>
-        {shop.locationMatched === 0 && <View style={styles.recovery}>
-          <Button disabled={busy} onPress={() => change.mutate({ path: '/location' })}>
-            RETRY ADDRESS MATCH
+    ) : null}
+    {change.isError && <Label tone={color.orange} accessibilityLiveRegion="polite">
+      {tMerchantError(lang, change.error.message) || t('mErrGeneric')}
+    </Label>}
+  </>
+
+  if (showSetup || !shop) {
+    return (
+      <Panel
+        scrollRef={panelScroll}
+        refreshControl={refreshControl}
+        footer={canShowCreateShop ? <>
+          {(shopValidationText || registration.isError) && <Label size={12} tone={color.orange} accessibilityLiveRegion="polite">
+            {shopValidationText || tMerchantError(lang, registration.error?.message) || t('shopCreateError')}
+          </Label>}
+          <Button primary disabled={busy} onPress={submitShop}>
+            {registration.isPending
+              ? (editingAddress ? t('updatingAddressUpper') : t('creatingShopUpper'))
+              : (editingAddress ? t('saveAddressBtn') : t('submitShopBtn'))}
           </Button>
+        </> : null}>
+        <Masthead first="THE SHOP" second="DESK." outline />
+        <OfflineBanner
+          visible={connected && (applications.isError || stock.isError || billing.isError || analytics.isError || pickups.isError)}
+          onRetry={refreshShop}
+        />
+        {!shop && (
+          <View style={styles.recovery}>
+            {languages.map(item => (
+              <Button key={item.id} selected={lang === item.id} onPress={() => setLanguage(item.id)}>{item.label}</Button>
+            ))}
+          </View>
+        )}
+        <Label display size={34}>{t('shopDashboard')}</Label>
+        {account.data && <Label tone={color.muted}>{t('signedInAs', { email: account.data.email })}</Label>}
+        {applications.isPending && <Label tone={color.muted}>{t('loadingShops')}</Label>}
+        {applications.isError && <Button onPress={() => applications.refetch()}>{t('retryLoadingShops')}</Button>}
+        {feedbackBanners}
+        {shop && (
           <Button disabled={busy} onPress={() => {
             registration.reset()
-            setShopValidation('')
-            setShopForm({})
-            setEditingAddress(true)
-          }}>EDIT ADDRESS</Button>
-        </View>}
-        {billing.data && <View style={styles.form}>
-          <Label bold>{billing.data.pro ? 'Pro plan · Unlimited listings' : `${billing.data.freeRemaining} free listings · ${billing.data.credits} paid credits`}</Label>
-          <Label tone={color.muted}>Monthly {money(billing.data.plans.monthly.pricePaise)} · Yearly {money(billing.data.plans.yearly.pricePaise)} · Per item {money(billing.data.plans.item.pricePaise)}</Label>
-        </View>}
-        {billing.isError && <Button onPress={() => billing.refetch()}>RETRY BILLING</Button>}
-        <View style={styles.form} onLayout={event => { listingOffset.current = event.nativeEvent.layout.y }}>
-          <Label display size={28}>{t('listProduct')}</Label>
-          <Label bold>LISTING TYPE</Label>
-          <View style={styles.recovery}>
-            {[['item', 'Single item'], ['surprise_bag', 'Surprise bag']].map(([kind, title]) => (
-              <Button key={kind} selected={listingKind === kind} onPress={() => {
-                setListingKind(kind)
-                if (kind === 'surprise_bag') {
-                  setListingForm(current => ({
-                    ...current,
-                    brand: current.brand || shop.name,
-                    name: current.name || 'Evening Surprise Bag',
-                    description: current.description || 'Assorted fresh surplus items packed before closing.',
-                  }))
-                }
-              }}>{title}</Button>
-            ))}
-          </View>
-          {listingFields.slice(0, 2).map(item => field(item, listingForm, setListingForm))}
-          <Label bold>CATEGORY</Label>
-          <View style={styles.recovery}>{categories.slice(1).map(value =>
-            <Button key={value} selected={category === value} onPress={() => setCategory(value)}>{value}</Button>
-          )}</View>
-          <Label bold>DATE TYPE</Label>
-          <View style={styles.recovery}>{['Use by', 'Best before'].map(value =>
-            <Button key={value} selected={dateType === value} onPress={() => setDateType(value)}>{value}</Button>
-          )}</View>
-          {listingFields.slice(2).map(item => field(item, listingForm, setListingForm))}
-          <Label bold>DIETARY TAGS (OPTIONAL)</Label>
-          <View style={styles.recovery}>
-            {dietaryOptions.map(option => (
-              <Button key={option.id} selected={dietary.includes(option.id)}
-                onPress={() => setDietary(current => toggleDietaryList(current, option.id))}>{option.label}</Button>
-            ))}
-          </View>
-          <Label bold>ALLERGENS (OPTIONAL)</Label>
-          <View style={styles.recovery}>
-            {allergenOptions.map(option => (
-              <Button key={option.id} selected={dietary.includes(option.id)}
-                onPress={() => setDietary(current => toggleDietaryList(current, option.id))}>{option.label}</Button>
-            ))}
-          </View>
-          <Button selected={showContact} onPress={() => setShowContact(value => !value)}>
-            {showContact ? '✓ SHOW SHOP PHONE ON LISTING' : 'KEEP SHOP PHONE PRIVATE'}
-          </Button>
-          <Button onPress={openTerms}>READ LISTING TERMS</Button>
-          <Button selected={listingTerms} onPress={() => setListingTerms(value => !value)}>
-            {listingTerms ? '✓ LISTING TERMS ACCEPTED' : 'CONFIRM LAWFUL FOOD AND ACCEPT TERMS'}
-          </Button>
-          {shop.locationMatched === 0 && (
-            <Label size={12} tone={color.orange}>Match or edit your shop address above before submitting listings.</Label>
-          )}
-          {shop.locationMatched !== 0 && !listingTerms && (
-            <Label size={12} tone={color.muted}>Accept the listing terms above to enable submission.</Label>
-          )}
-          <Button primary disabled={busy || !listingTerms || shop.locationMatched === 0} onPress={submitListing}>
-            {change.isPending && change.variables?.path === '/batches' ? 'SUBMITTING…' : t('submitReview')}
-          </Button>
-        </View>
-        <View style={styles.form}>
-          <Label display size={28}>{t('verifyPickup')}</Label>
-          <EntryField label="6-char code or full QR code" value={pickupCode} onChangeText={setPickupCode}
-            maxLength={64} autoCapitalize="characters" autoCorrect={false} />
-          {pickupCode.trim().length > 0 && !/^([2-9A-HJ-NP-Z]{6}|[a-f0-9]{64})$/i.test(pickupCode.trim()) && (
-            <Label size={12} tone={color.orange}>Use the 6-char code (letters/digits 2–9, no 0/O/1/I) or full 64-char QR hex.</Label>
-          )}
-          <View style={styles.recovery}>
-            <View style={{ flex: 1 }}>
-              <Button primary disabled={busy || !/^([2-9A-HJ-NP-Z]{6}|[a-f0-9]{64})$/i.test(pickupCode.trim())} onPress={() => {
-                setNotice('')
-                const code = pickupCode.trim()
-                change.mutate({ path: '/pickups/redeem', body: { code: code.length === 6 ? code.toUpperCase() : code.toLowerCase() } })
-              }}>{t('redeemPickup')}</Button>
-            </View>
-            <View style={{ flex: 1 }}>
-              <Button disabled={busy} onPress={() => setScanningQr(value => !value)}>
-                {scanningQr ? t('closeCamera') : t('scanQr')}
-              </Button>
-            </View>
-          </View>
-          {scanningQr && <QrScanner
-            onClose={() => setScanningQr(false)}
-            onScan={code => {
-              setScanningQr(false)
-              setPickupCode(code)
-              setNotice('')
-              change.mutate({ path: '/pickups/redeem', body: { code } })
-            }}
-          />}
-        </View>
-        <Label display size={28}>{t('inventory')}</Label>
-        {stock.isPending && <Label>Loading inventory…</Label>}
-        {stock.isError && <Button onPress={() => stock.refetch()}>RETRY INVENTORY</Button>}
-        {stock.data?.items.length === 0 && <Label>No products listed yet.</Label>}
-        {stock.data?.items.map(item => <View key={item.id} style={styles.form}>
-          <Label bold>{item.name}{item.listingKind === 'surprise_bag' ? ' · Surprise bag' : ''}</Label>
-          <Label tone={color.muted}>{money(item.pricePaise)} · {item.stock} left · {item.suspended ? 'Hidden' : item.moderationStatus}{item.dietary?.length ? ` · ${item.dietary.map(tag => dietaryLabels[tag] ?? tag).join(', ')}` : ''}</Label>
-          <View style={styles.recovery}>
-            {!item.suspended && item.moderationStatus !== 'rejected' && <>
-              <Button disabled={busy || item.stock <= 0}
-                onPress={() => change.mutate({ path: '/batches/' + encodeURIComponent(item.id), method: 'PATCH', body: { delta: -1 } })}>−1 STOCK</Button>
-              <Button disabled={busy || item.stock >= 9999}
-                onPress={() => change.mutate({ path: '/batches/' + encodeURIComponent(item.id), method: 'PATCH', body: { delta: 1 } })}>+1 STOCK</Button>
-              {item.moderationStatus === 'pending' && <Button disabled={busy}
-                onPress={() => confirmAction('Withdraw listing?', 'This removes the pending listing and refunds your listing credit.', 'Withdraw',
-                  () => change.mutate({ path: '/batches/' + encodeURIComponent(item.id) + '/withdraw' }))}>{t('withdraw')}</Button>}
-              <Button primary disabled={busy}
-                onPress={() => confirmAction('Mark sold out?', 'Remove this batch from shoppers and cancel any outstanding pickups?', 'Mark sold out',
-                  () => change.mutate({ path: '/batches/' + encodeURIComponent(item.id) + '/sold-out' }))}>{t('markSoldOut')}</Button>
-            </>}
-            {item.moderationStatus !== 'rejected' && (
-              <Button disabled={busy} onPress={() => duplicateBatch(item)}>{t('duplicateRelist')}</Button>
-            )}
-          </View>
-        </View>)}
-        </>}
-      </>}
-      <Button disabled={busy} onPress={() => { useShop.getState().setEntryRole(null); router.replace('/welcome') }}>{t('changeRole')}</Button>
-      <Button disabled={busy || exit.isPending} onPress={() => exit.mutate()}>{t('signOut')}</Button>
-      {shopPicker && <Sheet title={shopPicker === 'state' ? 'STATE / UNION TERRITORY' : 'DISTRICT'} close={() => setShopPicker(null)}>
-        {(shopPicker === 'state' ? indiaStatesAndTerritories : indiaDistrictsByState[shopForm.state] ?? []).map(value =>
-          <Button key={value} selected={shopForm[shopPicker] === value} onPress={() => {
-            setShopForm(current => ({
-              ...current, [shopPicker]: value,
-              ...(shopPicker === 'state' && current.state !== value && { district: '' }),
-            }))
-            setShopPicker(null)
-          }}>{value}</Button>
+            setShopValidation(null)
+            setEditingAddress(false)
+            setSetup(false)
+          }}>{t('backToShopBtn')}</Button>
         )}
-      </Sheet>}
-    </Panel>
+        {showSetup && <View style={styles.form}>
+          <Label display size={28}>{editingAddress ? t('editShopAddressTitle') : t('setupShopTitle')}</Label>
+          {editingAddress && loadingEditAddress ? <Label size={12} tone={color.muted}>{t('loadingShops')}</Label> : null}
+          {!editingAddress && features.isPending ? <Label>{t('checkingRegOptions')}</Label>
+            : !editingAddress && features.isError ? <Button onPress={() => features.refetch()}>{t('retryRegOptions')}</Button>
+            : <>
+              {!editingAddress && field(shopFields[0], shopForm, (fn) => {
+                editedShopFieldsRef.current.add('name')
+                setShopForm(fn)
+              })}
+              <EntryField label={t(shopFields[1][1])} maxLength={shopFields[1][2]} keyboardType={shopFields[1][3]}
+                value={shopForm.pin ?? ''} onChangeText={v => setShopField('pin', v)} />
+              {rawPin.length === 6 && (
+                <View style={styles.pinStatusBox}>
+                  {pinLookup.loading && <Label size={12} tone={color.muted}>{t('pinLookupLoading', { pin: rawPin })}</Label>}
+                  {!pinLookup.loading && !pinLookup.notFound && pinLookup.city ? (
+                    <>
+                      <Label size={12} bold tone={color.acid}>
+                        {t('pinLookupFound', { pin: rawPin, place: [pinLookup.city, pinLookup.state].filter(Boolean).join(', ') })}
+                      </Label>
+                      {pinLookup.areas.length > 0 && (
+                        <>
+                          <Label size={11} tone={color.muted}>{t('pinAreaSuggestions', { pin: rawPin })}</Label>
+                          <View style={styles.recovery}>
+                            {pinLookup.areas.map(areaName => (
+                              <Button key={areaName} selected={shopForm.area === areaName}
+                                onPress={() => setShopField('area', areaName)}>{areaName}</Button>
+                            ))}
+                          </View>
+                        </>
+                      )}
+                    </>
+                  ) : null}
+                  {!pinLookup.loading && pinLookup.notFound && (
+                    <Label size={12} tone={color.orange}>{t('pinLookupNotFound', { pin: rawPin })}</Label>
+                  )}
+                </View>
+              )}
+              {/** @type {Array<['state' | 'district', string, boolean, string]>} */ ([
+                ['state', t('stateUtLabel'), false, t('selectStatePlaceholder')],
+                ['district', t('districtLabel'), !shopForm.state, t('selectDistrictPlaceholder')],
+              ]).map(([key, label, disabled, placeholderText]) => (
+                <View key={key} style={styles.fieldGroup}>
+                  <Label bold size={12} tone={color.muted}>{label.toUpperCase()}</Label>
+                  <AnimatedPress pressScale={0.985} disabledOpacity={0.5} accessibilityRole="button" accessibilityLabel={shopForm[key] || label}
+                    accessibilityState={{ disabled, expanded: shopPicker === key }} disabled={disabled}
+                    style={[styles.field, { justifyContent: 'center' }]} onPress={() => setShopPicker(key)}>
+                    <Label tone={shopForm[key] ? color.input.text : color.input.hint}>
+                      {shopForm[key] || (disabled ? t('selectStateFirst') : placeholderText)} ▾
+                    </Label>
+                  </AnimatedPress>
+                </View>
+              ))}
+              {(editingAddress ? shopFields.slice(2, -1) : shopFields.slice(2)).map(([key, labelKey, maxLength, keyboardType]) => (
+                <EntryField key={key} label={t(labelKey)} maxLength={maxLength} keyboardType={keyboardType}
+                  value={shopForm[key] ?? ''} onChangeText={v => setShopField(key, v)} />
+              ))}
+              <View style={styles.pinStatusBox}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <MapPin size={15} strokeWidth={1.8} color={pinCoords ? color.acid : color.muted} />
+                  <Label bold size={12} tone={color.muted}>{t('shopPinLocationTitle')}</Label>
+                </View>
+                <Label size={12} tone={pinCoords ? color.acid : color.muted}>
+                  {pinCoords
+                    ? t(
+                        pinCoords.source === 'gps' ? 'shopLocationGpsSet' : (pinCoords.source === 'pin' ? 'shopLocationPinSet' : 'shopLocationCustomPinSet'),
+                        { lat: pinCoords.latitude.toFixed(4), lng: pinCoords.longitude.toFixed(4) },
+                      )
+                    : t('shopLocationNotSetYet')}
+                </Label>
+                <View style={styles.recovery}>
+                  <View style={{ flex: 1 }}>
+                    <Button disabled={busy || locatingGps} onPress={() => void requestCurrentLocation()}>
+                      {locatingGps ? t('checkingBtn') : t('useMyGpsBtn')}
+                    </Button>
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Button disabled={busy} selected={pinCoords?.source === 'map'} onPress={() => setPinPickerOpen(true)}>
+                      {t('dragPinBtn')}
+                    </Button>
+                  </View>
+                </View>
+              </View>
+              <View style={styles.pinStatusBox}>
+                <Label bold size={12} tone={color.muted}>{t('shopTimingsLabel').toUpperCase()}</Label>
+                <View style={styles.recovery}>
+                  {/** @type {Array<['setupOpen' | 'setupClose', 'openTime' | 'closeTime', string]>} */ ([
+                    ['setupOpen', 'openTime', 'shopOpensAtLabel'],
+                    ['setupClose', 'closeTime', 'shopClosesAtLabel'],
+                  ]).map(([pickerKey, fieldKey, labelKey]) => (
+                    <View key={pickerKey} style={{ flex: 1, minWidth: 130, gap: 5 }}>
+                      <Label bold size={11} tone={color.muted}>{t(labelKey).toUpperCase()}</Label>
+                      <AnimatedPress pressScale={0.98} accessibilityRole="button" accessibilityLabel={t(labelKey)}
+                        style={styles.pickerBtn} onPress={() => setShopTimePicker(pickerKey)}>
+                        <Label tone={shopTimings[fieldKey] ? color.input.text : color.input.hint} style={{ flex: 1 }}>
+                          {shopTimings[fieldKey] ? formatClockTime(shopTimings[fieldKey], lang) : t('tapToPickShopTime')}
+                        </Label>
+                        <AnimatedRotate active={shopTimePicker === pickerKey} deg={180}>
+                          <Label bold size={12} tone={color.acid}>▾</Label>
+                        </AnimatedRotate>
+                      </AnimatedPress>
+                    </View>
+                  ))}
+                </View>
+              </View>
+              {requiresChallenge && (
+                <Button selected={Boolean(challengeToken)} onPress={() => setChallengeOpen(true)}>
+                  {challengeToken ? t('humanityVerified') : t('verifyHumanity')}
+                </Button>
+              )}
+              {!editingAddress && <>
+                <Button onPress={openTerms}>{t('readShopkeeperTerms')}</Button>
+                <Button selected={shopTerms} onPress={() => { setShopValidation(null); setShopTerms(value => !value) }}>
+                  {shopTerms ? t('acceptedShopkeeperTerms') : t('acceptShopkeeperTerms')}
+                </Button>
+              </>}
+            </>}
+        </View>}
+        {pinPickerOpen && (
+          <ShopPinPickerSheet
+            initialLat={pinCoords?.latitude ?? pinLookup.latitude ?? shop?.latitude}
+            initialLng={pinCoords?.longitude ?? pinLookup.longitude ?? shop?.longitude}
+            close={() => setPinPickerOpen(false)}
+            onConfirm={coords => {
+              editedShopFieldsRef.current.add('pinCoords')
+              setPinCoords({ latitude: coords.latitude, longitude: coords.longitude, source: coords.source || 'map' })
+              setPinPickerOpen(false)
+            }}
+          />
+        )}
+        {(shopTimePicker === 'setupOpen' || shopTimePicker === 'setupClose') && (
+          <ShopTimePickerSheet
+            title={t(shopTimePicker === 'setupOpen' ? 'shopOpensAtLabel' : 'shopClosesAtLabel')}
+            value={(shopTimePicker === 'setupOpen' ? shopTimings.openTime : shopTimings.closeTime)
+              || (shopTimePicker === 'setupOpen' ? '09:00' : '21:00')}
+            close={() => setShopTimePicker(null)}
+            onSelect={nextClock => {
+              const isOpen = shopTimePicker === 'setupOpen'
+              editedShopFieldsRef.current.add(isOpen ? 'openTime' : 'closeTime')
+              setShopTimings(current => ({ ...current, [isOpen ? 'openTime' : 'closeTime']: nextClock }))
+              setShopTimePicker(null)
+            }}
+          />
+        )}
+        {challengeOpen && features.data?.merchantChallengeSiteKey && (
+          <TurnstileSheet siteKey={features.data.merchantChallengeSiteKey} close={() => setChallengeOpen(false)} onToken={setChallengeToken} />
+        )}
+        {!shop && <>
+          <Button disabled={busy} onPress={() => { useShop.getState().setEntryRole(null); router.replace('/welcome') }}>{t('changeRole')}</Button>
+          <Button disabled={busy || exit.isPending} onPress={() => exit.mutate()}>{t('signOut')}</Button>
+        </>}
+        {shopPicker && <Sheet title={shopPicker === 'state' ? t('stateUtPickerTitle') : t('districtPickerTitle')} close={() => setShopPicker(null)}>
+          {(shopPicker === 'state' ? indiaStatesAndTerritories : indiaDistrictsByState[shopForm.state] ?? []).map(value =>
+            <Button key={value} selected={shopForm[shopPicker] === value} onPress={() => {
+              editedShopFieldsRef.current.add(shopPicker)
+              if (shopPicker === 'state') editedShopFieldsRef.current.add('district')
+              setShopForm(current => ({
+                ...current, [shopPicker]: value,
+                ...(shopPicker === 'state' && current.state !== value && { district: '' }),
+              }))
+              setShopPicker(null)
+            }}>{value}</Button>
+          )}
+        </Sheet>}
+      </Panel>
+    )
+  }
+
+  return (
+    <SafeAreaView edges={['top']} style={styles.safe}>
+      <View style={styles.shopHeader}>
+        <BrandLockup compact />
+        <Label size={11} bold tone={color.muted} numberOfLines={1} style={{ flexShrink: 1 }}>
+          {shop.name.toUpperCase()}
+        </Label>
+      </View>
+      <OfflineBanner
+        visible={connected && (applications.isError || stock.isError || billing.isError || analytics.isError || pickups.isError)}
+        onRetry={refreshShop}
+      />
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
+        <ScrollView ref={panelScroll} keyboardShouldPersistTaps="handled" refreshControl={refreshControl}
+          contentContainerStyle={[styles.scroll, { paddingTop: 16, paddingBottom: kbHeight > 0 ? 72 : 28 }]}>
+          {feedbackBanners}
+          <Animated.View key={shopTab} entering={reduced ? undefined : FadeIn.duration(180)}>
+
+          {shopTab === 'list' && (() => {
+            const validMoney = /^\d+(?:\.\d{1,2})?$/
+            const priceOk = validMoney.test(listingForm.price?.trim() || '')
+            const origOk = validMoney.test(listingForm.original?.trim() || '')
+            const priceP = priceOk ? parseRupeesToPaise(listingForm.price) : 0
+            const origP = origOk ? parseRupeesToPaise(listingForm.original) : 0
+            const hasPair = origP > 0 && priceP > 0
+            const discPct = hasPair ? Math.floor((100 * (origP - priceP)) / origP) : 0
+            const bagTotalMrpP = bagItems.reduce((sum, item) => (
+              item.mrp && validMoney.test(item.mrp) ? sum + item.qty * parseRupeesToPaise(item.mrp) : sum
+            ), 0)
+            return (
+            <View style={styles.form}>
+              <Label display size={34}>{t('listProduct')}</Label>
+              {billing.data && (
+                <View style={styles.shopSectionCard}>
+                  <View style={styles.shopSectionHeader}>
+                    <Label bold style={{ flex: 1 }}>{billing.data.pro ? t('proPlanSummary') : t('freePaidSummary', { freeRemaining: billing.data.freeRemaining, credits: billing.data.credits })}</Label>
+                    <AnimatedPress pressScale={0.92} accessibilityRole="button" onPress={() => selectNavTab('billing')}>
+                      <Label size={12} bold tone={color.acid}>{t('shopNavBilling').toUpperCase()}</Label>
+                    </AnimatedPress>
+                  </View>
+                </View>
+              )}
+              {billing.isError && <Button onPress={() => billing.refetch()}>{t('retryBilling')}</Button>}
+
+              <View style={styles.shopSectionCard} onLayout={event => { listingOffset.current = event.nativeEvent.layout.y }}>
+                <Label size={12} bold tone={color.acid}>{t('listSec1Title')}</Label>
+                <Label bold size={12} tone={color.muted}>{t('listingTypeUpper')}</Label>
+                <View style={styles.recovery}>
+                  {[['item', t('listingKindSingle')], ['surprise_bag', t('listingKindBag')]].map(([kind, title]) => (
+                    <Button key={kind} selected={listingKind === kind} accent={kind === 'surprise_bag' ? 'purple' : 'lime'} onPress={() => {
+                      setListingKind(kind)
+                      if (kind === 'surprise_bag') {
+                        setListingForm(current => ({
+                          ...current,
+                          name: current.name || t('surpriseBagDefaultName'),
+                        }))
+                      } else {
+                        setListingForm(current => (
+                          current.name === t('surpriseBagDefaultName')
+                            ? { ...current, name: '' }
+                            : current
+                        ))
+                      }
+                    }}>{title}</Button>
+                  ))}
+                </View>
+                <Label bold size={12} tone={color.muted}>{t('categoryUpper')}</Label>
+                <View style={styles.recovery}>{categories.slice(1).map(value =>
+                  <Button key={value} selected={category === value} onPress={() => setCategory(value)}>{tCategory(lang, value)}</Button>
+                )}</View>
+                {listingFields.slice(0, 2).map(item => field(item, listingForm, setListingForm))}
+
+                {listingKind === 'surprise_bag' && (
+                  <Animated.View entering={reduced ? undefined : FadeInDown.duration(200)} style={styles.pinStatusBox}>
+                    <Label bold size={12} tone={color.purple}>{t('bagBuilderTitle')}</Label>
+                    <Label size={12} tone={color.muted}>{t('bagBuilderSubtitle')}</Label>
+                    {bagItems.map(item => {
+                      const itemMrp = item.mrp && validMoney.test(item.mrp) ? item.qty * parseRupeesToPaise(item.mrp) : 0
+                      return (
+                        <Animated.View key={item.id} entering={reduced ? undefined : FadeInDown.duration(180)} style={styles.bagItemCard}>
+                          <View style={{ flex: 1, gap: 2 }}>
+                            <Label bold size={13}>{item.qty} × {item.name}</Label>
+                            {itemMrp > 0 && (
+                              <Label size={11} tone={color.muted}>{t('bagItemWorthLabel', { amount: money(itemMrp) })}</Label>
+                            )}
+                          </View>
+                          <AnimatedPress pressScale={0.82} accessibilityRole="button" accessibilityLabel={t('closeTitleCase')} onPress={() => removeBagItem(item.id)}>
+                            <Label bold size={14} tone={color.orange}>✕</Label>
+                          </AnimatedPress>
+                        </Animated.View>
+                      )
+                    })}
+                    <EntryField label={t('bagItemNamePlaceholder')} maxLength={60}
+                      value={bagDraft.name} onChangeText={value => { setBagError(''); setBagDraft(d => ({ ...d, name: value })) }} />
+                    <View style={styles.recovery}>
+                      <View style={{ flex: 1, minWidth: 96 }}>
+                        <EntryField label={t('bagItemQtyPlaceholder')} maxLength={2} keyboardType="number-pad"
+                          value={bagDraft.qty} onChangeText={value => { setBagError(''); setBagDraft(d => ({ ...d, qty: value })) }} />
+                      </View>
+                      <View style={{ flex: 2, minWidth: 130 }}>
+                        <EntryField label={t('bagItemMrpPlaceholder')} maxLength={8} keyboardType="decimal-pad"
+                          value={bagDraft.mrp} onChangeText={value => { setBagError(''); setBagDraft(d => ({ ...d, mrp: value })) }} />
+                      </View>
+                    </View>
+                    {bagError ? <Label size={12} tone={color.orange}>{bagError}</Label> : null}
+                    <Button onPress={addBagItem}>{t('bagAddItemBtn')}</Button>
+                    {bagTotalMrpP > 0 && (
+                      <>
+                        <Label size={12} bold tone={color.acid}>
+                          {t('bagCombinedWorth', { worth: money(bagTotalMrpP) })}
+                        </Label>
+                        <Label size={11} tone={color.muted}>{t('bagDiscountRuleNotice')}</Label>
+                      </>
+                    )}
+                  </Animated.View>
+                )}
+              </View>
+
+              <View style={styles.shopSectionCard}>
+                <Label size={12} bold tone={color.purple}>{t('listSec2Title')}</Label>
+                {field(listingFields[3], listingForm, setListingForm)}
+                {field(listingFields[2], listingForm, setListingForm)}
+                {(() => {
+                  const maxAllowedP = Math.floor((origP * 85) / 100)
+                  if (origP >= 118 && (!hasPair || priceP >= origP || discPct < 15)) {
+                    return (
+                      <Label size={12} tone={hasPair ? color.orange : color.muted}>
+                        {hasPair
+                          ? t('discountPreviewLow', { max: money(maxAllowedP) })
+                          : t('discountMaxPriceHint', { max: money(maxAllowedP) })}
+                      </Label>
+                    )
+                  }
+                  if (hasPair) {
+                    return (
+                      <Label size={12} tone={priceP >= origP ? color.orange : color.acid}>
+                        {priceP >= origP
+                          ? t('discountPreviewHigher')
+                          : t('discountPreviewValid', { pct: discPct, saved: money(origP - priceP) })}
+                      </Label>
+                    )
+                  }
+                  return null
+                })()}
+                <View style={styles.fieldGroup}>
+                  <Label bold size={12} tone={color.muted}>{t('fieldInventoryStock').toUpperCase()}</Label>
+                  <View style={styles.stepperRow}>
+                    <AnimatedPress pressScale={0.88} accessibilityRole="button" accessibilityLabel={t('minusOneStock')}
+                      style={styles.stepperBtn} onPress={() => stepStock(-1)}>
+                      <Label bold size={18}>−</Label>
+                    </AnimatedPress>
+                    <TextInput
+                      accessibilityLabel={t('fieldInventoryStock')}
+                      keyboardType="number-pad"
+                      maxLength={4}
+                      placeholder="1"
+                      placeholderTextColor={color.input.hint}
+                      selectionColor={color.input.accent}
+                      style={[styles.field, { flex: 1, textAlign: 'center' }]}
+                      value={listingForm.stock ?? ''}
+                      onChangeText={value => setListingForm(current => ({ ...current, stock: value }))}
+                    />
+                    <AnimatedPress pressScale={0.88} accessibilityRole="button" accessibilityLabel={t('plusOneStock')}
+                      style={styles.stepperBtn} onPress={() => stepStock(1)}>
+                      <Label bold size={18}>+</Label>
+                    </AnimatedPress>
+                  </View>
+                </View>
+              </View>
+
+              <View style={styles.shopSectionCard}>
+                <Label size={12} bold tone={color.coral}>{t('listSec3Title')}</Label>
+                <Label bold size={12} tone={color.muted}>{t('shopTimingsLabel').toUpperCase()}</Label>
+                <View style={styles.recovery}>
+                  {/** @type {Array<['shopOpen' | 'shopClose', 'openTime' | 'closeTime', string]>} */ ([
+                    ['shopOpen', 'openTime', 'shopOpensAtLabel'],
+                    ['shopClose', 'closeTime', 'shopClosesAtLabel'],
+                  ]).map(([pickerKey, fieldKey, labelKey]) => (
+                    <View key={pickerKey} style={{ flex: 1, minWidth: 130, gap: 5 }}>
+                      <Label bold size={11} tone={color.muted}>{t(labelKey).toUpperCase()}</Label>
+                      <AnimatedPress pressScale={0.985} accessibilityRole="button" accessibilityLabel={t(labelKey)}
+                        style={styles.pickerBtn} onPress={() => setShopTimePicker(pickerKey)}>
+                        <Label tone={shopTimings[fieldKey] ? color.input.text : color.input.hint} style={{ flex: 1 }}>
+                          {shopTimings[fieldKey] ? formatClockTime(shopTimings[fieldKey], lang) : t('tapToPickShopTime')}
+                        </Label>
+                        <AnimatedRotate active={shopTimePicker === pickerKey} deg={180}>
+                          <Label bold size={12} tone={color.purple}>▾</Label>
+                        </AnimatedRotate>
+                      </AnimatedPress>
+                    </View>
+                  ))}
+                </View>
+                <Label bold size={12} tone={color.muted}>{t('dateTypeUpper')}</Label>
+                <View style={styles.recovery}>{['Use by', 'Best before'].map(value =>
+                  <Button key={value} selected={dateType === value} accent="coral" onPress={() => setDateType(value)}>{tDateType(lang, value)}</Button>
+                )}</View>
+                {(() => {
+                  const formatted = formatIstDateDisplay(listingForm.dateAt, lang, t)
+                  return (
+                    <View style={styles.fieldGroup}>
+                      <Label bold size={12} tone={color.muted}>{t('fieldExpiryAt').toUpperCase()}</Label>
+                      <AnimatedPress pressScale={0.985} accessibilityRole="button" accessibilityLabel={t('fieldExpiryAt')}
+                        style={styles.pickerBtn} onPress={() => setDatePickerField('dateAt')}>
+                        <Label tone={formatted ? color.input.text : color.input.hint} style={{ flex: 1 }}>
+                          {formatted || t('dtTapToPickDate')}
+                        </Label>
+                        <AnimatedRotate active={datePickerField === 'dateAt'} deg={180}>
+                          <Label bold size={12} tone={color.coral}>▾</Label>
+                        </AnimatedRotate>
+                      </AnimatedPress>
+                    </View>
+                  )
+                })()}
+              </View>
+
+              <View style={styles.shopSectionCard}>
+                <Label size={12} bold tone={color.purple}>{t('listSec4Title')}</Label>
+                <View style={styles.recovery}>
+                  <Button onPress={() => void pickPhoto(uri => setPhotoUri(uri))}>
+                    {photoUri ? t('changePhoto') : t('addPhoto')}
+                  </Button>
+                  {photoUri ? <Button onPress={() => setPhotoUri('')}>{t('removePhoto')}</Button> : null}
+                </View>
+                {photoUri ? (
+                  <View style={{ gap: 6 }}>
+                    <Image source={{ uri: photoUri }} style={{ width: '100%', height: 150, borderRadius: 12 }} resizeMode="cover" />
+                    <Label size={11} tone={color.acid}>{t('photoSelected')}</Label>
+                  </View>
+                ) : null}
+                <Label bold size={12} tone={hasRequiredDietaryTag(dietary) ? color.muted : color.coral}>{t('dietaryTagsUpper')}</Label>
+                <View style={styles.recovery}>
+                  {dietaryOptions.map(option => (
+                    <Button key={option.id} selected={dietary.includes(option.id)} accent="purple"
+                      onPress={() => setDietary(current => toggleDietaryList(current, option.id))}>{tDietary(lang, option.id)}</Button>
+                  ))}
+                </View>
+                <Label bold size={12} tone={color.muted}>{t('allergensUpper')}</Label>
+                <View style={styles.recovery}>
+                  {allergenOptions.map(option => (
+                    <Button key={option.id} selected={dietary.includes(option.id)} accent="coral"
+                      onPress={() => setDietary(current => toggleDietaryList(current, option.id))}>{tDietary(lang, option.id)}</Button>
+                  ))}
+                </View>
+                {listingFields.slice(6).map(item => field(item, listingForm, setListingForm))}
+              </View>
+
+              <View style={styles.shopSectionCard}>
+                <Label size={12} bold tone={color.acid}>{t('listSec5Title')}</Label>
+                <Button selected={showContact} onPress={() => setShowContact(value => !value)}>
+                  {showContact ? t('showContactOnDeal') : t('hideContactOnDeal')}
+                </Button>
+                <Button onPress={openTerms}>{t('readListingTerms')}</Button>
+                <Button selected={listingTerms} onPress={() => setListingTerms(value => !value)}>
+                  {listingTerms ? t('acceptedListingTerms') : t('acceptListingTerms')}
+                </Button>
+                {(() => {
+                  const inlineError = resolveMsg(t, listingSubmitError)
+                  if (inlineError) {
+                    return <Label size={13} bold accessibilityLiveRegion="polite" tone={color.orange}>{inlineError}</Label>
+                  }
+                  return <>
+                    {(!shopTimings.openTime || !shopTimings.closeTime) && (
+                      <Label size={12} tone={color.orange}>{t('shopTimingsRequiredError')}</Label>
+                    )}
+                    {listingKind === 'surprise_bag' && bagItems.length === 0 && (
+                      <Label size={12} tone={color.orange}>{t('bagRequiresItemError')}</Label>
+                    )}
+                    {!hasRequiredDietaryTag(dietary) && (
+                      <Label size={12} tone={color.orange}>{t('errMissingDietary')}</Label>
+                    )}
+                    {!listingTerms && (
+                      <Label size={12} tone={color.muted}>{t('acceptTermsBeforeListing')}</Label>
+                    )}
+                  </>
+                })()}
+                <Button primary disabled={busy} onPress={submitListing}>
+                  {busy ? t('submittingUpper') : t('submitReview')}
+                </Button>
+              </View>
+            </View>
+            )
+          })()}
+
+          {shopTab === 'verify' && (
+            <View style={styles.form}>
+              <Label display size={34}>{t('verifyPickup')}</Label>
+              <View style={styles.shopSectionCard}>
+                <EntryField label={t('pickupCodeFieldLabel')} value={pickupCode} onChangeText={setPickupCode}
+                  maxLength={64} autoCapitalize="characters" autoCorrect={false} />
+                {pickupCode.trim().length > 0 && !/^([2-9A-HJ-NP-Z]{6}|[a-f0-9]{64})$/i.test(pickupCode.trim()) && (
+                  <Label size={12} tone={color.orange}>{t('pickupCodeHint')}</Label>
+                )}
+                <View style={styles.recovery}>
+                  <View style={{ flex: 1 }}>
+                    <Button primary disabled={busy || !/^([2-9A-HJ-NP-Z]{6}|[a-f0-9]{64})$/i.test(pickupCode.trim())} onPress={() => {
+                      Keyboard.dismiss()
+                      setNotice(null)
+                      const code = pickupCode.trim()
+                      change.mutate({ path: '/pickups/redeem', body: { code: code.length === 6 ? code.toUpperCase() : code.toLowerCase() } })
+                    }}>{t('redeemPickup')}</Button>
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Button selected={scanningQr} accent="purple" disabled={busy} onPress={() => setScanningQr(value => !value)}>
+                      {scanningQr ? t('closeCamera') : t('scanQr')}
+                    </Button>
+                  </View>
+                </View>
+                {scanningQr && <QrScanner
+                  onClose={() => setScanningQr(false)}
+                  onScan={code => {
+                    setScanningQr(false)
+                    setPickupCode(code)
+                    setNotice(null)
+                    change.mutate({ path: '/pickups/redeem', body: { code } })
+                  }}
+                />}
+              </View>
+              <Label bold size={12} tone={color.muted}>{t('upcomingPickups')} ({upcomingCount})</Label>
+              {pickups.isPending && <Label size={12} tone={color.muted}>{t('loadingPickups')}</Label>}
+              {pickups.isError && <Button onPress={() => pickups.refetch()}>{t('retryNow')}</Button>}
+              {pickups.data?.items?.length === 0 && <Label size={12} tone={color.muted}>{t('noUpcomingPickups')}</Label>}
+              {pickups.data?.items?.map(p => {
+                const mins = Math.max(1, Math.ceil((p.expiresAt - Date.now()) / 60_000))
+                return (
+                  <View key={p.id} style={styles.shopSectionCard}>
+                    <Label bold size={14}>
+                      {p.items.map(line => `${line.quantity} × ${line.name}`).join(', ')}
+                    </Label>
+                    <Label size={12} tone={color.coral}>
+                      {t('pickupExpiresInMin', {
+                        price: money(p.totalPaise),
+                        mins,
+                        hint: p.pickupHint ? t('pickupCodeShortHint', { code: p.pickupHint }) : '',
+                      })}
+                    </Label>
+                  </View>
+                )
+              })}
+            </View>
+          )}
+
+          {shopTab === 'stock' && (() => {
+            const nowMs = Date.now()
+            const allItems = stock.data?.items ?? []
+            const isLiveItem = item => !item.suspended && item.moderationStatus === 'approved' && item.stock > 0 && item.pickupUntil > nowMs
+            const liveCount = allItems.filter(isLiveItem).length
+            const offCount = allItems.length - liveCount
+            const visibleItems = stockFilter === 'live'
+              ? allItems.filter(isLiveItem)
+              : stockFilter === 'off'
+                ? allItems.filter(item => !isLiveItem(item))
+                : allItems
+            return (
+              <View style={styles.form}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                  <Label display size={34} style={{ flex: 1 }}>{t('inventory')}</Label>
+                  <Button primary onPress={() => selectNavTab('list')}>{t('listNewShort')}</Button>
+                </View>
+                {allItems.length > 0 && (
+                  <View style={styles.recovery}>
+                    <Button selected={stockFilter === 'all'} accent="purple" onPress={() => setStockFilter('all')}>
+                      {t('stockFilterAll', { count: allItems.length })}
+                    </Button>
+                    <Button selected={stockFilter === 'live'} accent="lime" onPress={() => setStockFilter('live')}>
+                      {t('stockFilterLive', { count: liveCount })}
+                    </Button>
+                    <Button selected={stockFilter === 'off'} accent="coral" onPress={() => setStockFilter('off')}>
+                      {t('stockFilterOff', { count: offCount })}
+                    </Button>
+                  </View>
+                )}
+                {stock.isPending && <Label>{t('loadingInventory')}</Label>}
+                {stock.isError && <Button onPress={() => stock.refetch()}>{t('retryInventory')}</Button>}
+                {!stock.isPending && allItems.length === 0 && (
+                  <View style={styles.shopSectionCard}>
+                    <Label tone={color.muted}>{t('noProductsListedYet')}</Label>
+                  </View>
+                )}
+                {allItems.length > 0 && visibleItems.length === 0 && (
+                  <View style={styles.shopSectionCard}>
+                    <Label tone={color.muted}>{t('noFilteredStock')}</Label>
+                  </View>
+                )}
+                {visibleItems.map(item => {
+                  const expired = item.pickupUntil <= nowMs
+                  const live = isLiveItem(item)
+                  const outOfStock = item.stock <= 0
+                  const statusLabel = live
+                    ? t('statusLive')
+                    : outOfStock
+                      ? t('statusOutOfStock')
+                      : item.suspended
+                        ? t('statusUnlisted')
+                        : expired
+                          ? t('statusExpired')
+                          : tModeration(lang, item.moderationStatus, item.suspended)
+                  const statusBg = live ? color.accentSurface : expired ? color.dangerSurface : color.coralSurface
+                  const statusTone = live ? color.acid : expired ? color.orange : color.coral
+                  const pct = savingsPercent(item)
+                  const maxDiscountedPaise = Math.floor(((item.originalPaise ?? 0) * 85) / 100)
+                  const costEditing = editingCostId === item.id
+                  const costDraftRaw = costDrafts[item.id] ?? formatPaiseInput(item.pricePaise)
+                  const costValidFormat = /^\d+(?:\.\d{1,2})?$/.test(costDraftRaw.trim())
+                  const costPaise = costValidFormat ? parseRupeesToPaise(costDraftRaw.trim()) : 0
+                  const costValidMin = costPaise >= 100
+                  const costMeetsMinDiscount = costValidMin && item.originalPaise > costPaise && 100 * (item.originalPaise - costPaise) >= 15 * item.originalPaise
+                  const canSaveCost = costValidFormat && costMeetsMinDiscount && costPaise !== item.pricePaise
+                  const previewDiscountPct = costMeetsMinDiscount ? Math.floor((100 * (item.originalPaise - costPaise)) / item.originalPaise) : 0
+                  const canAdjustStock = !item.suspended && item.moderationStatus !== 'rejected' && !expired
+                  const draftRaw = stockDrafts[item.id] ?? String(item.stock)
+                  const draftValid = /^\d{1,4}$/.test(draftRaw.trim())
+                  const draftVal = draftValid ? Number(draftRaw.trim()) : -1
+                  const canSaveExact = draftValid && draftVal >= 0 && draftVal <= 9999 && draftVal !== item.stock
+                  return (
+                    <View key={item.id} style={styles.shopSectionCard}>
+                      <View style={styles.stockItemHead}>
+                        <View style={styles.stockThumb}>
+                          <ProductImage deal={item} />
+                        </View>
+                        <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+                          <Label bold size={16} numberOfLines={2}>
+                            {item.name}
+                            {item.listingKind === 'surprise_bag' ? <Label bold size={12} tone={color.purple}>{` · ${t('listingKindBag')}`}</Label> : null}
+                          </Label>
+                          <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 6, flexWrap: 'wrap' }}>
+                            <Label bold size={15} tone={color.acid}>{money(item.pricePaise)}</Label>
+                            {item.originalPaise > item.pricePaise && (
+                              <Label size={12} tone={color.muted} style={{ textDecorationLine: 'line-through' }}>{money(item.originalPaise)}</Label>
+                            )}
+                            {pct > 0 && <Label bold size={11} tone={color.purple}>{`-${pct}%`}</Label>}
+                            <Label size={12} tone={color.muted}>{`· ${item.stock} ${t('stockLabelShort').toLowerCase()}`}</Label>
+                          </View>
+                          <Label size={12} tone={color.muted}>
+                            {`${tCategory(lang, item.category)}${item.dietary?.length ? ` · ${item.dietary.map(tag => tDietary(lang, tag)).join(', ')}` : ''}`}
+                          </Label>
+                        </View>
+                        <View style={[styles.stockStatusPill, { backgroundColor: statusBg }]}>
+                          <Label bold size={10} tone={statusTone}>{statusLabel}</Label>
+                        </View>
+                      </View>
+
+                      {canAdjustStock && (
+                        <View style={styles.stockControlBox}>
+                          <Label size={11} bold tone={color.muted}>{t('stockControlLabel')}</Label>
+                          <View style={styles.stockStepRow}>
+                            <AnimatedPress pressScale={0.94} disabled={busy || item.stock <= 0} disabledOpacity={0.4}
+                              style={styles.stockMiniBtn} accessibilityRole="button" accessibilityLabel="-5"
+                              onPress={() => change.mutate({ path: '/batches/' + encodeURIComponent(item.id), method: 'PATCH', body: { stock: Math.max(0, item.stock - 5) } })}>
+                              <Label bold size={13}>−5</Label>
+                            </AnimatedPress>
+                            <AnimatedPress pressScale={0.94} disabled={busy || item.stock <= 0} disabledOpacity={0.4}
+                              style={styles.stockMiniBtn} accessibilityRole="button" accessibilityLabel="-1"
+                              onPress={() => change.mutate({ path: '/batches/' + encodeURIComponent(item.id), method: 'PATCH', body: { delta: -1 } })}>
+                              <Label bold size={14}>−1</Label>
+                            </AnimatedPress>
+                            <TextInput
+                              value={draftRaw}
+                              onChangeText={val => setStockDrafts(current => ({ ...current, [item.id]: val.replace(/\D/g, '') }))}
+                              keyboardType="number-pad"
+                              maxLength={4}
+                              accessibilityLabel={`${item.name} ${t('stockLabelShort')}`}
+                              style={styles.stockInput}
+                            />
+                            <AnimatedPress pressScale={0.94} disabled={busy || item.stock >= 9999} disabledOpacity={0.4}
+                              style={styles.stockMiniBtn} accessibilityRole="button" accessibilityLabel="+1"
+                              onPress={() => change.mutate({ path: '/batches/' + encodeURIComponent(item.id), method: 'PATCH', body: { delta: 1 } })}>
+                              <Label bold size={14}>+1</Label>
+                            </AnimatedPress>
+                            <AnimatedPress pressScale={0.94} disabled={busy || item.stock >= 9999} disabledOpacity={0.4}
+                              style={styles.stockMiniBtn} accessibilityRole="button" accessibilityLabel="+5"
+                              onPress={() => change.mutate({ path: '/batches/' + encodeURIComponent(item.id), method: 'PATCH', body: { stock: Math.min(9999, item.stock + 5) } })}>
+                              <Label bold size={13}>+5</Label>
+                            </AnimatedPress>
+                            <AnimatedPress pressScale={0.94} disabled={busy || !canSaveExact} disabledOpacity={0.4}
+                              style={[styles.stockMiniBtn, canSaveExact && { backgroundColor: accentFill }]}
+                              accessibilityRole="button" accessibilityLabel={t('setStockBtn')}
+                              onPress={() => change.mutate({ path: '/batches/' + encodeURIComponent(item.id), method: 'PATCH', body: { stock: draftVal } })}>
+                              <Label bold size={12} tone={canSaveExact ? onAccent : color.muted}>{t('setStockBtn')}</Label>
+                            </AnimatedPress>
+                          </View>
+                          {outOfStock && <Label size={11} tone={color.coral}>{t('stockZeroHiddenHint')}</Label>}
+                        </View>
+                      )}
+
+                      {canAdjustStock && costEditing && (
+                        <View style={styles.stockControlBox}>
+                          <Label size={11} bold tone={color.muted}>
+                            {t('editCostHeader', { mrp: money(item.originalPaise), max: money(maxDiscountedPaise) })}
+                          </Label>
+                          <View style={styles.stockStepRow}>
+                            <Label bold size={16} tone={color.muted}>₹</Label>
+                            <TextInput
+                              value={costDraftRaw}
+                              onChangeText={val => setCostDrafts(current => ({ ...current, [item.id]: val.replace(/[^0-9.]/g, '') }))}
+                              keyboardType="decimal-pad"
+                              maxLength={8}
+                              accessibilityLabel={`${item.name} ${t('editCostBtn')}`}
+                              style={[styles.stockInput, { flex: 1, textAlign: 'left', paddingHorizontal: 12 }]}
+                            />
+                            <AnimatedPress pressScale={0.94} disabled={busy || !canSaveCost} disabledOpacity={0.4}
+                              style={[styles.stockMiniBtn, canSaveCost && { backgroundColor: accentFill }]}
+                              accessibilityRole="button" accessibilityLabel={t('saveCostBtn')}
+                              onPress={() => change.mutate({ path: '/batches/' + encodeURIComponent(item.id), method: 'PATCH', body: { pricePaise: costPaise } })}>
+                              <Label bold size={12} tone={canSaveCost ? onAccent : color.muted}>{t('saveCostBtn')}</Label>
+                            </AnimatedPress>
+                            <AnimatedPress pressScale={0.94} disabled={busy} disabledOpacity={0.4}
+                              style={styles.stockMiniBtn}
+                              accessibilityRole="button" accessibilityLabel={t('cancelTitleCase')}
+                              onPress={() => {
+                                setEditingCostId(null)
+                                setCostDrafts(current => {
+                                  if (!(item.id in current)) return current
+                                  const next = { ...current }
+                                  delete next[item.id]
+                                  return next
+                                })
+                              }}>
+                              <Label bold size={12} tone={color.muted}>{t('cancelTitleCase')}</Label>
+                            </AnimatedPress>
+                          </View>
+                          {(!costValidFormat || !costValidMin) ? (
+                            <Label size={11} tone={color.orange}>{t('errEditCostInvalid')}</Label>
+                          ) : !costMeetsMinDiscount ? (
+                            <Label size={11} tone={color.orange}>{t('errEditCostMinDiscount', { max: money(maxDiscountedPaise) })}</Label>
+                          ) : costPaise !== item.pricePaise ? (
+                            <Label size={11} tone={color.acid}>
+                              {t('editCostPreview', { pct: previewDiscountPct, saved: money(item.originalPaise - costPaise) })}
+                            </Label>
+                          ) : null}
+                        </View>
+                      )}
+
+                      <View style={styles.recovery}>
+                        {!item.suspended && item.moderationStatus !== 'rejected' && <>
+                          {!expired && item.originalPaise > 0 && (
+                            <Button selected={costEditing} accent="purple" disabled={busy}
+                              onPress={() => {
+                                if (costEditing) {
+                                  setEditingCostId(null)
+                                } else {
+                                  setCostDrafts(current => ({ ...current, [item.id]: formatPaiseInput(item.pricePaise) }))
+                                  setEditingCostId(item.id)
+                                }
+                              }}>{t('editCostBtn')}</Button>
+                          )}
+                          <Button disabled={busy}
+                            onPress={() => void pickPhoto(async uri => {
+                              setPhotoUploading(true)
+                              try {
+                                await uploadBatchImage(shopId, item.id, uri)
+                                setNotice({ key: 'noticePhotoUploaded' })
+                                void stock.refetch()
+                              } catch {
+                                setNotice({ key: 'noticePhotoFailed' })
+                              } finally {
+                                setPhotoUploading(false)
+                              }
+                            })}>{t(item.imagePath ? 'changePhoto' : 'addPhoto')}</Button>
+                          {item.moderationStatus === 'pending' && <Button disabled={busy}
+                            onPress={() => confirmAction(t('confirmWithdrawTitle'), t('confirmWithdrawMsg'), t('confirmWithdrawAction'), t('cancelTitleCase'),
+                              () => change.mutate({ path: '/batches/' + encodeURIComponent(item.id) + '/withdraw' }))}>{t('withdraw')}</Button>}
+                          <Button accent="purple" selected disabled={busy}
+                            onPress={() => confirmAction(t('confirmUnlistTitle'), t('confirmUnlistMsg'), t('confirmUnlistAction'), t('cancelTitleCase'),
+                              () => change.mutate({ path: '/batches/' + encodeURIComponent(item.id) + '/suspend' }))}>{t('unlistProduct')}</Button>
+                          <Button accent="coral" selected disabled={busy}
+                            onPress={() => confirmAction(t('confirmSoldOutTitle'), t('confirmSoldOutMsg'), t('confirmSoldOutAction'), t('cancelTitleCase'),
+                              () => change.mutate({ path: '/batches/' + encodeURIComponent(item.id) + '/sold-out' }))}>{t('markSoldOut')}</Button>
+                        </>}
+                        {item.moderationStatus !== 'rejected' && (
+                          <Button disabled={busy} onPress={() => duplicateBatch(item)}>{t('duplicateRelist')}</Button>
+                        )}
+                      </View>
+                    </View>
+                  )
+                })}
+              </View>
+            )
+          })()}
+
+          {shopTab === 'stats' && (
+            <View style={styles.form}>
+              <Label display size={34}>{t('analyticsSummaryTitle')}</Label>
+              {analytics.isPending && <Label tone={color.muted}>{t('loadingAnalytics')}</Label>}
+              {analytics.isError && <Button onPress={() => analytics.refetch()}>{t('retryNow')}</Button>}
+              {analytics.data && (
+                <View style={styles.statsGrid}>
+                  <View style={styles.statCard}>
+                    <Label size={11} bold tone={color.muted}>{t('itemsListedLabel').toUpperCase()}</Label>
+                    <Label display size={34} tone={color.acid}>{analytics.data.itemsListed}</Label>
+                  </View>
+                  <View style={styles.statCard}>
+                    <Label size={11} bold tone={color.muted}>{t('pickupsCompletedLabel').toUpperCase()}</Label>
+                    <Label display size={34} tone={color.acid}>{analytics.data.pickupsCompleted}</Label>
+                    {analytics.data.unitsRescued > 0 && (
+                      <Label size={11} tone={color.muted}>{t('unitsRescuedCount', { count: analytics.data.unitsRescued })}</Label>
+                    )}
+                  </View>
+                  <View style={styles.statCard}>
+                    <Label size={11} bold tone={color.muted}>{t('cancelledExpiredLabel').toUpperCase()}</Label>
+                    <Label display size={34} tone={color.coral}>{analytics.data.cancelledOrExpired}</Label>
+                  </View>
+                  <View style={styles.statCard}>
+                    <Label size={11} bold tone={color.muted}>{t('peakRescueHourLabel').toUpperCase()}</Label>
+                    <Label bold size={16} tone={analytics.data.peakRescueHour ? color.purple : color.muted}>
+                      {analytics.data.peakRescueHour?.label ?? t('noPickupsYet')}
+                    </Label>
+                    {analytics.data.peakRescueHour && (
+                      <Label size={11} tone={color.muted}>{t('collectedCountLabel', { count: analytics.data.peakRescueHour.count })}</Label>
+                    )}
+                  </View>
+                </View>
+              )}
+            </View>
+          )}
+
+          {shopTab === 'billing' && (
+            <BillingSection billing={billing} money={money} lang={lang} />
+          )}
+
+          {shopTab === 'shop' && (
+            <View style={styles.form}>
+              <Label display size={34}>{shop.name}</Label>
+              <Label size={11} bold tone={color.muted}>{t('shopSectionOverview')}</Label>
+              <View style={styles.shopSectionCard}>
+                <Label bold tone={color.acid}>{t('shopStatusVerified')}</Label>
+                {(() => {
+                  const savedAddr = shop.address ?? savedShopAddresses?.[shopId] ?? {}
+                  const addrSummary = [savedAddr.shopNumber, savedAddr.street, savedAddr.area, savedAddr.city ?? shop.locality, savedAddr.state, savedAddr.pin].filter(Boolean).join(', ')
+                  return addrSummary ? <Label size={12} tone={color.text}>{addrSummary}</Label> : null
+                })()}
+                <Label size={12} tone={shopTimings.openTime && shopTimings.closeTime ? color.text : color.orange}>
+                  {shopTimings.openTime && shopTimings.closeTime
+                    ? t('shopTimingsDisplay', { open: formatClockTime(shopTimings.openTime, lang), close: formatClockTime(shopTimings.closeTime, lang) })
+                    : t('shopTimingsNotSet')}
+                </Label>
+                <Label tone={color.muted}>
+                  {t(shop.locationMatched === 0 ? 'shopStatusLocationPending' : 'shopStatusLocationMatched')}
+                </Label>
+                {(() => {
+                  const showOnRadar = shop.showOnRadar !== false && shop.address?.showOnRadar !== false
+                  const radarSub = !showOnRadar
+                    ? t('showOnRadarSubOff')
+                    : (shop.locationMatched === 0 ? t('showOnRadarSubNeedsPin') : t('showOnRadarSubOn'))
+                  return (
+                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingTop: 4 }}>
+                      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                        <Label bold size={14}>{t('showOnRadarLabel')}</Label>
+                        <Label size={12} tone={showOnRadar && shop.locationMatched === 0 ? color.orange : color.muted}>{radarSub}</Label>
+                      </View>
+                      <Switch
+                        accessibilityLabel={t('showOnRadarLabel')}
+                        accessibilityRole="switch"
+                        accessibilityState={{ checked: showOnRadar }}
+                        disabled={busy}
+                        value={showOnRadar}
+                        onValueChange={nextVal => {
+                          setNotice(null)
+                          change.mutate({ path: '/radar', method: 'PATCH', body: { showOnRadar: Boolean(nextVal) } })
+                        }}
+                        trackColor={{ false: color.buttonFill, true: color.acid }}
+                        thumbColor={showOnRadar ? onAccent : color.text}
+                      />
+                    </View>
+                  )
+                })()}
+                <View style={styles.recovery}>
+                  {shop.locationMatched === 0 && (
+                    <Button disabled={busy} onPress={() => change.mutate({ path: '/location' })}>
+                      {t('retryAddressMatchBtn')}
+                    </Button>
+                  )}
+                  <Button disabled={busy} onPress={openEditAddress}>{t('editAddressBtn')}</Button>
+                  <Button disabled={busy} onPress={() => selectNavTab('stock')}>
+                    {`${t('inventory')}${stock.data?.items ? ` (${stock.data.items.length})` : ''}`}
+                  </Button>
+                </View>
+              </View>
+
+              <Label size={11} bold tone={color.muted}>{t('shopSectionShops')}</Label>
+              <View style={styles.shopSectionCard}>
+                {shops.length > 1 && <View style={styles.recovery}>{shops.map(item =>
+                  <Button key={item.shopId} selected={shopId === item.shopId} disabled={busy} onPress={() => {
+                    setSelectedShop(item.shopId)
+                    setListingForm({ stock: '1' })
+                    setListingSubmitError(null)
+                    setBagItems([])
+                    setBagDraft({ name: '', qty: '1', mrp: '' })
+                    setBagError('')
+                    setDatePickerField(null)
+                    setListingTerms(false)
+                    setShowContact(true)
+                    setListingKind('item')
+                    setDietary([])
+                    setCategory('Bakery')
+                    setDateType('Use by')
+                    setPickupCode('')
+                    setScanningQr(false)
+                    change.reset()
+                    setNotice(null)
+                  }}>{item.name}</Button>
+                )}</View>}
+                <Button disabled={busy} onPress={() => {
+                  registration.reset()
+                  setShopValidation(null)
+                  setShopForm({})
+                  setShopTimings({ openTime: '', closeTime: '' })
+                  setPinCoords(null)
+                  lastAutoPinRef.current = ''
+                  setEditingAddress(false)
+                  setSetup(true)
+                }}>{t('addAnotherShopBtn')}</Button>
+              </View>
+
+              <Label size={11} bold tone={color.muted}>{t('shopSectionPlan')}</Label>
+              <View style={styles.shopSectionCard}>
+                {billing.isPending && <Label tone={color.muted}>{t('loadingShops')}</Label>}
+                {billing.isError && <Button onPress={() => billing.refetch()}>{t('retryBilling')}</Button>}
+                {billing.data && <>
+                  <Label bold>{billing.data.pro ? t('proPlanSummary') : t('freePaidSummary', { freeRemaining: billing.data.freeRemaining, credits: billing.data.credits })}</Label>
+                  <Label tone={color.muted}>{t('billingRatesSummary', {
+                    monthly: money(billing.data.plans.monthly.pricePaise),
+                    yearly: money(billing.data.plans.yearly.pricePaise),
+                    item: money(billing.data.plans.item.pricePaise),
+                  })}</Label>
+                  <Button onPress={() => selectNavTab('billing')}>{t('openBillingTabBtn')}</Button>
+                </>}
+              </View>
+
+              <Label size={11} bold tone={color.muted}>{t('preferencesTitle')}</Label>
+              <View style={styles.shopSectionCard}>
+                <Label bold>{t('languageLabel')}</Label>
+                <View style={styles.recovery}>
+                  {languages.map(item => (
+                    <Button key={item.id} selected={lang === item.id} onPress={() => setLanguage(item.id)}>{item.label}</Button>
+                  ))}
+                </View>
+                <Label bold>{t('appearanceLabel')}</Label>
+                <View style={styles.recovery}>
+                  {Object.entries(shopAppearanceKeys).map(([value, key]) => (
+                    <Button key={value} selected={appearance === value} onPress={() => setAppearance(value)}>{t(key)}</Button>
+                  ))}
+                </View>
+                <Button onPress={openTerms}>{t('readShopkeeperTerms')}</Button>
+              </View>
+
+              <Label size={11} bold tone={color.muted}>{t('shopSectionAccount')}</Label>
+              <View style={styles.shopSectionCard}>
+                {account.data && <Label tone={color.muted}>{t('signedInAs', { email: account.data.email })}</Label>}
+                <Button disabled={busy} onPress={() => { useShop.getState().setEntryRole(null); router.replace('/welcome') }}>{t('changeRole')}</Button>
+                <Button disabled={busy || exit.isPending} onPress={() => exit.mutate()}>{t('signOut')}</Button>
+              </View>
+            </View>
+          )}
+          </Animated.View>
+        </ScrollView>
+      </KeyboardAvoidingView>
+
+      {datePickerField === 'dateAt' && (
+        <ExpiryCalendarSheet
+          title={t('fieldExpiryAt')}
+          value={listingForm.dateAt ?? ''}
+          close={() => setDatePickerField(null)}
+          onSelect={nextVal => {
+            setListingForm(current => ({ ...current, dateAt: nextVal }))
+            setDatePickerField(null)
+          }}
+        />
+      )}
+
+      {(shopTimePicker === 'shopOpen' || shopTimePicker === 'shopClose') && (
+        <ShopTimePickerSheet
+          title={t(shopTimePicker === 'shopOpen' ? 'shopOpensAtLabel' : 'shopClosesAtLabel')}
+          value={(shopTimePicker === 'shopOpen' ? shopTimings.openTime : shopTimings.closeTime)
+            || (shopTimePicker === 'shopOpen' ? '09:00' : '21:00')}
+          close={() => setShopTimePicker(null)}
+          onSelect={nextClock => {
+            const fieldKey = shopTimePicker === 'shopOpen' ? 'openTime' : 'closeTime'
+            setShopTimings(current => ({ ...current, [fieldKey]: nextClock }))
+            setShopTimePicker(null)
+          }}
+        />
+      )}
+
+      {!keyboardOpen && (
+        <View accessibilityRole="tablist" style={[styles.shopNavBar, { paddingBottom: Math.max(insets.bottom, 6) }]}>
+          {shopNavTabs.map(([id, labelKey, Icon]) => {
+            const active = shopTab === id
+            const badge = id === 'verify' && upcomingCount > 0 ? upcomingCount : 0
+            return (
+              <AnimatedPress key={id} pressScale={0.92} accessibilityRole="tab" accessibilityState={{ selected: active }}
+                accessibilityLabel={t(labelKey)} onPress={() => selectNavTab(id)}
+                android_ripple={{ color: '#80808025' }} style={[styles.shopNavTab, active && styles.shopNavTabActive]}>
+                <View style={styles.shopNavIconWrap}>
+                  <Icon size={22} strokeWidth={active ? 2.2 : 1.7} color={active ? color.purple : (color.mode === 'light' ? '#7868AD' : '#8B7EC2')} />
+                  {badge > 0 && (
+                    <View style={styles.shopNavBadge}>
+                      <Label size={9} bold tone={onAccent}>{badge > 99 ? '99+' : badge}</Label>
+                    </View>
+                  )}
+                </View>
+                <Label bold={active} size={10} numberOfLines={1} tone={active ? color.acid : color.muted}>{t(labelKey)}</Label>
+              </AnimatedPress>
+            )
+          })}
+        </View>
+      )}
+    </SafeAreaView>
   )
 }

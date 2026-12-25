@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { cartTotals, changeQuantity, findDeals, hasDietaryConflict, savingsPercent } from '../packages/shared/catalog.mjs'
+import { cartTotals, changeQuantity, findDeals, hasDietaryConflict, hasRequiredDietaryTag, parseIndiaPinResponse, rankSimilarDeals, savingsPercent } from '../packages/shared/catalog.mjs'
 
 const bread = { id: 'bread', name: 'Sourdough loaf', category: 'Bakery', brand: 'Local Oven',
   shop: 'The Bakehouse', locality: 'Thane West', distance: 0.4, pricePaise: 4800, originalPaise: 12000, stock: 2,
@@ -47,6 +47,10 @@ test('dietary filter and conflict checks enforce valid food tags', () => {
   assert.equal(hasDietaryConflict(['vegan', 'dairy']), true)
   assert.equal(hasDietaryConflict(['eggless', 'contains_egg']), true)
   assert.equal(hasDietaryConflict(['pure_veg', 'jain', 'contains_nuts']), false)
+  assert.equal(hasRequiredDietaryTag([]), false)
+  assert.equal(hasRequiredDietaryTag(['dairy', 'gluten']), false)
+  assert.equal(hasRequiredDietaryTag(['pure_veg']), true)
+  assert.equal(hasRequiredDietaryTag(['non_veg', 'contains_egg']), true)
 })
 
 test('ending_soon and newest sorts order deals by urgency and drop time', () => {
@@ -54,4 +58,41 @@ test('ending_soon and newest sorts order deals by urgency and drop time', () => 
   const newerLater = { ...milk, id: 'new-later', pickupUntil: 3000, createdAt: 500 }
   assert.deepEqual(findDeals([newerLater, olderSoon], { ...filters, sort: 'ending_soon' }).map(item => item.id), ['old-soon', 'new-later'])
   assert.deepEqual(findDeals([olderSoon, newerLater], { ...filters, sort: 'newest' }).map(item => item.id), ['new-later', 'old-soon'])
+})
+
+test('rankSimilarDeals matches fruits like Lychee with other fruits and excludes bread/milk', () => {
+  const lychee = { ...bread, id: 'lychee', name: 'Lychee', category: 'Other', shopId: 's1' }
+  const mango = { ...bread, id: 'mango', name: 'Alphonso Mango', category: 'Produce', shopId: 's2', distance: 0.6 }
+  const strawberry = { ...bread, id: 'berry', name: 'Strawberry box', category: 'Produce', shopId: 's2', distance: 0.5 }
+  const similar = rankSimilarDeals(lychee, [bread, milk, mango, strawberry])
+  assert.deepEqual(similar.map(d => d.id), ['berry', 'mango'])
+})
+
+test('parseIndiaPinResponse rejects wrong-state POIs and prefers validated postcode/Nominatim centroids', () => {
+  const postal = [{
+    Status: 'Success',
+    PostOffice: [{ Name: 'C D A (O) S.O', Block: 'Pune', District: 'Pune', State: 'Maharashtra' }],
+  }]
+  const photonDecoys = [
+    {
+      geometry: { coordinates: [73.7741, 18.5652] },
+      properties: { countrycode: 'IN', postcode: '411001', state: 'Gujarat', city: 'Other', name: 'Wrong State POI' },
+    },
+    {
+      geometry: { coordinates: [73.8807, 18.5334] },
+      properties: { countrycode: 'IN', osm_value: 'postcode', state: 'Maharashtra', name: '411001' },
+    },
+  ]
+  const parsedPhoton = parseIndiaPinResponse('411001', postal, photonDecoys, [])
+  assert.equal(parsedPhoton?.latitude, 18.5334)
+  assert.equal(parsedPhoton?.longitude, 73.8807)
+
+  // When Photon lacks a postcode centroid, Nominatim centroid is used over arbitrary POIs
+  const parsedNom = parseIndiaPinResponse('411001', postal, [
+    { geometry: { coordinates: [73.8295, 18.5160] }, properties: { countrycode: 'IN', postcode: '411001', state: 'Maharashtra', name: 'Arbitrary POI' } },
+  ], [
+    { lat: '18.532987', lon: '73.879864', address: { state: 'Maharashtra', state_district: 'Pune' } },
+  ])
+  assert.equal(parsedNom?.latitude, 18.532987)
+  assert.equal(parsedNom?.longitude, 73.879864)
 })

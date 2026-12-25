@@ -23,7 +23,7 @@
 - [ ] Verify the latest CI run, test physical devices, load-test from Mumbai/Thane and stage production deployment.
 
 - [x] Implement direct shop registration, versioned marketplace terms, three free listing credits per merchant account, plan entitlements, prohibited-listing checks and operator review.
-- [ ] Connect a payment provider and verified webhooks for live checkout. Add a review workflow for listing photos before enabling uploads.
+- [ ] Connect a payment provider and verified webhooks for live checkout.
 
 - [x] Add listing descriptions, notes, public shop contact opt-in, expiry countdowns, rounded discount validation, and a sold-out action.
 
@@ -37,3 +37,4 @@
 - [x] Add post-pickup ratings (👍 / 👎 + tags) building verified shop scores, plus optional Veg / Non-Veg / Vegan / Jain / Eggless & allergen listing chips and Explore quick filters.
 - [x] Add Radar map clustering, translucent search-radius circle overlay, and floating shop preview cards; `ending_soon` and `newest` deal sorting; shareable `lastcart://deal/<id>` deep links; recent places/searches and quick area presets; English/Hindi/Marathi i18n; and Amazon/Zepto-style rich Order History in Profile.
 - [x] Prune leftover NativeWind/Tailwind packages from `package-lock.json`, add JSDoc/TypeScript `npm run typecheck` in CI, add pull-to-refresh (`RefreshControl`) and offline error banners across customer and shopkeeper screens, add automated 10-minute pickup expiry reminder pushes, and add a 7-day Shop Analytics tab in the Shopkeeper dashboard.
+- [x] Add in-app Reserve for Pickup (Pay at Store) with atomic active-hold cap, tap-to-open push notification routing, one-tap Near Me GPS in PlaceSearch, verified Storefront sheet & Followed Shops hub, live Upcoming Pickups queue & time preset chips, live batch price markdown/pickup extension, in-app Turnstile shop verification, moderated product photo uploads (`expo-image-picker` + R2/D1 fallback + `/operator` preview), and full EN/HI/MR translations.
