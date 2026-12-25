@@ -93,6 +93,10 @@ const accountProfiles = await DB.prepare("SELECT name FROM sqlite_master WHERE t
 if (!accountProfiles) await DB.setup(file('../migrations/0016_account_profiles.sql'))
 const firebaseSessions = await DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='account_sessions'").first()
 if (!firebaseSessions) await DB.setup(file('../migrations/0017_firebase_sessions.sql'))
+const autoReview = await DB.prepare("SELECT 1 FROM audit_logs WHERE event='system_auto_review_migrated' LIMIT 1").first()
+if (!autoReview) await DB.setup(file('../migrations/0018_system_auto_review.sql')).catch(() => {})
+const webCheckout = await DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='merchant_checkout_sessions'").first()
+if (!webCheckout) await DB.setup(file('../migrations/0019_web_billing_checkout.sql'))
 if (!existing) await DB.setup(file('../seed.sql'))
 await DB.prepare("UPDATE shops SET verified=1 WHERE verified=0 AND id IN (SELECT shop_id FROM merchant_applications WHERE status='approved')").run()
 

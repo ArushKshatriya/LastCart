@@ -1,14 +1,16 @@
 import { allergenOptions, categories, dietaryOptions, hasRequiredDietaryTag, indiaDistrictsByState, indiaStatesAndTerritories, inIndiaBounds, savingsPercent, TERMS_VERSION } from '@lastcart/shared'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import * as ImagePicker from 'expo-image-picker'
+import * as ExpoLinking from 'expo-linking'
 import * as Location from 'expo-location'
+import * as WebBrowser from 'expo-web-browser'
 import { Redirect, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AppState, Alert, Image, Keyboard, KeyboardAvoidingView, Linking, Platform, RefreshControl, ScrollView, StyleSheet, Switch, TextInput, useWindowDimensions, View } from 'react-native'
 import Animated, { FadeIn, FadeInDown, useReducedMotion } from 'react-native-reanimated'
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import Svg, { Path } from 'react-native-svg'
-import { capabilities, completeProfile, connected, currentAccount, lookupPin, merchantApplications, registerShop, resendVerification, sendReset, shopRequest, signIn, signInWithGoogle, signOut, signUp, uploadBatchImage } from './api'
+import { capabilities, completeProfile, connected, createBillingCheckout, currentAccount, lookupPin, merchantApplications, registerShop, resendVerification, sendReset, shopRequest, signIn, signInWithGoogle, signOut, signUp, uploadBatchImage } from './api'
 import { apiOrigin, publicBaseOrigin, termsUrl } from './config'
 import { supportsNativeGoogle } from './google-auth'
 import { ArrowUpRight, BarChart, CreditCard, MapPin, Package, PlusSquare, ScanLine, ShoppingBag, User } from './icons'
@@ -682,6 +684,7 @@ export function Shopkeeper() {
   const appearance = useShop(state => state.appearance)
   const setAppearance = useShop(state => state.setAppearance)
   const router = useRouter()
+  const { billing: billingParam, tab: tabParam } = useLocalSearchParams()
   const client = useQueryClient()
   const { ready, role } = useEntryRole()
   const account = useQuery({ queryKey: ['account'], queryFn: currentAccount, enabled: ready && connected && role === 'shopkeeper' })
@@ -689,6 +692,7 @@ export function Shopkeeper() {
   const features = useQuery({ queryKey: ['capabilities'], queryFn: capabilities, enabled: connected })
   const [selectedShop, setSelectedShop] = useState(null)
   const [shopTab, setShopTab] = useState('list')
+  const [checkoutPlan, setCheckoutPlan] = useState(/** @type {string | null} */ (null))
   const kbHeight = useKeyboardHeight()
   const keyboardOpen = kbHeight > 0
   const [shopForm, setShopForm] = useState(/** @type {Record<string, string>} */ ({}))
@@ -750,14 +754,36 @@ export function Shopkeeper() {
   const pickups = useQuery({
     queryKey: ['merchant-pickups', shopId], queryFn: () => shopRequest(shopId, '/pickups'), enabled: Boolean(shopId), refetchInterval: 20_000,
   })
-  const focusSyncRef = useRef({ shopId, stock: stock.refetch, pickups: pickups.refetch, analytics: analytics.refetch })
-  focusSyncRef.current = { shopId, stock: stock.refetch, pickups: pickups.refetch, analytics: analytics.refetch }
+  const focusSyncRef = useRef({ shopId, stock: stock.refetch, billing: billing.refetch, pickups: pickups.refetch, analytics: analytics.refetch })
+  focusSyncRef.current = { shopId, stock: stock.refetch, billing: billing.refetch, pickups: pickups.refetch, analytics: analytics.refetch }
   useFocusEffect(useCallback(() => {
     if (!focusSyncRef.current.shopId) return
     void focusSyncRef.current.stock()
+    void focusSyncRef.current.billing()
     void focusSyncRef.current.pickups()
     void focusSyncRef.current.analytics()
   }, []))
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', nextState => {
+      if (nextState === 'active' && focusSyncRef.current.shopId) {
+        void focusSyncRef.current.billing()
+        void focusSyncRef.current.stock()
+      }
+    })
+    return () => sub.remove()
+  }, [])
+  useEffect(() => {
+    const bParam = Array.isArray(billingParam) ? billingParam[0] : billingParam
+    const tParam = Array.isArray(tabParam) ? tabParam[0] : tabParam
+    if (bParam === 'paid' || tParam === 'billing') {
+      setShopTab('billing')
+      if (focusSyncRef.current.shopId) {
+        void focusSyncRef.current.billing()
+        void focusSyncRef.current.stock()
+      }
+      if (bParam === 'paid') setNotice({ key: 'billingPortalReturned' })
+    }
+  }, [billingParam, tabParam])
   const coordsPayload = pinCoords && inIndiaBounds(pinCoords.latitude, pinCoords.longitude)
     ? { latitude: pinCoords.latitude, longitude: pinCoords.longitude }
     : {}
@@ -1316,6 +1342,29 @@ export function Shopkeeper() {
       void billing.refetch()
       void analytics.refetch()
       void pickups.refetch()
+    }
+  }
+  async function startWebBilling(plan) {
+    if (!shopId || checkoutPlan) return
+    setCheckoutPlan(plan)
+    setNotice(null)
+    try {
+      const returnUrl = Platform.OS === 'web'
+        ? `${publicBaseOrigin}/shopkeeper?tab=billing&billing=paid`
+        : ExpoLinking.createURL('shopkeeper', { queryParams: { tab: 'billing', billing: 'paid' } })
+      const session = await createBillingCheckout(shopId, plan, returnUrl)
+      if (!session?.portalUrl) throw new Error('billing_portal_failed')
+      if (Platform.OS === 'web') {
+        await Linking.openURL(session.portalUrl)
+      } else {
+        await WebBrowser.openAuthSessionAsync(session.portalUrl, returnUrl)
+      }
+      await Promise.all([billing.refetch(), stock.refetch(), applications.refetch()])
+      setNotice({ key: 'billingPortalReturned' })
+    } catch {
+      Alert.alert(t('billingTitle'), t('billingPortalFailed'))
+    } finally {
+      setCheckoutPlan(null)
     }
   }
 
@@ -2181,7 +2230,8 @@ export function Shopkeeper() {
           )}
 
           {shopTab === 'billing' && (
-            <BillingSection billing={billing} money={money} lang={lang} />
+            <BillingSection billing={billing} money={money} lang={lang}
+              onStartCheckout={startWebBilling} checkoutPlan={checkoutPlan} />
           )}
 
           {shopTab === 'shop' && (

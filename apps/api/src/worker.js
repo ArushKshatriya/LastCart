@@ -1,6 +1,7 @@
 import { allDietaryIds, formatShopAddress, indiaDistrictsByState, indiaStatesAndTerritories, parseShopTimings, ratingTagIds } from '@lastcart/shared'
 import { sendModerationAlerts } from './report-alerts.js'
-import { billingOverview, grantPlan } from './billing.js'
+import { billingOverview, createCheckoutSession, getCheckoutPortalSession, grantPlan, handleRazorpayWebhook, verifyRazorpayPayment } from './billing.js'
+import { renderBillingPortalPage } from './billing-portal.js'
 import { inspectListingSafety } from './listing-safety.js'
 import { termsPage, termsVersion } from './terms.js'
 import { accountRequestHeaders, authSettings } from './auth-settings.js'
@@ -70,7 +71,8 @@ const safeJsonParse = raw => { try { return JSON.parse(raw) } catch { return nul
 const db = c => c.env.DB
 
 const smallBody = bodyLimit({ maxSize: 8192, onError: c => fail(c, 413, 'request_too_large') })
-app.use('*', smallBody)
+const webhookBody = bodyLimit({ maxSize: 65536, onError: c => fail(c, 413, 'request_too_large') })
+app.use('*', async (c, next) => (c.req.path === '/v1/webhooks/razorpay' ? webhookBody(c, next) : smallBody(c, next)))
 app.use('*', async (c, next) => {
   c.header('Cache-Control', 'no-store')
   c.header('X-Content-Type-Options', 'nosniff')
@@ -207,6 +209,46 @@ app.get('/v1/capabilities', c => {
 app.get('/terms', c => {
   c.header('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'")
   return c.html(termsPage)
+})
+app.get('/billing/portal', async c => {
+  const token = c.req.query('session')
+  const session = await getCheckoutPortalSession(db(c), token)
+  c.header('Referrer-Policy', 'no-referrer')
+  c.header(
+    'Content-Security-Policy',
+    "default-src 'none'; script-src 'unsafe-inline' https://checkout.razorpay.com; frame-src https://api.razorpay.com https://checkout.razorpay.com; connect-src 'self' https://api.razorpay.com https://lumberjack.razorpay.com; img-src data: https://cdn.razorpay.com; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'",
+  )
+  return c.html(renderBillingPortalPage({
+    session,
+    portalToken: token || '',
+    razorpayKeyId: c.env.RAZORPAY_KEY_ID || '',
+  }), session ? 200 : 404)
+})
+app.post('/billing/verify', async c => {
+  const capped = await limit(c, 'MERCHANT_LIMIT', `billing-verify:${clientAddress(c)}`)
+  if (capped) return capped
+  const input = await json(c, z.object({
+    sessionToken: z.string().min(32).max(128),
+    razorpay_order_id: z.string().min(4).max(100),
+    razorpay_payment_id: z.string().min(4).max(100),
+    razorpay_signature: z.string().min(16).max(200),
+  }))
+  if (!input.success) return fail(c, 400, 'invalid_payment_verification')
+  const result = await verifyRazorpayPayment(db(c), c.env, {
+    sessionTokenRaw: input.data.sessionToken,
+    razorpayOrderId: input.data.razorpay_order_id,
+    razorpayPaymentId: input.data.razorpay_payment_id,
+    razorpaySignature: input.data.razorpay_signature,
+  })
+  if (result.error) return fail(c, result.status, result.error)
+  return c.json(result)
+})
+app.post('/v1/webhooks/razorpay', async c => {
+  const rawBody = await c.req.text().catch(() => '')
+  const signature = c.req.header('X-Razorpay-Signature') || ''
+  const result = await handleRazorpayWebhook(db(c), c.env, rawBody, signature)
+  if (result.error) return fail(c, result.status, result.error)
+  return c.json(result)
 })
 app.get('/health', c => c.json({ ok: true }))
 app.get('/operator', c => {
@@ -861,11 +903,29 @@ app.use('/v1/merchant/*', async (c, next) => {
     }
     c.set('shop', membership.shop_id)
     c.set('merchantAuthType', 'account')
+    c.set('account', account)
   }
   await next()
 })
 
-app.get('/v1/merchant/billing', async c => c.json(await billingOverview(db(c), c.get('shop'))))
+app.get('/v1/merchant/billing', async c => c.json(await billingOverview(db(c), c.get('shop'), Date.now(), c.env)))
+app.post('/v1/merchant/billing/checkout-session', async c => {
+  const input = await json(c, z.object({
+    plan: z.enum(['monthly', 'yearly', 'item']),
+    returnUrl: z.string().max(400).optional(),
+  }))
+  if (!input.success) return fail(c, 400, 'invalid_plan')
+  const portalOrigin = (c.env.BETTER_AUTH_URL || new URL(c.req.url).origin).replace(/\/$/, '')
+  const result = await createCheckoutSession(db(c), c.env, {
+    shopId: c.get('shop'),
+    account: c.get('account') ?? null,
+    plan: input.data.plan,
+    portalOrigin,
+    returnUrl: input.data.returnUrl,
+  })
+  if (result.error) return fail(c, result.status, result.error)
+  return c.json(result, 201)
+})
 app.get('/v1/merchant/analytics', async c => c.json(await shopAnalytics(db(c), c.get('shop'))))
 app.get('/v1/merchant/pickups', async c => c.json(await merchantPickups(db(c), c.get('shop'), c.env.PICKUP_SECRET)))
 

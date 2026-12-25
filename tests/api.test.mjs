@@ -21,7 +21,7 @@ async function fixture(t) {
   const directory = await mkdtemp(join(tmpdir(), 'lastcart-tests-'))
   t.after(() => rm(directory, { recursive: true, force: true }))
   const DB = sqliteBinding(join(directory, 'market.sqlite'))
-  await DB.setup('apps/api/migrations/0001_market.sql', 'apps/api/migrations/0002_operations.sql', 'apps/api/migrations/0003_accounts_and_delivery.sql', 'apps/api/migrations/0004_account_cleanup.sql', 'apps/api/migrations/0005_merchant_address.sql', 'apps/api/migrations/0006_merchant_billing.sql', 'apps/api/migrations/0007_listing_details.sql', 'apps/api/migrations/0008_report_moderation.sql', 'apps/api/migrations/0009_integrity_fixes.sql', 'apps/api/migrations/0010_improvements.sql', 'apps/api/migrations/0011_second_pass.sql', 'apps/api/migrations/0012_marketplace_features.sql', 'apps/api/migrations/0013_ratings_and_dietary.sql', 'apps/api/migrations/0014_ux_and_discovery.sql', 'apps/api/migrations/0015_batch_photos_and_caps.sql', 'apps/api/migrations/0016_account_profiles.sql', 'apps/api/migrations/0017_firebase_sessions.sql', 'apps/api/migrations/0018_system_auto_review.sql', 'apps/api/seed.sql')
+  await DB.setup('apps/api/migrations/0001_market.sql', 'apps/api/migrations/0002_operations.sql', 'apps/api/migrations/0003_accounts_and_delivery.sql', 'apps/api/migrations/0004_account_cleanup.sql', 'apps/api/migrations/0005_merchant_address.sql', 'apps/api/migrations/0006_merchant_billing.sql', 'apps/api/migrations/0007_listing_details.sql', 'apps/api/migrations/0008_report_moderation.sql', 'apps/api/migrations/0009_integrity_fixes.sql', 'apps/api/migrations/0010_improvements.sql', 'apps/api/migrations/0011_second_pass.sql', 'apps/api/migrations/0012_marketplace_features.sql', 'apps/api/migrations/0013_ratings_and_dietary.sql', 'apps/api/migrations/0014_ux_and_discovery.sql', 'apps/api/migrations/0015_batch_photos_and_caps.sql', 'apps/api/migrations/0016_account_profiles.sql', 'apps/api/migrations/0017_firebase_sessions.sql', 'apps/api/migrations/0018_system_auto_review.sql', 'apps/api/migrations/0019_web_billing_checkout.sql', 'apps/api/seed.sql')
   const env = { DB, ALLOW_TEST_RESERVATIONS: '1', PICKUP_SECRET: pickupSecret, MERCHANT_KEY: merchantKey, MERCHANT_SHOP_ID: shopId }
   async function request(path, { method = 'GET', token, key, payload, overrides } = {}) {
     const response = await app.request(path, {
@@ -2288,4 +2288,217 @@ test('shopkeeper Show on Radar toggle hides and restores shop on Radar while pre
     payload: { latitude: 19.2183, longitude: 72.9781, radius: 5 },
   })
   assert.equal(radarAfterShow.body.items.some(s => s.id === createdShopId), true)
+})
+
+test('web billing portal binds checkout to verified profile+shop, verifies HMAC+amount, and grants exact stacked duration', async t => {
+  const { DB, request } = await fixture(t)
+  const { createHmac } = await import('node:crypto')
+  const firebaseApiKey = 'test-firebase-key'
+  const rzpKeyId = 'rzp_test_lastcart'
+  const rzpSecret = 'super-secret-razorpay-key-for-tests'
+  const rzpWebhookSecret = 'super-secret-razorpay-webhook-for-tests'
+  const env = {
+    DB,
+    ALLOW_TEST_RESERVATIONS: '1',
+    PICKUP_SECRET: pickupSecret,
+    FIREBASE_WEB_API_KEY: firebaseApiKey,
+    RAZORPAY_KEY_ID: rzpKeyId,
+    RAZORPAY_KEY_SECRET: rzpSecret,
+    RAZORPAY_WEBHOOK_SECRET: rzpWebhookSecret,
+    BETTER_AUTH_URL: 'https://lastcart.example.test',
+  }
+
+  let orderCounter = 0
+  /** @type {Record<string, any>} */
+  const mockOrders = {}
+  /** @type {Record<string, any>} */
+  const mockPayments = {}
+
+  t.mock.method(globalThis, 'fetch', async (url, init = {}) => {
+    const u = String(url)
+    if (u.includes('identitytoolkit.googleapis.com')) {
+      const payload = JSON.parse(String(init.body || '{}'))
+      if (u.includes(':signUp')) return Response.json({ localId: `uid-${payload.email}`, email: payload.email, idToken: `id-${payload.email}` })
+      if (u.includes(':signInWithPassword')) return Response.json({ localId: `uid-${payload.email}`, email: payload.email, idToken: `id-${payload.email}` })
+      if (u.includes(':lookup')) {
+        const email = String(payload.idToken || '').replace(/^id-/, '')
+        return Response.json({ users: [{ localId: `uid-${email}`, email, emailVerified: true, displayName: email.split('@')[0] }] })
+      }
+      return Response.json({})
+    }
+    if (u === 'https://api.razorpay.com/v1/orders') {
+      const reqBody = JSON.parse(String(init.body || '{}'))
+      orderCounter += 1
+      const oid = `order_test_${orderCounter}`
+      mockOrders[oid] = { id: oid, ...reqBody }
+      return Response.json(mockOrders[oid], { status: 200 })
+    }
+    if (u.startsWith('https://api.razorpay.com/v1/payments/')) {
+      const pid = decodeURIComponent(u.split('/').pop() || '')
+      return mockPayments[pid]
+        ? Response.json(mockPayments[pid], { status: 200 })
+        : Response.json({ error: { description: 'not found' } }, { status: 404 })
+    }
+    if (u.includes('postalpincode') || u.includes('photon') || u.includes('nominatim')) {
+      return Response.json([])
+    }
+    throw new Error(`unexpected fetch in test: ${u}`)
+  })
+
+  async function createShopFor(email, shopName, phone) {
+    const su = await request('/v1/auth/firebase/sign-up', {
+      method: 'POST', overrides: env,
+      payload: { email, password: 'Password123!', name: email.split('@')[0], role: 'shopkeeper' },
+    })
+    assert.equal(su.status, 200)
+    const siRaw = await app.request('https://lastcart.example.test/v1/auth/firebase/sign-in', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password: 'Password123!' }),
+    }, env)
+    assert.equal(siRaw.status, 200)
+    const tok = siRaw.headers.get('set-auth-token')
+    assert.ok(tok?.startsWith('fb_'))
+    const appRes = await request('/v1/customer/merchant-application', {
+      method: 'POST', token: tok, overrides: env,
+      payload: {
+        name: shopName, phone, shopNumber: '12', street: 'Station Rd', area: 'Naupada',
+        city: 'Thane', state: 'Maharashtra', district: 'Thane', pin: '400601', termsVersion: TERMS_VERSION,
+      },
+    })
+    assert.equal(appRes.status, 201)
+    return { token: tok, shopId: appRes.body.shopId }
+  }
+
+  const alice = await createShopFor('alice-bill@example.test', 'Alice Bakery', '9820199911')
+  const bob = await createShopFor('bob-bill@example.test', 'Bob Grocers', '9820199922')
+
+  // Bob cannot create a checkout session for Alice's shop
+  const forbidden = await app.request('https://lastcart.example.test/v1/merchant/billing/checkout-session', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${bob.token}`, 'X-LastCart-Shop': alice.shopId, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ plan: 'monthly' }),
+  }, env)
+  assert.equal(forbidden.status, 401)
+
+  // Alice creates a Pro Monthly session (malicious javascript: returnUrl is sanitized)
+  const start = await app.request('https://lastcart.example.test/v1/merchant/billing/checkout-session', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${alice.token}`, 'X-LastCart-Shop': alice.shopId, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ plan: 'monthly', returnUrl: 'javascript:alert(1)' }),
+  }, env)
+  assert.equal(start.status, 201)
+  const s1 = await start.json()
+  assert.equal(s1.shopId, alice.shopId)
+  assert.equal(s1.ownerEmail, 'alice-bill@example.test')
+  assert.equal(s1.amountPaise, 199900)
+  assert.equal(s1.durationDays, 30)
+  assert.equal(s1.gatewayConfigured, true)
+  const token1 = new URL(s1.portalUrl).searchParams.get('session')
+  assert.ok(token1)
+
+  // Web portal renders exact profile + shop + duration and strips unsafe returnUrl
+  const portalRes = await app.request(`https://lastcart.example.test/billing/portal?session=${encodeURIComponent(token1)}`, {}, env)
+  assert.equal(portalRes.status, 200)
+  const portalHtml = await portalRes.text()
+  assert.match(portalHtml, /alice-bill@example\.test/)
+  assert.match(portalHtml, /Alice Bakery/)
+  assert.match(portalHtml, /30 days/)
+  assert.equal(portalHtml.includes('javascript:alert'), false)
+
+  // Forged signature rejected cleanly without granting subscription
+  const pay1Id = 'pay_alice_monthly_1'
+  mockPayments[pay1Id] = {
+    id: pay1Id, order_id: s1.gatewayOrderId, amount: 199900, currency: 'INR', status: 'captured',
+    notes: mockOrders[s1.gatewayOrderId].notes,
+  }
+  const badSig = await app.request('https://lastcart.example.test/billing/verify', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      sessionToken: token1, razorpay_order_id: s1.gatewayOrderId,
+      razorpay_payment_id: pay1Id, razorpay_signature: '0'.repeat(64),
+    }),
+  }, env)
+  assert.equal(badSig.status, 403)
+
+  // Payment with short amount rejected (422) without granting subscription
+  const shortPayId = 'pay_short_amt'
+  mockPayments[shortPayId] = {
+    id: shortPayId, order_id: s1.gatewayOrderId, amount: 100, currency: 'INR', status: 'captured',
+    notes: mockOrders[s1.gatewayOrderId].notes,
+  }
+  const shortSig = createHmac('sha256', rzpSecret).update(`${s1.gatewayOrderId}|${shortPayId}`).digest('hex')
+  const shortVerify = await app.request('https://lastcart.example.test/billing/verify', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      sessionToken: token1, razorpay_order_id: s1.gatewayOrderId,
+      razorpay_payment_id: shortPayId, razorpay_signature: shortSig,
+    }),
+  }, env)
+  assert.equal(shortVerify.status, 422)
+
+  // Valid signature + exact amount grants 30 days to Alice ONLY, not Bob
+  const goodSig = createHmac('sha256', rzpSecret).update(`${s1.gatewayOrderId}|${pay1Id}`).digest('hex')
+  const okVerify = await app.request('https://lastcart.example.test/billing/verify', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      sessionToken: token1, razorpay_order_id: s1.gatewayOrderId,
+      razorpay_payment_id: pay1Id, razorpay_signature: goodSig,
+    }),
+  }, env)
+  assert.equal(okVerify.status, 200)
+  const okBody = await okVerify.json()
+  assert.equal(okBody.shopId, alice.shopId)
+  assert.equal(okBody.alreadyPaid, false)
+
+  const aliceBilling1 = await (await app.request('https://lastcart.example.test/v1/merchant/billing', {
+    headers: { Authorization: `Bearer ${alice.token}`, 'X-LastCart-Shop': alice.shopId },
+  }, env)).json()
+  const bobBilling1 = await (await app.request('https://lastcart.example.test/v1/merchant/billing', {
+    headers: { Authorization: `Bearer ${bob.token}`, 'X-LastCart-Shop': bob.shopId },
+  }, env)).json()
+  assert.equal(aliceBilling1.pro, true)
+  assert.equal(aliceBilling1.checkoutAvailable, true)
+  const daysLeft1 = (aliceBilling1.activeUntil - Date.now()) / 86_400_000
+  assert.ok(daysLeft1 > 29.9 && daysLeft1 < 30.1, `expected ~30 days, got ${daysLeft1}`)
+  assert.equal(bobBilling1.pro, false)
+
+  // Replaying verification returns alreadyPaid=true without adding extra days
+  const replay = await (await app.request('https://lastcart.example.test/billing/verify', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      sessionToken: token1, razorpay_order_id: s1.gatewayOrderId,
+      razorpay_payment_id: pay1Id, razorpay_signature: goodSig,
+    }),
+  }, env)).json()
+  assert.equal(replay.alreadyPaid, true)
+
+  // Alice buys Yearly while still having 30 days -> webhook stacks +365 days onto existing expiry (~395 days)
+  const start2 = await (await app.request('https://lastcart.example.test/v1/merchant/billing/checkout-session', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${alice.token}`, 'X-LastCart-Shop': alice.shopId, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ plan: 'yearly' }),
+  }, env)).json()
+  assert.equal(start2.durationDays, 365)
+  assert.equal(start2.amountPaise, 1999900)
+
+  const webhookPayload = JSON.stringify({
+    event: 'payment.captured',
+    payload: { payment: { entity: { id: 'pay_alice_yearly_wh', order_id: start2.gatewayOrderId, amount: 1999900, currency: 'INR', status: 'captured' } } },
+  })
+  assert.equal((await app.request('https://lastcart.example.test/v1/webhooks/razorpay', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Razorpay-Signature': 'bad' },
+    body: webhookPayload,
+  }, env)).status, 401)
+  const whSig = createHmac('sha256', rzpWebhookSecret).update(webhookPayload).digest('hex')
+  const whRes = await app.request('https://lastcart.example.test/v1/webhooks/razorpay', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Razorpay-Signature': whSig },
+    body: webhookPayload,
+  }, env)
+  assert.equal(whRes.status, 200)
+
+  const aliceBilling2 = await (await app.request('https://lastcart.example.test/v1/merchant/billing', {
+    headers: { Authorization: `Bearer ${alice.token}`, 'X-LastCart-Shop': alice.shopId },
+  }, env)).json()
+  const daysLeft2 = (aliceBilling2.activeUntil - Date.now()) / 86_400_000
+  assert.ok(daysLeft2 > 394.9 && daysLeft2 < 395.1, `expected stacked ~395 days, got ${daysLeft2}`)
 })

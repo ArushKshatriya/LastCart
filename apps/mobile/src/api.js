@@ -424,6 +424,11 @@ export const shopRequest = async (shopId, path, options) => {
   }
 }
 
+export const createBillingCheckout = (shopId, plan, returnUrl = undefined) => shopRequest(shopId, '/billing/checkout-session', {
+  method: 'POST',
+  body: { plan, ...(returnUrl ? { returnUrl } : {}) },
+})
+
 export const capabilities = () => call('/v1/capabilities')
 export async function currentAccount() {
   const account = await loadAccount()

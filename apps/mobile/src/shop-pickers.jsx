@@ -456,7 +456,8 @@ export function ShopPinPickerSheet({ initialLat, initialLng, close, onConfirm })
 
 const faqIds = ['faq1', 'faq2', 'faq3', 'faq4', 'faq5', 'faq6']
 
-export function BillingSection({ billing, money, lang }) {
+/** @param {{ billing: any, money: (p: number) => string, lang: string, onStartCheckout?: (plan: string) => void, checkoutPlan?: string | null }} props */
+export function BillingSection({ billing, money, lang, onStartCheckout = undefined, checkoutPlan = null }) {
   const color = useTheme()
   const styles = getStyles(color)
   const { t } = useT()
@@ -544,6 +545,15 @@ export function BillingSection({ billing, money, lang }) {
           </View>
           <Label display size={26} tone={usePurple ? color.purple : color.acid}>{pack.price}</Label>
           <Label size={12} tone={color.muted}>{pack.desc}</Label>
+          {pack.id !== 'free' && onStartCheckout ? (
+            <View style={{ paddingTop: 4 }}>
+              <Button primary={pack.id === 'monthly'} accent={usePurple ? 'purple' : 'lime'}
+                disabled={Boolean(checkoutPlan)}
+                onPress={() => onStartCheckout(pack.id)}>
+                {checkoutPlan === pack.id ? t('openingWebPortal') : t('payOnWebBtn')}
+              </Button>
+            </View>
+          ) : null}
         </Animated.View>
         )
       })}
