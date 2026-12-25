@@ -229,14 +229,16 @@ app.post('/billing/verify', async c => {
   if (capped) return capped
   const input = await json(c, z.object({
     sessionToken: z.string().min(32).max(128),
-    razorpay_order_id: z.string().min(4).max(100),
+    razorpay_order_id: z.string().min(4).max(100).optional(),
+    razorpay_subscription_id: z.string().min(4).max(100).optional(),
     razorpay_payment_id: z.string().min(4).max(100),
     razorpay_signature: z.string().min(16).max(200),
-  }))
+  }).refine(data => Boolean(data.razorpay_order_id || data.razorpay_subscription_id)))
   if (!input.success) return fail(c, 400, 'invalid_payment_verification')
   const result = await verifyRazorpayPayment(db(c), c.env, {
     sessionTokenRaw: input.data.sessionToken,
     razorpayOrderId: input.data.razorpay_order_id,
+    razorpaySubscriptionId: input.data.razorpay_subscription_id,
     razorpayPaymentId: input.data.razorpay_payment_id,
     razorpaySignature: input.data.razorpay_signature,
   })

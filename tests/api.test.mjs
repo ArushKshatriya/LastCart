@@ -21,7 +21,7 @@ async function fixture(t) {
   const directory = await mkdtemp(join(tmpdir(), 'lastcart-tests-'))
   t.after(() => rm(directory, { recursive: true, force: true }))
   const DB = sqliteBinding(join(directory, 'market.sqlite'))
-  await DB.setup('apps/api/migrations/0001_market.sql', 'apps/api/migrations/0002_operations.sql', 'apps/api/migrations/0003_accounts_and_delivery.sql', 'apps/api/migrations/0004_account_cleanup.sql', 'apps/api/migrations/0005_merchant_address.sql', 'apps/api/migrations/0006_merchant_billing.sql', 'apps/api/migrations/0007_listing_details.sql', 'apps/api/migrations/0008_report_moderation.sql', 'apps/api/migrations/0009_integrity_fixes.sql', 'apps/api/migrations/0010_improvements.sql', 'apps/api/migrations/0011_second_pass.sql', 'apps/api/migrations/0012_marketplace_features.sql', 'apps/api/migrations/0013_ratings_and_dietary.sql', 'apps/api/migrations/0014_ux_and_discovery.sql', 'apps/api/migrations/0015_batch_photos_and_caps.sql', 'apps/api/migrations/0016_account_profiles.sql', 'apps/api/migrations/0017_firebase_sessions.sql', 'apps/api/migrations/0018_system_auto_review.sql', 'apps/api/migrations/0019_web_billing_checkout.sql', 'apps/api/seed.sql')
+  await DB.setup('apps/api/migrations/0001_market.sql', 'apps/api/migrations/0002_operations.sql', 'apps/api/migrations/0003_accounts_and_delivery.sql', 'apps/api/migrations/0004_account_cleanup.sql', 'apps/api/migrations/0005_merchant_address.sql', 'apps/api/migrations/0006_merchant_billing.sql', 'apps/api/migrations/0007_listing_details.sql', 'apps/api/migrations/0008_report_moderation.sql', 'apps/api/migrations/0009_integrity_fixes.sql', 'apps/api/migrations/0010_improvements.sql', 'apps/api/migrations/0011_second_pass.sql', 'apps/api/migrations/0012_marketplace_features.sql', 'apps/api/migrations/0013_ratings_and_dietary.sql', 'apps/api/migrations/0014_ux_and_discovery.sql', 'apps/api/migrations/0015_batch_photos_and_caps.sql', 'apps/api/migrations/0016_account_profiles.sql', 'apps/api/migrations/0017_firebase_sessions.sql', 'apps/api/migrations/0018_system_auto_review.sql', 'apps/api/migrations/0019_web_billing_checkout.sql', 'apps/api/migrations/0020_upi_autopay_subscriptions.sql', 'apps/api/seed.sql')
   const env = { DB, ALLOW_TEST_RESERVATIONS: '1', PICKUP_SECRET: pickupSecret, MERCHANT_KEY: merchantKey, MERCHANT_SHOP_ID: shopId }
   async function request(path, { method = 'GET', token, key, payload, overrides } = {}) {
     const response = await app.request(path, {
@@ -2501,4 +2501,136 @@ test('web billing portal binds checkout to verified profile+shop, verifies HMAC+
   }, env)).json()
   const daysLeft2 = (aliceBilling2.activeUntil - Date.now()) / 86_400_000
   assert.ok(daysLeft2 > 394.9 && daysLeft2 < 395.1, `expected stacked ~395 days, got ${daysLeft2}`)
+})
+
+test('razorpay UPI Autopay subscriptions verify mandate, charge renewals cleanly, and default to hold before KYC', async t => {
+  const { DB, request } = await fixture(t)
+  const { createHmac } = await import('node:crypto')
+  const firebaseApiKey = 'test-firebase-key'
+  const rzpKeyId = 'rzp_test_autopay'
+  const rzpSecret = 'secret-autopay-key'
+  const rzpWebhookSecret = 'secret-autopay-webhook'
+  const baseEnv = {
+    DB, ALLOW_TEST_RESERVATIONS: '1', PICKUP_SECRET: pickupSecret,
+    FIREBASE_WEB_API_KEY: firebaseApiKey, BETTER_AUTH_URL: 'https://lastcart.example.test',
+  }
+  const liveEnv = {
+    ...baseEnv,
+    RAZORPAY_KEY_ID: rzpKeyId,
+    RAZORPAY_KEY_SECRET: rzpSecret,
+    RAZORPAY_WEBHOOK_SECRET: rzpWebhookSecret,
+    RAZORPAY_PLAN_MONTHLY: 'plan_monthly_1999',
+  }
+
+  /** @type {Record<string, any>} */
+  const subs = {}
+  /** @type {Record<string, any>} */
+  const payments = {}
+
+  t.mock.method(globalThis, 'fetch', async (url, init = {}) => {
+    const u = String(url)
+    if (u.includes('identitytoolkit.googleapis.com')) {
+      const payload = JSON.parse(String(init.body || '{}'))
+      if (u.includes(':signUp')) return Response.json({ localId: `uid-${payload.email}`, email: payload.email, idToken: `id-${payload.email}` })
+      if (u.includes(':signInWithPassword')) return Response.json({ localId: `uid-${payload.email}`, email: payload.email, idToken: `id-${payload.email}` })
+      if (u.includes(':lookup')) {
+        const email = String(payload.idToken || '').replace(/^id-/, '')
+        return Response.json({ users: [{ localId: `uid-${email}`, email, emailVerified: true, displayName: email.split('@')[0] }] })
+      }
+      return Response.json({})
+    }
+    if (u === 'https://api.razorpay.com/v1/subscriptions') {
+      const reqBody = JSON.parse(String(init.body || '{}'))
+      const sid = 'sub_autopay_1'
+      subs[sid] = { id: sid, plan_id: reqBody.plan_id, status: 'active', notes: reqBody.notes }
+      return Response.json(subs[sid], { status: 200 })
+    }
+    if (u.startsWith('https://api.razorpay.com/v1/subscriptions/')) {
+      const sid = decodeURIComponent(u.split('/').pop() || '')
+      return subs[sid] ? Response.json(subs[sid], { status: 200 }) : Response.json({}, { status: 404 })
+    }
+    if (u.startsWith('https://api.razorpay.com/v1/payments/')) {
+      const pid = decodeURIComponent(u.split('/').pop() || '')
+      return payments[pid] ? Response.json(payments[pid], { status: 200 }) : Response.json({}, { status: 404 })
+    }
+    if (u.includes('postalpincode') || u.includes('photon') || u.includes('nominatim')) return Response.json([])
+    throw new Error(`unexpected fetch: ${u}`)
+  })
+
+  await request('/v1/auth/firebase/sign-up', {
+    method: 'POST', overrides: baseEnv, payload: { email: 'auto@example.test', password: 'Password123!', name: 'Auto', role: 'shopkeeper' },
+  })
+  const si = await app.request('https://lastcart.example.test/v1/auth/firebase/sign-in', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'auto@example.test', password: 'Password123!' }),
+  }, baseEnv)
+  const tok = si.headers.get('set-auth-token')
+  const shopRes = await request('/v1/customer/merchant-application', {
+    method: 'POST', token: tok, overrides: baseEnv,
+    payload: { name: 'Autopay Store', phone: '9820188899', shopNumber: '5', street: 'MG Rd', area: 'Naupada', city: 'Thane', state: 'Maharashtra', district: 'Thane', pin: '400601', termsVersion: TERMS_VERSION },
+  })
+  const autoShopId = shopRes.body.shopId
+
+  // Before Razorpay KYC keys are set, checkoutAvailable & autopayAvailable stay false
+  const beforeHold = await (await app.request('https://lastcart.example.test/v1/merchant/billing', {
+    headers: { Authorization: `Bearer ${tok}`, 'X-LastCart-Shop': autoShopId },
+  }, baseEnv)).json()
+  assert.equal(beforeHold.checkoutAvailable, false)
+  assert.equal(beforeHold.autopayAvailable, false)
+
+  // Once keys + plan IDs are active, monthly checkout opens a Razorpay UPI Autopay subscription
+  const startSub = await (await app.request('https://lastcart.example.test/v1/merchant/billing/checkout-session', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${tok}`, 'X-LastCart-Shop': autoShopId, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ plan: 'monthly' }),
+  }, liveEnv)).json()
+  assert.equal(startSub.autopay, true)
+  assert.equal(startSub.gatewaySubscriptionId, 'sub_autopay_1')
+  const sessionTok = new URL(startSub.portalUrl).searchParams.get('session')
+
+  const portalHtml = await (await app.request(`https://lastcart.example.test/billing/portal?session=${encodeURIComponent(sessionTok)}`, {}, liveEnv)).text()
+  assert.match(portalHtml, /UPI AUTOPAY/)
+
+  const p1 = 'pay_sub_cycle_1'
+  payments[p1] = { id: p1, amount: 199900, currency: 'INR', status: 'captured', notes: subs.sub_autopay_1.notes }
+  const subSig = createHmac('sha256', rzpSecret).update(`${p1}|sub_autopay_1`).digest('hex')
+  const verifySub = await app.request('https://lastcart.example.test/billing/verify', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ sessionToken: sessionTok, razorpay_subscription_id: 'sub_autopay_1', razorpay_payment_id: p1, razorpay_signature: subSig }),
+  }, liveEnv)
+  assert.equal(verifySub.status, 200)
+
+  // Next month Autopay renewal charge webhook adds another +30 days
+  const renewPayload = JSON.stringify({
+    event: 'subscription.charged',
+    payload: {
+      subscription: { entity: { id: 'sub_autopay_1', status: 'active', current_start: 1700000000, current_end: 1702592000, notes: subs.sub_autopay_1.notes } },
+      payment: { entity: { id: 'pay_sub_cycle_2', amount: 199900, currency: 'INR', status: 'captured' } },
+    },
+  })
+  const whSig = createHmac('sha256', rzpWebhookSecret).update(renewPayload).digest('hex')
+  assert.equal((await app.request('https://lastcart.example.test/v1/webhooks/razorpay', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Razorpay-Signature': whSig }, body: renewPayload,
+  }, liveEnv)).status, 200)
+
+  const afterRenew = await (await app.request('https://lastcart.example.test/v1/merchant/billing', {
+    headers: { Authorization: `Bearer ${tok}`, 'X-LastCart-Shop': autoShopId },
+  }, liveEnv)).json()
+  assert.equal(afterRenew.autopay?.status, 'active')
+  const totalDays = (afterRenew.activeUntil - Date.now()) / 86_400_000
+  assert.ok(totalDays > 59.9 && totalDays < 60.1, `expected ~60 days across 2 charges, got ${totalDays}`)
+
+  // Cancellation webhook marks mandate cancelled while preserving already-paid validity
+  const cancelPayload = JSON.stringify({
+    event: 'subscription.cancelled',
+    payload: { subscription: { entity: { id: 'sub_autopay_1', status: 'cancelled' } } },
+  })
+  const cancelSig = createHmac('sha256', rzpWebhookSecret).update(cancelPayload).digest('hex')
+  assert.equal((await app.request('https://lastcart.example.test/v1/webhooks/razorpay', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Razorpay-Signature': cancelSig }, body: cancelPayload,
+  }, liveEnv)).status, 200)
+  const afterCancel = await (await app.request('https://lastcart.example.test/v1/merchant/billing', {
+    headers: { Authorization: `Bearer ${tok}`, 'X-LastCart-Shop': autoShopId },
+  }, liveEnv)).json()
+  assert.equal(afterCancel.pro, true)
+  assert.equal(afterCancel.autopay, null)
 })

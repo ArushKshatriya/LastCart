@@ -26,6 +26,12 @@ export function razorpayConfigured(env) {
   return Boolean(env?.RAZORPAY_KEY_ID && env?.RAZORPAY_KEY_SECRET)
 }
 
+export function razorpayAutopayPlanId(env, plan) {
+  if (plan === 'monthly') return env?.RAZORPAY_PLAN_MONTHLY?.trim() || null
+  if (plan === 'yearly') return env?.RAZORPAY_PLAN_YEARLY?.trim() || null
+  return null
+}
+
 export function sanitizeReturnUrl(raw, fallbackOrigin = 'https://lastcart.arush-kshatriya.workers.dev') {
   if (!raw || typeof raw !== 'string') return 'lastcart://shopkeeper?billing=paid'
   const trimmed = raw.trim()
@@ -41,16 +47,24 @@ export function sanitizeReturnUrl(raw, fallbackOrigin = 'https://lastcart.arush-
 }
 
 export async function billingOverview(db, shopId, now = Date.now(), env = undefined) {
-  const info = await db.prepare(`
-    SELECT
-      (SELECT count(*) FROM merchant_listing_usage WHERE kind='free' AND owner_id=coalesce(
-        (SELECT owner_id FROM merchant_billing_owners WHERE shop_id=?1),
-        (SELECT user_id FROM merchant_applications WHERE shop_id=?1 ORDER BY created_at,id LIMIT 1),
-        ?1)) AS freeUsed,
-      (SELECT max(expires_at) FROM merchant_entitlements WHERE shop_id=?1 AND expires_at>?2) AS activeUntil,
-      (SELECT count(*) FROM merchant_entitlements WHERE shop_id=?1 AND plan='item'
-        AND reference NOT IN (SELECT entitlement_ref FROM merchant_listing_usage WHERE entitlement_ref IS NOT NULL)) AS credits
-  `).bind(shopId, now).first()
+  const [info, autopay] = await Promise.all([
+    db.prepare(`
+      SELECT
+        (SELECT count(*) FROM merchant_listing_usage WHERE kind='free' AND owner_id=coalesce(
+          (SELECT owner_id FROM merchant_billing_owners WHERE shop_id=?1),
+          (SELECT user_id FROM merchant_applications WHERE shop_id=?1 ORDER BY created_at,id LIMIT 1),
+          ?1)) AS freeUsed,
+        (SELECT max(expires_at) FROM merchant_entitlements WHERE shop_id=?1 AND expires_at>?2) AS activeUntil,
+        (SELECT count(*) FROM merchant_entitlements WHERE shop_id=?1 AND plan='item'
+          AND reference NOT IN (SELECT entitlement_ref FROM merchant_listing_usage WHERE entitlement_ref IS NOT NULL)) AS credits
+    `).bind(shopId, now).first(),
+    db.prepare(`
+      SELECT id, plan, status, current_end AS currentEnd
+      FROM merchant_subscriptions
+      WHERE shop_id=?1 AND status IN ('authenticated','active','pending','halted')
+      ORDER BY updated_at DESC LIMIT 1
+    `).bind(shopId).first().catch(() => null),
+  ])
   return {
     plans: listingPlans,
     freeRemaining: Math.max(0, 3 - info.freeUsed),
@@ -58,6 +72,8 @@ export async function billingOverview(db, shopId, now = Date.now(), env = undefi
     credits: info.credits,
     pro: info.activeUntil != null,
     checkoutAvailable: razorpayConfigured(env),
+    autopayAvailable: Boolean(razorpayConfigured(env) && (razorpayAutopayPlanId(env, 'monthly') || razorpayAutopayPlanId(env, 'yearly'))),
+    autopay: autopay ?? null,
     webPortalSupported: true,
   }
 }
@@ -119,45 +135,77 @@ export async function createCheckoutSession(db, env, {
 
   let gateway = 'none'
   let gatewayOrderId = null
+  let gatewaySubscriptionId = null
 
   if (razorpayConfigured(env)) {
     const apiBase = (env.RAZORPAY_API_BASE || 'https://api.razorpay.com').replace(/\/$/, '')
-    const orderRes = await fetch(`${apiBase}/v1/orders`, {
-      method: 'POST',
-      headers: {
-        Authorization: basicAuthHeader(env.RAZORPAY_KEY_ID, env.RAZORPAY_KEY_SECRET),
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        amount: amountPaise,
-        currency: 'INR',
-        receipt: `lc_${checkoutId.replace(/-/g, '').slice(0, 32)}`,
-        notes: {
-          checkoutSessionId: checkoutId,
-          shopId: profile.shopId,
-          ownerUserId: profile.ownerUserId,
-          plan,
-          durationDays: String(durationDays ?? 0),
+    const autopayPlanId = razorpayAutopayPlanId(env, plan)
+    if (autopayPlanId && (plan === 'monthly' || plan === 'yearly')) {
+      const subRes = await fetch(`${apiBase}/v1/subscriptions`, {
+        method: 'POST',
+        headers: {
+          Authorization: basicAuthHeader(env.RAZORPAY_KEY_ID, env.RAZORPAY_KEY_SECRET),
+          'Content-Type': 'application/json',
         },
-      }),
-      signal: AbortSignal.timeout(8000),
-    }).catch(() => null)
-    const orderData = orderRes ? await orderRes.json().catch(() => null) : null
-    if (!orderRes?.ok || !orderData?.id || orderData.amount !== amountPaise || orderData.currency !== 'INR') {
-      return { error: 'payment_gateway_unavailable', status: 502 }
+        body: JSON.stringify({
+          plan_id: autopayPlanId,
+          total_count: plan === 'yearly' ? 10 : 120,
+          quantity: 1,
+          customer_notify: 1,
+          notes: {
+            checkoutSessionId: checkoutId,
+            shopId: profile.shopId,
+            ownerUserId: profile.ownerUserId,
+            plan,
+            durationDays: String(durationDays ?? 0),
+          },
+        }),
+        signal: AbortSignal.timeout(8000),
+      }).catch(() => null)
+      const subData = subRes ? await subRes.json().catch(() => null) : null
+      if (!subRes?.ok || !subData?.id) {
+        return { error: 'payment_gateway_unavailable', status: 502 }
+      }
+      gateway = 'razorpay'
+      gatewaySubscriptionId = String(subData.id)
+    } else {
+      const orderRes = await fetch(`${apiBase}/v1/orders`, {
+        method: 'POST',
+        headers: {
+          Authorization: basicAuthHeader(env.RAZORPAY_KEY_ID, env.RAZORPAY_KEY_SECRET),
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          amount: amountPaise,
+          currency: 'INR',
+          receipt: `lc_${checkoutId.replace(/-/g, '').slice(0, 32)}`,
+          notes: {
+            checkoutSessionId: checkoutId,
+            shopId: profile.shopId,
+            ownerUserId: profile.ownerUserId,
+            plan,
+            durationDays: String(durationDays ?? 0),
+          },
+        }),
+        signal: AbortSignal.timeout(8000),
+      }).catch(() => null)
+      const orderData = orderRes ? await orderRes.json().catch(() => null) : null
+      if (!orderRes?.ok || !orderData?.id || orderData.amount !== amountPaise || orderData.currency !== 'INR') {
+        return { error: 'payment_gateway_unavailable', status: 502 }
+      }
+      gateway = 'razorpay'
+      gatewayOrderId = String(orderData.id)
     }
-    gateway = 'razorpay'
-    gatewayOrderId = String(orderData.id)
   }
 
   await db.prepare(`
     INSERT INTO merchant_checkout_sessions(
       id, token_hash, shop_id, owner_user_id, owner_email, plan, amount_paise, duration_days,
-      status, gateway, gateway_order_id, return_url, created_at, expires_at
-    ) VALUES(?,?,?,?,?,?,?,?,'pending',?,?,?,?,?)
+      status, gateway, gateway_order_id, gateway_subscription_id, return_url, created_at, expires_at
+    ) VALUES(?,?,?,?,?,?,?,?,'pending',?,?,?,?,?,?)
   `).bind(
     checkoutId, tokenHash, profile.shopId, profile.ownerUserId, profile.ownerEmail,
-    plan, amountPaise, durationDays, gateway, gatewayOrderId, cleanReturnUrl, now, expiresAt,
+    plan, amountPaise, durationDays, gateway, gatewayOrderId, gatewaySubscriptionId, cleanReturnUrl, now, expiresAt,
   ).run()
 
   return {
@@ -173,6 +221,8 @@ export async function createCheckoutSession(db, env, {
     durationDays,
     gateway,
     gatewayOrderId,
+    gatewaySubscriptionId,
+    autopay: Boolean(gatewaySubscriptionId),
     gatewayConfigured: gateway === 'razorpay',
   }
 }
@@ -183,7 +233,8 @@ export async function getCheckoutPortalSession(db, token, now = Date.now()) {
   const row = await db.prepare(`
     SELECT c.id, c.shop_id AS shopId, c.owner_user_id AS ownerUserId, c.owner_email AS ownerEmail,
       c.plan, c.amount_paise AS amountPaise, c.duration_days AS durationDays,
-      c.status, c.gateway, c.gateway_order_id AS gatewayOrderId, c.gateway_payment_id AS gatewayPaymentId,
+      c.status, c.gateway, c.gateway_order_id AS gatewayOrderId, c.gateway_subscription_id AS gatewaySubscriptionId,
+      c.gateway_payment_id AS gatewayPaymentId,
       c.granted_expires_at AS grantedExpiresAt, c.return_url AS returnUrl,
       c.created_at AS createdAt, c.expires_at AS expiresAt, c.paid_at AS paidAt,
       s.name AS shopName, s.locality AS shopLocality
@@ -295,8 +346,20 @@ async function completeCheckoutGrant(db, session, paymentId, now = Date.now()) {
   }
 }
 
+async function upsertSubscriptionRecord(db, { id, shopId, ownerUserId, plan, status, currentStart = null, currentEnd = null, now = Date.now() }) {
+  await db.prepare(`
+    INSERT INTO merchant_subscriptions(id, shop_id, owner_user_id, plan, status, current_start, current_end, created_at, updated_at)
+    VALUES(?,?,?,?,?,?,?,?,?)
+    ON CONFLICT(id) DO UPDATE SET
+      status=excluded.status,
+      current_start=COALESCE(excluded.current_start, merchant_subscriptions.current_start),
+      current_end=COALESCE(excluded.current_end, merchant_subscriptions.current_end),
+      updated_at=excluded.updated_at
+  `).bind(id, shopId, ownerUserId, plan, status, currentStart, currentEnd, now, now).run()
+}
+
 export async function verifyRazorpayPayment(db, env, {
-  sessionTokenRaw, razorpayOrderId, razorpayPaymentId, razorpaySignature, now = Date.now(),
+  sessionTokenRaw, razorpayOrderId, razorpaySubscriptionId, razorpayPaymentId, razorpaySignature, now = Date.now(),
 }) {
   if (!razorpayConfigured(env)) return { error: 'payment_gateway_unavailable', status: 503 }
   const session = await getCheckoutPortalSession(db, sessionTokenRaw, now)
@@ -312,13 +375,25 @@ export async function verifyRazorpayPayment(db, env, {
       returnUrl: session.returnUrl,
     }
   }
-  if (!session.gatewayOrderId || session.gatewayOrderId !== razorpayOrderId) {
-    return { error: 'order_mismatch', status: 400 }
-  }
 
-  const expectedSig = await hmacSha256Hex(env.RAZORPAY_KEY_SECRET, `${razorpayOrderId}|${razorpayPaymentId}`)
-  if (!(await equalSecrets(expectedSig, String(razorpaySignature ?? '')))) {
-    return { error: 'invalid_payment_signature', status: 403 }
+  const isSubscription = Boolean(session.gatewaySubscriptionId)
+  if (isSubscription) {
+    if (!razorpaySubscriptionId || session.gatewaySubscriptionId !== razorpaySubscriptionId) {
+      return { error: 'subscription_mismatch', status: 400 }
+    }
+    const sigPayFirst = await hmacSha256Hex(env.RAZORPAY_KEY_SECRET, `${razorpayPaymentId}|${session.gatewaySubscriptionId}`)
+    const sigSubFirst = await hmacSha256Hex(env.RAZORPAY_KEY_SECRET, `${session.gatewaySubscriptionId}|${razorpayPaymentId}`)
+    const valid = (await equalSecrets(sigPayFirst, String(razorpaySignature ?? '')))
+      || (await equalSecrets(sigSubFirst, String(razorpaySignature ?? '')))
+    if (!valid) return { error: 'invalid_payment_signature', status: 403 }
+  } else {
+    if (!session.gatewayOrderId || session.gatewayOrderId !== razorpayOrderId) {
+      return { error: 'order_mismatch', status: 400 }
+    }
+    const expectedSig = await hmacSha256Hex(env.RAZORPAY_KEY_SECRET, `${razorpayOrderId}|${razorpayPaymentId}`)
+    if (!(await equalSecrets(expectedSig, String(razorpaySignature ?? '')))) {
+      return { error: 'invalid_payment_signature', status: 403 }
+    }
   }
 
   const apiBase = (env.RAZORPAY_API_BASE || 'https://api.razorpay.com').replace(/\/$/, '')
@@ -331,7 +406,7 @@ export async function verifyRazorpayPayment(db, env, {
   if (!paymentRes?.ok || !payment) {
     return { error: 'payment_verification_failed', status: 502 }
   }
-  if (payment.order_id !== session.gatewayOrderId || payment.currency !== 'INR' || payment.amount !== session.amountPaise) {
+  if ((!isSubscription && payment.order_id !== session.gatewayOrderId) || payment.currency !== 'INR' || payment.amount !== session.amountPaise) {
     return { error: 'payment_amount_mismatch', status: 422 }
   }
   if (payment.notes?.checkoutSessionId && payment.notes.checkoutSessionId !== session.id) {
@@ -339,6 +414,30 @@ export async function verifyRazorpayPayment(db, env, {
   }
   if (payment.notes?.shopId && payment.notes.shopId !== session.shopId) {
     return { error: 'payment_shop_mismatch', status: 422 }
+  }
+
+  if (isSubscription) {
+    const subRes = await fetch(`${apiBase}/v1/subscriptions/${encodeURIComponent(session.gatewaySubscriptionId)}`, {
+      headers: { Authorization: authHeader },
+      signal: AbortSignal.timeout(8000),
+    }).catch(() => null)
+    const subData = subRes ? await subRes.json().catch(() => null) : null
+    if (!subRes?.ok || !subData?.id || subData.id !== session.gatewaySubscriptionId) {
+      return { error: 'subscription_verification_failed', status: 502 }
+    }
+    if (subData.notes?.shopId && subData.notes.shopId !== session.shopId) {
+      return { error: 'payment_shop_mismatch', status: 422 }
+    }
+    await upsertSubscriptionRecord(db, {
+      id: String(subData.id),
+      shopId: session.shopId,
+      ownerUserId: session.ownerUserId,
+      plan: /** @type {'monthly' | 'yearly'} */ (session.plan),
+      status: String(subData.status || 'active'),
+      currentStart: subData.current_start ? Number(subData.current_start) * 1000 : now,
+      currentEnd: subData.current_end ? Number(subData.current_end) * 1000 : null,
+      now,
+    })
   }
 
   let capturedPayment = payment
@@ -376,11 +475,74 @@ export async function handleRazorpayWebhook(db, env, rawBody, signatureHeader, n
   let event
   try { event = JSON.parse(rawBody) } catch { return { error: 'invalid_webhook_payload', status: 400 } }
   const eventType = String(event?.event ?? '')
+  const subEntity = event?.payload?.subscription?.entity
+  const payment = event?.payload?.payment?.entity
+
+  if (eventType === 'subscription.halted' || eventType === 'subscription.cancelled' || eventType === 'subscription.paused') {
+    if (!subEntity?.id) return { status: 200, ignored: true }
+    const nextStatus = eventType.split('.')[1]
+    await db.prepare('UPDATE merchant_subscriptions SET status=?, updated_at=? WHERE id=?')
+      .bind(nextStatus, now, String(subEntity.id)).run()
+    return { status: 200, subscriptionId: String(subEntity.id), statusUpdated: nextStatus }
+  }
+
+  if (eventType === 'subscription.activated' || eventType === 'subscription.charged') {
+    if (!subEntity?.id) return { status: 200, ignored: true }
+    const subId = String(subEntity.id)
+    const subRow = await db.prepare('SELECT id, shop_id AS shopId, owner_user_id AS ownerUserId, plan FROM merchant_subscriptions WHERE id=?')
+      .bind(subId).first()
+    const checkoutRow = await db.prepare(`
+      SELECT id, shop_id AS shopId, owner_user_id AS ownerUserId, owner_email AS ownerEmail,
+        plan, amount_paise AS amountPaise, duration_days AS durationDays, status, gateway_payment_id AS gatewayPaymentId,
+        granted_expires_at AS grantedExpiresAt
+      FROM merchant_checkout_sessions WHERE gateway_subscription_id=?
+    `).bind(subId).first()
+    const shopId = subRow?.shopId || checkoutRow?.shopId || (typeof subEntity.notes?.shopId === 'string' ? subEntity.notes.shopId : null)
+    const ownerUserId = subRow?.ownerUserId || checkoutRow?.ownerUserId || (typeof subEntity.notes?.ownerUserId === 'string' ? subEntity.notes.ownerUserId : shopId)
+    const plan = subRow?.plan || checkoutRow?.plan || subEntity.notes?.plan
+    if (!shopId || (plan !== 'monthly' && plan !== 'yearly')) return { status: 200, ignored: true }
+
+    await upsertSubscriptionRecord(db, {
+      id: subId,
+      shopId,
+      ownerUserId,
+      plan,
+      status: String(subEntity.status || (eventType === 'subscription.activated' ? 'active' : 'active')),
+      currentStart: subEntity.current_start ? Number(subEntity.current_start) * 1000 : null,
+      currentEnd: subEntity.current_end ? Number(subEntity.current_end) * 1000 : null,
+      now,
+    })
+
+    if (!payment?.id) return { status: 200, subscriptionId: subId }
+    const expectedAmount = listingPlans[plan].pricePaise
+    if (payment.currency !== 'INR' || payment.amount !== expectedAmount || payment.status !== 'captured') {
+      return { error: 'payment_amount_mismatch', status: 422 }
+    }
+    const payId = String(payment.id)
+    if (checkoutRow && checkoutRow.status === 'pending') {
+      const granted = await completeCheckoutGrant(db, checkoutRow, payId, now)
+      return granted ? { status: 200, ...granted } : { error: 'checkout_grant_failed', status: 409 }
+    }
+    // Recurring monthly/yearly Autopay renewal charge (subsequent cycles)
+    const renewalGrant = await grantPlan(db, shopId, plan, `rzp_${payId}`, now)
+    if (renewalGrant) {
+      await db.prepare('INSERT INTO audit_logs(shop_id,entity_id,event,detail,created_at) VALUES(?,?,?,?,?)')
+        .bind(shopId, subId, 'billing_autopay_charged', `${plan}:${ownerUserId}:${payId}:${listingPlans[plan].days}`, now).run()
+    }
+    return {
+      status: 200,
+      alreadyPaid: !renewalGrant,
+      shopId,
+      ownerUserId,
+      plan,
+      expiresAt: renewalGrant?.expiresAt ?? null,
+    }
+  }
+
   if (eventType !== 'payment.captured' && eventType !== 'order.paid') {
     return { status: 200, ignored: true }
   }
 
-  const payment = event?.payload?.payment?.entity
   if (!payment?.id || !payment?.order_id) return { status: 200, ignored: true }
 
   const session = await db.prepare(`

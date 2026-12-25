@@ -97,6 +97,8 @@ const autoReview = await DB.prepare("SELECT 1 FROM audit_logs WHERE event='syste
 if (!autoReview) await DB.setup(file('../migrations/0018_system_auto_review.sql')).catch(() => {})
 const webCheckout = await DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='merchant_checkout_sessions'").first()
 if (!webCheckout) await DB.setup(file('../migrations/0019_web_billing_checkout.sql'))
+const upiAutopay = await DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='merchant_subscriptions'").first()
+if (!upiAutopay) await DB.setup(file('../migrations/0020_upi_autopay_subscriptions.sql'))
 if (!existing) await DB.setup(file('../seed.sql'))
 await DB.prepare("UPDATE shops SET verified=1 WHERE verified=0 AND id IN (SELECT shop_id FROM merchant_applications WHERE status='approved')").run()
 

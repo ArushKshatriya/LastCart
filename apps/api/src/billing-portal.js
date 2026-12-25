@@ -89,10 +89,12 @@ a.btn{display:block;text-align:center;margin-top:.5rem;padding:.9rem 1.25rem;bor
 </div></html>`
   }
 
-  const ready = Boolean(razorpayKeyId && session.gateway === 'razorpay' && session.gatewayOrderId)
+  const ready = Boolean(razorpayKeyId && session.gateway === 'razorpay' && (session.gatewayOrderId || session.gatewaySubscriptionId))
+  const isAutopay = Boolean(session.gatewaySubscriptionId)
   const clientConfig = JSON.stringify({
     keyId: razorpayKeyId,
-    orderId: session.gatewayOrderId,
+    orderId: session.gatewayOrderId || '',
+    subscriptionId: session.gatewaySubscriptionId || '',
     amountPaise: session.amountPaise,
     shopName: session.shopName,
     ownerEmail: session.ownerEmail || '',
@@ -118,7 +120,7 @@ a.sec{display:block;text-align:center;padding:.85rem 1.25rem;border-radius:12px;
 </style>
 <img src="${logoUrl}" width="52" height="52" alt="LastCart" style="margin-bottom:1rem">
 <div class="card">
-  <span class="pill">VERIFIED WEB BILLING PORTAL</span>
+  <span class="pill">${isAutopay ? 'UPI AUTOPAY · WEB BILLING PORTAL' : 'VERIFIED WEB BILLING PORTAL'}</span>
   <h1>${esc(planTitle[session.plan] || session.plan)}</h1>
   <div class="box">
     <div class="row"><span class="k">Account profile</span><span class="v">${profileDisplay}</span></div>
@@ -128,9 +130,9 @@ a.sec{display:block;text-align:center;padding:.85rem 1.25rem;border-radius:12px;
     <div class="row"><span class="k">Grants</span><span class="v">${esc(validityText)}</span></div>
   </div>
   ${ready
-    ? `<button id="payBtn" type="button">Pay ${priceDisplay} securely with Razorpay</button>
+    ? `<button id="payBtn" type="button">${isAutopay ? `Set up ${priceDisplay} UPI Autopay / Pay` : `Pay ${priceDisplay} securely with Razorpay`}</button>
        <p id="status" class="note" role="status" aria-live="polite">Your subscription activates on this exact profile and shop immediately after Razorpay payment verification.</p>`
-    : `<p class="err">Online Razorpay checkout is awaiting live merchant key configuration (RAZORPAY_KEY_ID &amp; RAZORPAY_KEY_SECRET) on LastCart servers. No charge was made.</p>`}
+    : `<p class="err">Razorpay UPI Autopay is currently on hold pending merchant KYC &amp; API key activation. No charge was made.</p>`}
   <a id="returnBtn" class="sec" href="${returnHref}">Return to LastCart App</a>
 </div>
 ${ready ? `<script src="https://checkout.razorpay.com/v1/checkout.js"></script>
@@ -148,11 +150,11 @@ function launchCheckout() {
   payBtn.disabled = true;
   const rzp = new window.Razorpay({
     key: cfg.keyId,
-    amount: cfg.amountPaise,
-    currency: 'INR',
+    ...(cfg.subscriptionId
+      ? { subscription_id: cfg.subscriptionId }
+      : { order_id: cfg.orderId, amount: cfg.amountPaise, currency: 'INR' }),
     name: 'LastCart',
     description: cfg.planLabel + ' — ' + cfg.shopName,
-    order_id: cfg.orderId,
     prefill: { email: cfg.ownerEmail },
     readonly: { email: true },
     theme: { color: '#c8e337' },
@@ -168,7 +170,8 @@ function launchCheckout() {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             sessionToken: cfg.sessionToken,
-            razorpay_order_id: response.razorpay_order_id,
+            ...(response.razorpay_order_id ? { razorpay_order_id: response.razorpay_order_id } : {}),
+            ...(response.razorpay_subscription_id ? { razorpay_subscription_id: response.razorpay_subscription_id } : {}),
             razorpay_payment_id: response.razorpay_payment_id,
             razorpay_signature: response.razorpay_signature,
           }),

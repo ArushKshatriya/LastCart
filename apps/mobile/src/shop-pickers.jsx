@@ -525,12 +525,21 @@ export function BillingSection({ billing, money, lang, onStartCheckout = undefin
             {data.pro ? t('proPlanSummary') : t('billingFreeRemaining', { freeRemaining: data.freeRemaining, credits: data.credits })}
           </Label>
           {activeUntilText ? <Label size={12} tone={color.muted}>{t('billingActiveUntil', { date: activeUntilText })}</Label> : null}
+          {data.autopay?.status ? (
+            <Label size={12} tone={color.purple}>
+              {t('billingAutopayStatus', { status: data.autopay.status.toUpperCase() })}
+            </Label>
+          ) : null}
         </>}
       </View>
 
       <Label size={11} bold tone={color.muted}>{t('billingPacksTitle')}</Label>
       {packs.map((pack, idx) => {
         const usePurple = pack.id === 'yearly' && !pack.active
+        const canCheckout = Boolean(data?.checkoutAvailable && pack.id !== 'free' && onStartCheckout)
+        const buttonLabel = checkoutPlan === pack.id
+          ? t('openingWebPortal')
+          : (pack.id !== 'item' && data?.autopayAvailable ? t('setupAutopayWebBtn') : t('payOnWebBtn'))
         return (
         <Animated.View key={pack.id}
           entering={reduced ? undefined : FadeInUp.delay(idx * 45).duration(220)}
@@ -545,15 +554,21 @@ export function BillingSection({ billing, money, lang, onStartCheckout = undefin
           </View>
           <Label display size={26} tone={usePurple ? color.purple : color.acid}>{pack.price}</Label>
           <Label size={12} tone={color.muted}>{pack.desc}</Label>
-          {pack.id !== 'free' && onStartCheckout ? (
-            <View style={{ paddingTop: 4 }}>
-              <Button primary={pack.id === 'monthly'} accent={usePurple ? 'purple' : 'lime'}
-                disabled={Boolean(checkoutPlan)}
-                onPress={() => onStartCheckout(pack.id)}>
-                {checkoutPlan === pack.id ? t('openingWebPortal') : t('payOnWebBtn')}
-              </Button>
-            </View>
-          ) : null}
+          {pack.id !== 'free' && (
+            canCheckout ? (
+              <View style={{ paddingTop: 4 }}>
+                <Button primary={pack.id === 'monthly'} accent={usePurple ? 'purple' : 'lime'}
+                  disabled={Boolean(checkoutPlan)}
+                  onPress={() => onStartCheckout(pack.id)}>
+                  {buttonLabel}
+                </Button>
+              </View>
+            ) : (
+              <View style={[styles.badge, { backgroundColor: color.purpleSurface, alignSelf: 'flex-start', marginTop: 4 }]}>
+                <Label size={10} bold tone={color.purple}>{t('billingAutopayPausedBadge')}</Label>
+              </View>
+            )
+          )}
         </Animated.View>
         )
       })}
