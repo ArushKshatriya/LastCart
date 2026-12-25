@@ -27,6 +27,12 @@
         {
           "locationWhenInUsePermission": "Allow LastCart to find your nearest pickup area."
         }
+      ],
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Allow LastCart to record voice descriptions for quick listing."
+        }
       ]
     ],
     "android": {

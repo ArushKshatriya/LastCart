@@ -11,7 +11,8 @@ import {
 } from './firebase-auth.js'
 import { verifyApplicationChallenge } from './challenge.js'
 import { resetPage, verifiedPage } from './account-page.js'
-import { enqueueExpiryReminders, pushToken, sendPendingDropAlerts, sendPendingPush } from './push.js'
+import { enqueueCravingAlerts, enqueueExpiryReminders, sendPendingDropAlerts, sendPendingPromoAlerts, sendPendingPush, pushToken, triggerHappyHourDrops } from './push.js'
+import { parseVoiceWithWorkersAi } from './voice-parse.js'
 import { picturePath, readImage, uploadImage, validImageKey } from './images.js'
 import { clientAddress, discoveryResponse, limit } from './platform.js'
 import { Hono } from 'hono'
@@ -72,7 +73,14 @@ const db = c => c.env.DB
 
 const smallBody = bodyLimit({ maxSize: 8192, onError: c => fail(c, 413, 'request_too_large') })
 const webhookBody = bodyLimit({ maxSize: 65536, onError: c => fail(c, 413, 'request_too_large') })
-app.use('*', async (c, next) => (c.req.path === '/v1/webhooks/razorpay' ? webhookBody(c, next) : smallBody(c, next)))
+const mediaBody = bodyLimit({ maxSize: 4_194_304, onError: c => fail(c, 413, 'request_too_large') })
+app.use('*', async (c, next) => (
+  c.req.path === '/v1/webhooks/razorpay'
+    ? webhookBody(c, next)
+    : c.req.path === '/v1/merchant/voice-parse'
+      ? mediaBody(c, next)
+      : smallBody(c, next)
+))
 app.use('*', async (c, next) => {
   c.header('Cache-Control', 'no-store')
   c.header('X-Content-Type-Options', 'nosniff')
@@ -209,6 +217,27 @@ app.get('/v1/capabilities', c => {
 app.get('/terms', c => {
   c.header('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'")
   return c.html(termsPage)
+})
+app.get('/deal/:id', async c => {
+  const batchId = id.safeParse(c.req.param('id'))
+  if (!batchId.success) return fail(c, 404, 'deal_not_found')
+  const row = await db(c).prepare(`
+    SELECT b.id, p.name, p.category, b.price_paise AS pricePaise, b.original_paise AS originalPaise,
+      b.stock, s.name AS shopName, s.locality
+    FROM batches b JOIN products p ON p.id=b.product_id JOIN shops s ON s.id=b.shop_id
+    WHERE b.id=? AND s.verified=1 AND b.suspended=0 AND b.moderation_status='approved'
+  `).bind(batchId.data).first()
+  const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+  const inr = p => '₹' + (Number(p || 0) / 100).toFixed(p % 100 ? 2 : 0)
+  c.header('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'")
+  if (!row) {
+    return c.html('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Deal Ended — LastCart</title><style>body{background:#090b08;color:#f2f1e8;font:16px system-ui;max-width:30rem;margin:3rem auto;padding:1.25rem}a{display:inline-block;margin-top:1rem;padding:.85rem 1.25rem;border-radius:12px;background:#c8e337;color:#080908;font-weight:800;text-decoration:none}</style><h1>Deal no longer available</h1><p>Open LastCart to browse fresh nearby offers.</p><a href="lastcart://">Open LastCart</a>', 404)
+  }
+  const disc = row.originalPaise > 0 ? Math.floor(100 * (row.originalPaise - row.pricePaise) / row.originalPaise) : 0
+  return c.html(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${esc(row.name)} — LastCart</title>
+<style>body{background:#090b08;color:#f2f1e8;font:16px system-ui;max-width:32rem;margin:2.5rem auto;padding:1.25rem}.card{background:#141711;border-radius:18px;padding:1.25rem;display:grid;gap:.8rem}.tag{display:inline-block;width:fit-content;padding:.3rem .65rem;border-radius:999px;background:#c8e337;color:#080908;font-size:.78rem;font-weight:800}h1{margin:0;font-size:1.6rem}p{margin:0;color:#aaae9f}.price{font-size:2rem;font-weight:800;color:#c8e337}a{display:block;text-align:center;margin-top:.5rem;padding:.95rem;border-radius:12px;background:#c8e337;color:#080908;font-weight:800;text-decoration:none}</style>
+<div class="card"><span class="tag">${disc}% OFF · ${row.stock} LEFT</span><h1>${esc(row.name)}</h1><p>${esc(row.shopName)} · ${esc(row.locality)}</p><div class="price">${esc(inr(row.pricePaise))} <span style="font-size:1rem;color:#aaae9f;text-decoration:line-through">${esc(inr(row.originalPaise))}</span></div><a href="lastcart://deal/${esc(row.id)}">Open in LastCart App</a></div>`)
 })
 app.get('/billing/portal', async c => {
   const token = c.req.query('session')
@@ -506,6 +535,55 @@ app.delete('/v1/customer/follows/:shopId', async c => {
   if (!shopId.success) return fail(c, 404, 'shop_not_found')
   await db(c).prepare('DELETE FROM shop_follows WHERE user_id=? AND shop_id=?').bind(c.get('user'), shopId.data).run()
   return c.json({ following: false, shopId: shopId.data })
+})
+app.get('/v1/customer/cravings', async c => {
+  const { results } = await db(c).prepare(`
+    SELECT id, keyword, locality, radius_km AS radiusKm, min_discount AS minDiscount, latitude, longitude, created_at AS createdAt
+    FROM craving_alerts
+    WHERE user_id=?
+    ORDER BY created_at DESC
+    LIMIT 20
+  `).bind(c.get('user')).all()
+  return c.json({ items: results })
+})
+app.post('/v1/customer/cravings', async c => {
+  const input = await json(c, z.object({
+    keyword: z.string().trim().min(2).max(50),
+    locality: z.string().trim().min(1).max(80).default('Thane West'),
+    radiusKm: z.number().min(1).max(25).default(5),
+    minDiscount: z.number().int().min(15).max(90).default(40),
+    latitude: z.number().min(-90).max(90).optional(),
+    longitude: z.number().min(-180).max(180).optional(),
+  }))
+  if (!input.success) return fail(c, 400, 'invalid_craving_alert')
+  const countRow = await db(c).prepare('SELECT count(*) AS count FROM craving_alerts WHERE user_id=?').bind(c.get('user')).first()
+  const keywordNorm = input.data.keyword.toLowerCase().replace(/\s+/g, ' ').trim()
+  const existing = await db(c).prepare('SELECT id FROM craving_alerts WHERE user_id=? AND keyword_norm=?').bind(c.get('user'), keywordNorm).first()
+  if (!existing && (countRow?.count ?? 0) >= 15) return fail(c, 403, 'craving_limit_reached')
+  const alertId = existing?.id || crypto.randomUUID()
+  const now = Date.now()
+  await db(c).prepare(`
+    INSERT INTO craving_alerts(id, user_id, keyword, keyword_norm, latitude, longitude, locality, radius_km, min_discount, created_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?)
+    ON CONFLICT(user_id, keyword_norm) DO UPDATE SET
+      keyword=excluded.keyword, latitude=excluded.latitude, longitude=excluded.longitude,
+      locality=excluded.locality, radius_km=excluded.radius_km, min_discount=excluded.min_discount
+  `).bind(
+    alertId, c.get('user'), input.data.keyword, keywordNorm,
+    input.data.latitude ?? null, input.data.longitude ?? null,
+    input.data.locality, input.data.radiusKm, input.data.minDiscount, now,
+  ).run()
+  return c.json({
+    id: alertId, keyword: input.data.keyword, locality: input.data.locality,
+    radiusKm: input.data.radiusKm, minDiscount: input.data.minDiscount, createdAt: now,
+  }, existing ? 200 : 201)
+})
+app.delete('/v1/customer/cravings/:id', async c => {
+  const alertId = id.safeParse(c.req.param('id'))
+  if (!alertId.success) return fail(c, 404, 'craving_not_found')
+  const deleted = await db(c).prepare('DELETE FROM craving_alerts WHERE id=? AND user_id=? RETURNING id')
+    .bind(alertId.data, c.get('user')).first()
+  return deleted ? c.json({ deleted: true, id: deleted.id }) : fail(c, 404, 'craving_not_found')
 })
 app.get('/v1/customer/notifications', async c => {
   const { results } = await db(c).prepare(`
@@ -1057,7 +1135,9 @@ app.get('/v1/merchant/batches', async c => {
     SELECT b.id, p.name, p.brand, p.category, p.art, b.image_key AS imageKey, b.stock, b.price_paise AS pricePaise, b.original_paise AS originalPaise,
       b.date_type AS dateType, b.date_at AS dateAt, b.pickup_from AS pickupFrom, b.pickup_until AS pickupUntil,
       b.suspended, b.moderation_status AS moderationStatus, b.description, b.notes,
-      b.show_contact AS showContact, b.listing_kind AS listingKind, b.dietary_tags AS dietaryTags
+      b.show_contact AS showContact, b.listing_kind AS listingKind, b.dietary_tags AS dietaryTags,
+      b.happy_hour_enabled AS happyHourEnabled, b.happy_hour_extra_pct AS happyHourExtraPct,
+      b.happy_hour_original_paise AS happyHourOriginalPaise, b.happy_hour_triggered_at AS happyHourTriggeredAt
     FROM batches b JOIN products p ON p.id=b.product_id
     WHERE b.shop_id=?${extra}
     ORDER BY CASE WHEN b.suspended=0 AND b.pickup_until>? AND b.moderation_status<>'rejected' THEN 0 ELSE 1 END, b.pickup_until DESC
@@ -1102,7 +1182,12 @@ app.post('/v1/merchant/batches', async c => {
   }
   try {
     const created = await createBatch(db(c), shop, validated.data)
-    try { c.executionCtx?.waitUntil(sendPendingDropAlerts(c.env)) } catch {}
+    try {
+      c.executionCtx?.waitUntil((async () => {
+        await enqueueCravingAlerts(db(c), created.id)
+        await Promise.all([sendPendingDropAlerts(c.env), sendPendingPromoAlerts(c.env)])
+      })())
+    } catch {}
     return c.json(created, 201)
   } catch (error) {
     if (String(error).includes('listing_plan_required')) return fail(c, 402, 'listing_plan_required')
@@ -1133,10 +1218,42 @@ app.patch('/v1/merchant/batches/:id', async c => {
     pricePaise: z.number().int().min(1).max(1_000_000).optional(),
     pickupUntil: z.number().int().positive().optional(),
     dateAt: z.number().int().positive().optional(),
-  }).refine(data => data.delta !== undefined || data.stock !== undefined || data.pricePaise !== undefined || data.pickupUntil !== undefined || data.dateAt !== undefined))
+    happyHourEnabled: z.boolean().optional(),
+    happyHourExtraPct: z.number().int().min(10).max(50).optional(),
+  }).refine(data => data.delta !== undefined || data.stock !== undefined || data.pricePaise !== undefined || data.pickupUntil !== undefined || data.dateAt !== undefined || data.happyHourEnabled !== undefined || data.happyHourExtraPct !== undefined))
   if (!input.success) return fail(c, 400, 'invalid_stock_change')
   const result = await updateBatch(db(c), c.get('shop'), batchId.data, input.data)
   return c.json(result.body, /** @type {import('hono/utils/http-status').ContentfulStatusCode} */ (result.status))
+})
+
+app.post('/v1/merchant/voice-parse', async c => {
+  const ct = String(c.req.header('Content-Type') ?? '').toLowerCase()
+  let audioBytes = null
+  let transcript = ''
+  if (ct.includes('application/json')) {
+    const input = await json(c, z.object({ transcript: z.string().trim().min(2).max(500) }))
+    if (!input.success) return fail(c, 400, 'voice_transcript_required')
+    transcript = input.data.transcript
+  } else if (ct.includes('multipart/form-data')) {
+    const form = await c.req.formData().catch(() => null)
+    const file = form?.get('audio')
+    const rawText = form?.get('transcript')
+    if (typeof rawText === 'string') transcript = rawText
+    if (file && typeof file !== 'string' && typeof file.arrayBuffer === 'function') {
+      const buf = await file.arrayBuffer()
+      if (buf.byteLength > 4_000_000) return fail(c, 413, 'request_too_large')
+      audioBytes = buf
+    }
+  } else {
+    const buf = await c.req.arrayBuffer().catch(() => null)
+    if (buf && buf.byteLength > 0) {
+      if (buf.byteLength > 4_000_000) return fail(c, 413, 'request_too_large')
+      audioBytes = buf
+    }
+  }
+  const result = await parseVoiceWithWorkersAi(c.env, { audioBytes, transcript })
+  if (result.error) return fail(c, result.status, result.error)
+  return c.json(result)
 })
 
 app.put('/v1/merchant/batches/:id/image', async c => {
@@ -1195,8 +1312,9 @@ export default {
     context.waitUntil(
       expireOrders(env.DB, now)
         .then(() => env.DB.prepare('DELETE FROM account_sessions WHERE expires_at<=?').bind(now).run())
+        .then(() => triggerHappyHourDrops(env.DB, now))
         .then(() => enqueueExpiryReminders(env.DB, now))
-        .then(() => Promise.all([sendPendingPush(env, now), sendPendingDropAlerts(env, now)])),
+        .then(() => Promise.all([sendPendingPush(env, now), sendPendingDropAlerts(env, now), sendPendingPromoAlerts(env, now)])),
     )
     context.waitUntil(sendModerationAlerts(env))
   },

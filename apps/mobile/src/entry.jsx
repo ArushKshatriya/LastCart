@@ -10,17 +10,19 @@ import { AppState, Alert, Image, Keyboard, KeyboardAvoidingView, Linking, Platfo
 import Animated, { FadeIn, FadeInDown, useReducedMotion } from 'react-native-reanimated'
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import Svg, { Path } from 'react-native-svg'
-import { capabilities, completeProfile, connected, createBillingCheckout, currentAccount, lookupPin, merchantApplications, registerShop, resendVerification, sendReset, shopRequest, signIn, signInWithGoogle, signOut, signUp, uploadBatchImage } from './api'
+import { capabilities, completeProfile, connected, createBillingCheckout, currentAccount, lookupPin, merchantApplications, parseVoiceListing, registerShop, resendVerification, sendReset, shopRequest, signIn, signInWithGoogle, signOut, signUp, uploadBatchImage } from './api'
 import { apiOrigin, publicBaseOrigin, termsUrl } from './config'
 import { supportsNativeGoogle } from './google-auth'
-import { ArrowUpRight, BarChart, CreditCard, MapPin, Package, PlusSquare, ScanLine, ShoppingBag, User } from './icons'
+import { ArrowUpRight, BarChart, CreditCard, MapPin, Package, PlusSquare, ScanLine, ShoppingBag, User, Zap } from './icons'
 import { languages, tAuthError, tCategory, tDateType, tDietary, tMerchantError, tModeration, useT } from './i18n'
 import { detectCurrentLocation } from './location'
 import { QrScanner } from './qr-scanner'
 import { BillingSection, ExpiryCalendarSheet, formatClockTime, formatIstDateDisplay, formatIstInput, parseIstInput, ShopPinPickerSheet, ShopTimePickerSheet } from './shop-pickers'
 import { useEntryRole, useShop } from './state'
+import { StoryPosterModal } from './story-poster'
 import { accentFill, onAccent, useTheme, themedStyles, fonts } from './theme'
 import { AnimatedPress, AnimatedRotate, BrandLockup, Button, Label, OfflineBanner, ProductImage, Sheet, useKeyboardHeight } from './ui'
+import { VoiceListCard } from './voice-list'
 
 const roles = [
   { id: 'customer', title: 'I’M SHOPPING', copy: 'Find nearby deals and buy in store.', Icon: User },
@@ -570,7 +572,7 @@ function toggleDietaryList(current, id) {
   return [...current.filter(item => !exclusive.includes(item)), id]
 }
 
-function listingPayload(fields, category, dateType, showContact = false, listingKind = 'item', dietary = [], bagItems = []) {
+function listingPayload(fields, category, dateType, showContact = false, listingKind = 'item', dietary = [], bagItems = [], happyHourEnabled = false, happyHourExtraPct = 15) {
   const priceFormat = /^\d+(?:\.\d{1,2})?$/
   const dateAt = parseIstInput(fields.dateAt)
   if ((fields.name?.trim() || '').length < 2 || !priceFormat.test(fields.price?.trim() || '') ||
@@ -602,6 +604,7 @@ function listingPayload(fields, category, dateType, showContact = false, listing
     dietary,
     pricePaise, originalPaise,
     stock: Number(fields.stock.trim()), showContact: Boolean(showContact), termsVersion: merchantTermsVersion,
+    ...(happyHourEnabled ? { happyHourEnabled: true, happyHourExtraPct } : {}),
   }
 }
 
@@ -725,6 +728,10 @@ export function Shopkeeper() {
   const [dateType, setDateType] = useState('Use by')
   const [listingKind, setListingKind] = useState('item')
   const [dietary, setDietary] = useState([])
+  const [happyHourEnabled, setHappyHourEnabled] = useState(false)
+  const [happyHourExtraPct, setHappyHourExtraPct] = useState(15)
+  const [lastCreatedDeal, setLastCreatedDeal] = useState(/** @type {any} */ (null))
+  const [posterDeal, setPosterDeal] = useState(/** @type {any} */ (null))
   const [setup, setSetup] = useState(false)
   const [editingAddress, setEditingAddress] = useState(false)
   const [shopTerms, setShopTerms] = useState(false)
@@ -854,6 +861,9 @@ export function Shopkeeper() {
         setShowContact(true)
         setListingKind('item')
         setDietary([])
+        setHappyHourEnabled(false)
+        setHappyHourExtraPct(15)
+        if (data?.id) setLastCreatedDeal(data)
         setNotice({ key: 'noticeListingSubmitted' })
         requestAnimationFrame(() => panelScroll.current?.scrollTo({ y: 0, animated: true }))
       } else if (path === '/pickups/redeem') {
@@ -1250,7 +1260,7 @@ export function Shopkeeper() {
     if (!listingTerms) return failSubmit({ key: 'errAcceptTermsSubmit' })
 
     try {
-      const body = listingPayload(listingForm, category, dateType, showContact, listingKind, dietary, bagItems)
+      const body = listingPayload(listingForm, category, dateType, showContact, listingKind, dietary, bagItems, happyHourEnabled, happyHourExtraPct)
       const serverOpen = shop?.address?.openTime ?? savedShopAddresses?.[shopId]?.openTime ?? ''
       const serverClose = shop?.address?.closeTime ?? savedShopAddresses?.[shopId]?.closeTime ?? ''
       if (shopId && (shopTimings.openTime !== serverOpen || shopTimings.closeTime !== serverClose)) {
@@ -1274,7 +1284,10 @@ export function Shopkeeper() {
       if (pendingPhoto && created?.id && shopId) {
         setPhotoUploading(true)
         try {
-          await uploadBatchImage(shopId, created.id, pendingPhoto)
+          const imgRes = await uploadBatchImage(shopId, created.id, pendingPhoto)
+          if (imgRes?.imagePath) {
+            setLastCreatedDeal(current => current?.id === created.id ? { ...current, imagePath: imgRes.imagePath } : current)
+          }
           setPhotoUri('')
           setNotice({ key: 'noticeListingWithPhoto' })
           void stock.refetch()
@@ -1313,6 +1326,8 @@ export function Shopkeeper() {
     setCategory(categories.includes(item.category) ? item.category : 'Bakery')
     setDateType(item.dateType === 'Best before' ? 'Best before' : 'Use by')
     setShowContact(Boolean(item.showContact))
+    setHappyHourEnabled(Boolean(item.happyHourEnabled))
+    setHappyHourExtraPct(Number(item.happyHourExtraPct) || 15)
     setListingTerms(false)
     setListingForm({
       name: item.name ?? '',
@@ -1334,6 +1349,25 @@ export function Shopkeeper() {
       value={values[key] ?? ''} onChangeText={value => setValues(current => ({ ...current, [key]: value }))} />
   )
   const money = paise => '₹' + (paise / 100).toFixed(paise % 100 ? 2 : 0)
+
+  function applyVoiceParsed(parsed) {
+    if (!parsed) return
+    if (parsed.category && categories.includes(parsed.category)) setCategory(parsed.category)
+    if (parsed.listingKind === 'surprise_bag' || parsed.listingKind === 'item') setListingKind(parsed.listingKind)
+    if (Array.isArray(parsed.dietary) && parsed.dietary.length) setDietary(parsed.dietary)
+    const rawDate = String(parsed.dateAt ?? '').trim()
+    const normalizedDateAt = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? `${rawDate} 23:59` : rawDate
+    setListingForm(current => ({
+      ...current,
+      ...(parsed.name && { name: parsed.name }),
+      ...(parsed.stock && { stock: String(parsed.stock) }),
+      ...(parsed.original && { original: String(parsed.original) }),
+      ...(parsed.price && { price: String(parsed.price) }),
+      ...(normalizedDateAt && { dateAt: normalizedDateAt }),
+    }))
+    setListingSubmitError(null)
+    setNotice({ key: 'voiceAppliedNotice' })
+  }
 
   function refreshShop() {
     void applications.refetch()
@@ -1399,6 +1433,15 @@ export function Shopkeeper() {
         <AnimatedPress pressScale={0.84} accessibilityRole="button" accessibilityLabel={t('closeTitleCase')} onPress={() => setNotice(null)}>
           <Label bold tone={color.muted}>✕</Label>
         </AnimatedPress>
+      </View>
+    ) : null}
+    {lastCreatedDeal ? (
+      <View style={styles.shopSectionCard}>
+        <Label bold size={13} tone={color.acid}>{lastCreatedDeal.name}</Label>
+        <View style={styles.recovery}>
+          <Button primary onPress={() => setPosterDeal(lastCreatedDeal)}>{t('posterReadyBtn')}</Button>
+          <Button onPress={() => setLastCreatedDeal(null)}>{t('closeTitleCase')}</Button>
+        </View>
       </View>
     ) : null}
     {change.isError && <Label tone={color.orange} accessibilityLiveRegion="polite">
@@ -1658,6 +1701,12 @@ export function Shopkeeper() {
               )}
               {billing.isError && <Button onPress={() => billing.refetch()}>{t('retryBilling')}</Button>}
 
+              <VoiceListCard
+                disabled={busy}
+                onParseAudio={uri => parseVoiceListing(shopId, { audioUri: uri }).then(res => { applyVoiceParsed(res); return res })}
+                onParseText={text => parseVoiceListing(shopId, { transcript: text }).then(res => { applyVoiceParsed(res); return res })}
+              />
+
               <View style={styles.shopSectionCard} onLayout={event => { listingOffset.current = event.nativeEvent.layout.y }}>
                 <Label size={12} bold tone={color.acid}>{t('listSec1Title')}</Label>
                 <Label bold size={12} tone={color.muted}>{t('listingTypeUpper')}</Label>
@@ -1777,10 +1826,32 @@ export function Shopkeeper() {
                       onChangeText={value => setListingForm(current => ({ ...current, stock: value }))}
                     />
                     <AnimatedPress pressScale={0.88} accessibilityRole="button" accessibilityLabel={t('plusOneStock')}
-                      style={styles.stepperBtn} onPress={() => stepStock(1)}>
+                      style={[styles.stepperBtn]} onPress={() => stepStock(1)}>
                       <Label bold size={18}>+</Label>
                     </AnimatedPress>
                   </View>
+                </View>
+                <View style={styles.pinStatusBox}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                    <Zap size={14} color={color.coral} />
+                    <Label bold size={12} tone={color.coral}>{t('happyHourFieldTitle')}</Label>
+                  </View>
+                  <Label size={12} tone={color.muted}>{t('happyHourFieldSub')}</Label>
+                  <Button selected={happyHourEnabled} accent="coral" onPress={() => setHappyHourEnabled(v => !v)}>
+                    {happyHourEnabled ? t('happyHourEnabledToggle', { pct: happyHourExtraPct }) : t('happyHourEnableToggle')}
+                  </Button>
+                  {happyHourEnabled && (
+                    <View style={{ gap: 6 }}>
+                      <Label bold size={11} tone={color.muted}>{t('happyHourExtraLabel')}</Label>
+                      <View style={styles.recovery}>
+                        {[15, 20, 25].map(pct => (
+                          <Button key={pct} selected={happyHourExtraPct === pct} accent="coral" onPress={() => setHappyHourExtraPct(pct)}>
+                            −{pct}%
+                          </Button>
+                        ))}
+                      </View>
+                    </View>
+                  )}
                 </View>
               </View>
 
@@ -2049,6 +2120,11 @@ export function Shopkeeper() {
                           <Label size={12} tone={color.muted}>
                             {`${tCategory(lang, item.category)}${item.dietary?.length ? ` · ${item.dietary.map(tag => tDietary(lang, tag)).join(', ')}` : ''}`}
                           </Label>
+                          {(item.happyHourTriggeredAt || item.happyHourEnabled) && (
+                            <Label bold size={11} tone={color.coral}>
+                              {item.happyHourTriggeredAt ? t('happyHourTriggeredLine') : t('happyHourScheduledBadge', { pct: item.happyHourExtraPct || 15 })}
+                            </Label>
+                          )}
                         </View>
                         <View style={[styles.stockStatusPill, { backgroundColor: statusBg }]}>
                           <Label bold size={10} tone={statusTone}>{statusLabel}</Label>
@@ -2183,7 +2259,24 @@ export function Shopkeeper() {
                               () => change.mutate({ path: '/batches/' + encodeURIComponent(item.id) + '/sold-out' }))}>{t('markSoldOut')}</Button>
                         </>}
                         {item.moderationStatus !== 'rejected' && (
-                          <Button disabled={busy} onPress={() => duplicateBatch(item)}>{t('duplicateRelist')}</Button>
+                          <>
+                            {!expired && !item.suspended && !item.happyHourTriggeredAt && (
+                              <Button selected={Boolean(item.happyHourEnabled)} accent="coral" disabled={busy}
+                                onPress={() => change.mutate({
+                                  path: '/batches/' + encodeURIComponent(item.id),
+                                  method: 'PATCH',
+                                  body: { happyHourEnabled: !item.happyHourEnabled, happyHourExtraPct: item.happyHourExtraPct || 15 },
+                                })}>
+                                {item.happyHourEnabled
+                                  ? t('happyHourStockToggleOn', { pct: item.happyHourExtraPct || 15 })
+                                  : t('happyHourStockToggleOff')}
+                              </Button>
+                            )}
+                            <Button accent="lime" disabled={busy} onPress={() => setPosterDeal(item)}>
+                              {t('posterBtnOpen')}
+                            </Button>
+                            <Button disabled={busy} onPress={() => duplicateBatch(item)}>{t('duplicateRelist')}</Button>
+                          </>
                         )}
                       </View>
                     </View>
@@ -2421,6 +2514,13 @@ export function Shopkeeper() {
           })}
         </View>
       )}
+      <StoryPosterModal
+        visible={Boolean(posterDeal)}
+        deal={posterDeal}
+        shopName={shop?.name}
+        locality={shop?.locality || shop?.address?.area || shop?.address?.city || ''}
+        close={() => setPosterDeal(null)}
+      />
     </SafeAreaView>
   )
 }

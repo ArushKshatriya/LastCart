@@ -253,6 +253,26 @@ export function useFollowedShops() {
   })
 }
 
+export async function cravingAlerts() {
+  return customerCall('/v1/customer/cravings')
+}
+
+export function useCravingAlerts() {
+  return useQuery({
+    queryKey: ['craving-alerts'],
+    enabled: connected,
+    queryFn: cravingAlerts,
+  })
+}
+
+export async function saveCravingAlert(body) {
+  return customerCall('/v1/customer/cravings', { method: 'POST', body })
+}
+
+export async function deleteCravingAlert(id) {
+  return customerCall(`/v1/customer/cravings/${encodeURIComponent(id)}`, { method: 'DELETE' })
+}
+
 export async function uploadBatchImage(shopId, batchId, uri) {
   if (!origin) throw new Error('api_not_configured')
   const account = await loadAccount()
@@ -428,6 +448,43 @@ export const createBillingCheckout = (shopId, plan, returnUrl = undefined) => sh
   method: 'POST',
   body: { plan, ...(returnUrl ? { returnUrl } : {}) },
 })
+
+export async function parseVoiceListing(shopId, { audioUri = '', transcript = '' } = {}) {
+  const cleanText = String(transcript ?? '').trim()
+  if (cleanText && !audioUri) {
+    return shopRequest(shopId, '/voice-parse', {
+      method: 'POST',
+      body: { transcript: cleanText },
+    })
+  }
+  if (!origin) throw new Error('api_not_configured')
+  const account = await loadAccount()
+  if (!account) throw Object.assign(new Error('sign_in_required'), { status: 401 })
+  const fileResponse = await fetch(audioUri)
+  const blob = await fileResponse.blob()
+  if (blob.size > 4_000_000) throw new Error('request_too_large')
+  const auth = accountHeaders(account)
+  const response = await fetch(`${origin}/v1/merchant/voice-parse`, {
+    method: 'POST',
+    credentials: 'omit',
+    headers: {
+      ...(auth.token && { Authorization: `Bearer ${auth.token}` }),
+      ...(auth.cookie && { Cookie: auth.cookie, 'X-LastCart-Session': '1' }),
+      'X-LastCart-Shop': shopId,
+      'Content-Type': blob.type || 'audio/mp4',
+    },
+    body: blob,
+  })
+  const data = await response.json().catch(() => null)
+  if (!response.ok) {
+    if (response.status === 401) await clearStoredAccount(account)
+    /** @type {Error & { status?: number }} */
+    const error = new Error(data?.code || data?.error || 'voice_parse_failed')
+    error.status = response.status
+    throw error
+  }
+  return data
+}
 
 export const capabilities = () => call('/v1/capabilities')
 export async function currentAccount() {

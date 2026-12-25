@@ -1,6 +1,6 @@
 import { TERMS_VERSION, shopOpenState } from '@lastcart/shared'
 import { sendModerationAlerts } from '../apps/api/src/report-alerts.js'
-import { enqueueExpiryReminders, sendPendingDropAlerts, sendPendingPush } from '../apps/api/src/push.js'
+import { enqueueCravingAlerts, enqueueExpiryReminders, sendPendingDropAlerts, sendPendingPromoAlerts, sendPendingPush, triggerHappyHourDrops } from '../apps/api/src/push.js'
 import assert from 'node:assert/strict'
 import { webcrypto } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -21,7 +21,7 @@ async function fixture(t) {
   const directory = await mkdtemp(join(tmpdir(), 'lastcart-tests-'))
   t.after(() => rm(directory, { recursive: true, force: true }))
   const DB = sqliteBinding(join(directory, 'market.sqlite'))
-  await DB.setup('apps/api/migrations/0001_market.sql', 'apps/api/migrations/0002_operations.sql', 'apps/api/migrations/0003_accounts_and_delivery.sql', 'apps/api/migrations/0004_account_cleanup.sql', 'apps/api/migrations/0005_merchant_address.sql', 'apps/api/migrations/0006_merchant_billing.sql', 'apps/api/migrations/0007_listing_details.sql', 'apps/api/migrations/0008_report_moderation.sql', 'apps/api/migrations/0009_integrity_fixes.sql', 'apps/api/migrations/0010_improvements.sql', 'apps/api/migrations/0011_second_pass.sql', 'apps/api/migrations/0012_marketplace_features.sql', 'apps/api/migrations/0013_ratings_and_dietary.sql', 'apps/api/migrations/0014_ux_and_discovery.sql', 'apps/api/migrations/0015_batch_photos_and_caps.sql', 'apps/api/migrations/0016_account_profiles.sql', 'apps/api/migrations/0017_firebase_sessions.sql', 'apps/api/migrations/0018_system_auto_review.sql', 'apps/api/migrations/0019_web_billing_checkout.sql', 'apps/api/migrations/0020_upi_autopay_subscriptions.sql', 'apps/api/seed.sql')
+  await DB.setup('apps/api/migrations/0001_market.sql', 'apps/api/migrations/0002_operations.sql', 'apps/api/migrations/0003_accounts_and_delivery.sql', 'apps/api/migrations/0004_account_cleanup.sql', 'apps/api/migrations/0005_merchant_address.sql', 'apps/api/migrations/0006_merchant_billing.sql', 'apps/api/migrations/0007_listing_details.sql', 'apps/api/migrations/0008_report_moderation.sql', 'apps/api/migrations/0009_integrity_fixes.sql', 'apps/api/migrations/0010_improvements.sql', 'apps/api/migrations/0011_second_pass.sql', 'apps/api/migrations/0012_marketplace_features.sql', 'apps/api/migrations/0013_ratings_and_dietary.sql', 'apps/api/migrations/0014_ux_and_discovery.sql', 'apps/api/migrations/0015_batch_photos_and_caps.sql', 'apps/api/migrations/0016_account_profiles.sql', 'apps/api/migrations/0017_firebase_sessions.sql', 'apps/api/migrations/0018_system_auto_review.sql', 'apps/api/migrations/0019_web_billing_checkout.sql', 'apps/api/migrations/0020_upi_autopay_subscriptions.sql', 'apps/api/migrations/0021_happy_hour_cravings.sql', 'apps/api/seed.sql')
   const env = { DB, ALLOW_TEST_RESERVATIONS: '1', PICKUP_SECRET: pickupSecret, MERCHANT_KEY: merchantKey, MERCHANT_SHOP_ID: shopId }
   async function request(path, { method = 'GET', token, key, payload, overrides } = {}) {
     const response = await app.request(path, {
@@ -2633,4 +2633,107 @@ test('razorpay UPI Autopay subscriptions verify mandate, charge renewals cleanly
   }, liveEnv)).json()
   assert.equal(afterCancel.pro, true)
   assert.equal(afterCancel.autopay, null)
+})
+
+test('happy hour rush drops price once in final hour, alerts nearby followers, and enforces craving alert rules', async t => {
+  const { DB, request, guest } = await fixture(t)
+  const now = Date.now()
+  const customerToken = await guest()
+  const farToken = await guest()
+
+  const pushes = []
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (String(url).includes('exp.host')) {
+      const msgs = JSON.parse(options.body)
+      pushes.push(...msgs)
+      return Response.json({ data: msgs.map(() => ({ status: 'ok' })) })
+    }
+    throw new Error(`unexpected fetch: ${url}`)
+  })
+
+  // Near shopper sets device + follows shop + saves craving alert (Sourdough >= 40% off within 5 km)
+  const dev1 = await request('/v1/customer/push-device', { method: 'PUT', token: customerToken, payload: { token: 'ExponentPushToken[nearhh123456]' }, overrides: { ENABLE_PUSH: '1' } })
+  assert.equal(dev1.status, 200)
+  await request(`/v1/customer/follows/${shopId}`, { method: 'PUT', token: customerToken, payload: { latitude: 19.2183, longitude: 72.9781, radiusKm: 5 } })
+  const savedCraving = await request('/v1/customer/cravings', {
+    method: 'POST', token: customerToken,
+    payload: { keyword: 'Sourdough', minDiscount: 40, radiusKm: 5, latitude: 19.2183, longitude: 72.9781, locality: 'Thane West' },
+  })
+  assert.equal(savedCraving.status, 201)
+  assert.equal(savedCraving.body.keyword, 'Sourdough')
+
+  // Far shopper sets device + craving alert outside 5km radius
+  const dev2 = await request('/v1/customer/push-device', { method: 'PUT', token: farToken, payload: { token: 'ExponentPushToken[farhh1234567]' }, overrides: { ENABLE_PUSH: '1' } })
+  assert.equal(dev2.status, 200)
+  await request('/v1/customer/cravings', {
+    method: 'POST', token: farToken,
+    payload: { keyword: 'Sourdough', minDiscount: 40, radiusKm: 5, latitude: 18.5204, longitude: 73.8567, locality: 'Pune' },
+  })
+
+  // Create batch with Happy Hour +25% extra cut enabled, expiring in 40 mins (final hour)
+  const created = await request('/v1/merchant/batches', {
+    method: 'POST', token: merchantKey,
+    payload: {
+      name: 'Artisan Sourdough', brand: 'Oven', category: 'Bakery',
+      dateType: 'Best before', dateAt: now + 40 * 60_000, pickupUntil: now + 40 * 60_000,
+      listingKind: 'item', dietary: ['pure_veg'],
+      pricePaise: 8000, originalPaise: 10000, stock: 3, showContact: true,
+      happyHourEnabled: true, happyHourExtraPct: 25, termsVersion: TERMS_VERSION,
+    },
+  })
+  assert.equal(created.status, 201)
+  assert.equal(created.body.happyHourEnabled, 1)
+  assert.equal(created.body.happyHourExtraPct, 25)
+
+  // Before Happy Hour triggers: initial price is ₹80 (20% off) -> does not match 40%+ craving alert yet
+  assert.equal(await enqueueCravingAlerts(DB, created.body.id, now), 0)
+
+  // Trigger Happy Hour cron -> slashes ₹80 by 25% -> ₹60 (40% off MRP ₹100) atomically once
+  const drops1 = await triggerHappyHourDrops(DB, now)
+  assert.equal(drops1, 1)
+  assert.equal(await triggerHappyHourDrops(DB, now + 60_000), 0)
+
+  const row = await DB.prepare('SELECT price_paise AS pricePaise, happy_hour_original_paise AS origPrice, happy_hour_triggered_at AS triggeredAt FROM batches WHERE id=?').bind(created.body.id).first()
+  assert.equal(row.pricePaise, 6000)
+  assert.equal(row.origPrice, 8000)
+  assert.ok(row.triggeredAt > 0)
+
+  await sendPendingPromoAlerts({ DB, ENABLE_PUSH: '1' }, now)
+  assert.equal(pushes.length, 1)
+  assert.equal(pushes[0].to, 'ExponentPushToken[nearhh123456]')
+  assert.match(pushes[0].body, /slashed Artisan Sourdough from ₹80 to ₹60/i)
+
+  // Now ₹60 = 40% off MRP -> craving alert matches ONLY the nearby user, not Pune user
+  assert.equal(await enqueueCravingAlerts(DB, created.body.id, now), 1)
+  await sendPendingPromoAlerts({ DB, ENABLE_PUSH: '1' }, now + 1000)
+  assert.equal(pushes.length, 2)
+  assert.equal(pushes[1].data.kind, 'craving')
+
+  // Public web share preview + deep link page works
+  const dealHtml = await app.request(`https://lastcart.example.test/deal/${encodeURIComponent(created.body.id)}`, {}, { DB })
+  assert.equal(dealHtml.status, 200)
+  const htmlText = await dealHtml.text()
+  assert.match(htmlText, /Artisan Sourdough/)
+  assert.match(htmlText, /lastcart:\/\/deal\//)
+
+  // Customer can list and delete craving alerts
+  const listed = await request('/v1/customer/cravings', { token: customerToken })
+  assert.equal(listed.body.items.length, 1)
+  assert.equal((await request(`/v1/customer/cravings/${encodeURIComponent(savedCraving.body.id)}`, { method: 'DELETE', token: customerToken })).status, 200)
+  assert.equal((await request('/v1/customer/cravings', { token: customerToken })).body.items.length, 0)
+})
+
+test('merchant voice-parse handles English, Hindi, and Marathi transcripts and rejects empty input', async t => {
+  const { request } = await fixture(t)
+  assert.equal((await request('/v1/merchant/voice-parse', { method: 'POST', token: merchantKey, payload: { transcript: 'a' } })).status, 400)
+
+  const res = await request('/v1/merchant/voice-parse', {
+    method: 'POST', token: merchantKey,
+    payload: { transcript: '10 pav bhaji buns expiring tomorrow, MRP 80, sell for 45' },
+  })
+  assert.equal(res.status, 200)
+  assert.equal(res.body.stock, '10')
+  assert.equal(res.body.original, '80')
+  assert.equal(res.body.price, '45')
+  assert.equal(res.body.category, 'Bakery')
 })

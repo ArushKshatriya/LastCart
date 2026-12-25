@@ -1,4 +1,4 @@
-import { Bell, Heart, MapPin, MessageSquare, Package, Phone, Share2, Store, X } from './icons'
+import { Bell, Heart, MapPin, MessageSquare, Package, Phone, Share2, Store, X, Zap } from './icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { Alert, Image, Keyboard, KeyboardAvoidingView, Linking, Modal, Platform, Pressable, ScrollView, Share, StyleSheet, Text, View } from 'react-native'
@@ -501,6 +501,16 @@ export function ProductCard({ deal, onOpen, index, onOpenShop = undefined, onRep
                 <Label bold size={10} tone={onAccent}>{t('surpriseBagUpper')}</Label>
               </View>
             )}
+            {(deal.happyHourTriggeredAt || deal.happyHourEnabled) && (
+              <View style={styles.overlayHappyHourPill}>
+                <Zap size={10} color={onAccent} fill={onAccent} />
+                <Label bold size={10} tone={onAccent}>
+                  {deal.happyHourTriggeredAt
+                    ? t('happyHourBadgeLive')
+                    : t('happyHourScheduledBadge', { pct: deal.happyHourExtraPct || 15 })}
+                </Label>
+              </View>
+            )}
           </View>
           <View style={[styles.overlayQtyPill, deal.stock <= 2 && styles.overlayQtyLow]}>
             <Package size={12} color={deal.stock <= 2 ? coralFill : accentFill} />
@@ -696,6 +706,7 @@ const getStyles = themedStyles(color => StyleSheet.create({
   mediaActions: { flexDirection: 'row', gap: 6 },
   discountBadge: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8, backgroundColor: accentFill },
   overlayAccentPill: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8, backgroundColor: purpleFill },
+  overlayHappyHourPill: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8, backgroundColor: coralFill },
   overlayQtyPill: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 9, paddingVertical: 4, borderRadius: 8, backgroundColor: '#080908E3' },
   overlayQtyLow: { backgroundColor: '#2E1A14EB' },
   circleBtn: { width: 34, height: 34, backgroundColor: '#080908C9', alignItems: 'center', justifyContent: 'center', borderRadius: 17 },

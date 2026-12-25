@@ -1,4 +1,9 @@
+import { parseShopTimings } from '@lastcart/shared'
 import { pickupShortCode } from './crypto.js'
+
+const istOffsetMs = 19_800_000
+const dayMs = 86_400_000
+const happyHourWindowMins = 60
 
 const copy = {
   reserved: 'Your pickup has been reserved.',
@@ -219,6 +224,231 @@ export async function sendPendingDropAlerts(env, now = Date.now()) {
     ).bind(alert.id).first()
     const finalState = (remaining?.count ?? 0) === 0 && (sent?.submitted ?? 0) === 0 && registered.length > 0 ? 'failed' : 'submitted'
     await env.DB.prepare('UPDATE shop_drop_alerts SET push_state=? WHERE id=? AND push_lease_until=?')
+      .bind(finalState, alert.id, lease).run()
+  }
+}
+
+function parseHmMinutes(clock) {
+  const m = String(clock ?? '').match(/^(\d{2}):(\d{2})$/)
+  return m ? Number(m[1]) * 60 + Number(m[2]) : null
+}
+
+function minutesUntilShopClose(addressJson, now) {
+  const { openTime, closeTime } = parseShopTimings(addressJson)
+  const openMin = parseHmMinutes(openTime)
+  const closeMin = parseHmMinutes(closeTime)
+  if (closeMin == null) return null
+  const nowMin = Math.floor(((now + istOffsetMs) % dayMs) / 60_000)
+  if (openMin == null || closeMin > openMin) {
+    if (openMin != null && nowMin < openMin) return null
+    return closeMin > nowMin ? closeMin - nowMin : null
+  }
+  if (closeMin < openMin) {
+    if (nowMin >= openMin) return (1440 - nowMin) + closeMin
+    if (nowMin < closeMin) return closeMin - nowMin
+    return null
+  }
+  return null
+}
+
+function rupeeText(paise) {
+  return `₹${(Number(paise || 0) / 100).toFixed(paise % 100 ? 2 : 0)}`
+}
+
+function matchesCravingAlert(alert, item) {
+  const kw = String(alert.keywordNorm || alert.keyword || '').trim().toLowerCase()
+  if (kw.length < 2) return false
+  const haystack = `${item.name || ''} ${item.brand || ''} ${item.category || ''}`.toLowerCase()
+  const tokens = kw.split(/\s+/).filter(Boolean)
+  if (!tokens.every(t => haystack.includes(t))) return false
+  const discount = item.originalPaise > 0 ? Math.floor(100 * (item.originalPaise - item.pricePaise) / item.originalPaise) : 0
+  if (discount < Number(alert.minDiscount ?? 40)) return false
+  if (alert.latitude != null && alert.longitude != null && (item.shopLat !== 0 || item.shopLng !== 0)) {
+    return haversineKm(alert.latitude, alert.longitude, item.shopLat, item.shopLng) <= Number(alert.radiusKm ?? 5)
+  }
+  return !alert.locality || !item.shopLocality || alert.locality.toLowerCase() === String(item.shopLocality).toLowerCase()
+}
+
+export async function enqueueCravingAlerts(db, batchId, now = Date.now()) {
+  const batch = await db.prepare(`
+    SELECT b.id, b.shop_id AS shopId, p.name, p.brand, p.category, b.price_paise AS pricePaise,
+      b.original_paise AS originalPaise, b.stock, b.suspended, b.moderation_status AS moderationStatus,
+      b.pickup_until AS pickupUntil, s.verified AS shopVerified, s.locality AS shopLocality,
+      s.latitude AS shopLat, s.longitude AS shopLng
+    FROM batches b
+    JOIN products p ON p.id=b.product_id
+    JOIN shops s ON s.id=b.shop_id
+    WHERE b.id=?
+  `).bind(batchId).first()
+  if (!batch || !batch.shopVerified || batch.suspended || batch.moderationStatus !== 'approved' || batch.stock <= 0 || batch.pickupUntil <= now) {
+    return 0
+  }
+  const { results: alerts } = await db.prepare(`
+    SELECT a.user_id AS userId, a.keyword, a.keyword_norm AS keywordNorm, a.latitude, a.longitude,
+      a.locality, a.radius_km AS radiusKm, a.min_discount AS minDiscount
+    FROM craving_alerts a
+    WHERE COALESCE((SELECT drop_alerts FROM notification_preferences WHERE user_id=a.user_id), 1) = 1
+      AND EXISTS (SELECT 1 FROM push_devices d WHERE d.user_id=a.user_id)
+  `).all()
+  const matched = alerts.filter(alert => matchesCravingAlert(alert, batch))
+  if (!matched.length) return 0
+  await db.batch(matched.map(alert => db.prepare(`
+    INSERT INTO promo_alerts(kind, user_id, shop_id, batch_id, keyword, old_price_paise, new_price_paise, created_at)
+    VALUES('craving', ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(user_id, batch_id, kind) DO NOTHING
+  `).bind(alert.userId, batch.shopId, batch.id, alert.keyword, batch.originalPaise, batch.pricePaise, now)))
+  return matched.length
+}
+
+export async function triggerHappyHourDrops(db, now = Date.now()) {
+  const { results: candidates } = await db.prepare(`
+    SELECT b.id, b.shop_id AS shopId, p.name, p.brand, p.category, b.price_paise AS pricePaise,
+      b.original_paise AS originalPaise, b.happy_hour_extra_pct AS extraPct, b.pickup_until AS pickupUntil,
+      s.locality AS shopLocality, s.latitude AS shopLat, s.longitude AS shopLng,
+      (SELECT a.address_json FROM merchant_applications a WHERE a.shop_id=s.id ORDER BY a.created_at, a.id LIMIT 1) AS addressJson
+    FROM batches b
+    JOIN products p ON p.id=b.product_id
+    JOIN shops s ON s.id=b.shop_id
+    WHERE b.happy_hour_enabled=1 AND b.happy_hour_triggered_at IS NULL
+      AND b.suspended=0 AND b.moderation_status='approved' AND b.stock>0
+      AND b.pickup_until>? AND s.verified=1
+    LIMIT 50
+  `).bind(now).all()
+
+  let triggeredCount = 0
+  for (const item of candidates) {
+    const minsToClose = minutesUntilShopClose(item.addressJson, now)
+    const minsToPickup = Math.ceil((item.pickupUntil - now) / 60_000)
+    const inCloseWindow = minsToClose != null && minsToClose > 0 && minsToClose <= happyHourWindowMins
+    const inPickupWindow = minsToClose == null && minsToPickup > 0 && minsToPickup <= happyHourWindowMins
+    if (!inCloseWindow && !inPickupWindow) continue
+
+    const minsLeft = Math.max(1, inCloseWindow ? Math.min(minsToClose, minsToPickup) : minsToPickup)
+    const rawSlashed = Math.max(100, Math.round(item.pricePaise * (100 - item.extraPct) / 100))
+    const maxAllowed = Math.floor((item.originalPaise * 85) / 100)
+    const newPrice = Math.min(rawSlashed, maxAllowed)
+    if (newPrice >= item.pricePaise || newPrice < 100 || 100 * (item.originalPaise - newPrice) < 15 * item.originalPaise) {
+      continue
+    }
+
+    const updated = await db.prepare(`
+      UPDATE batches
+      SET price_paise=?, happy_hour_original_paise=?, happy_hour_triggered_at=?
+      WHERE id=? AND happy_hour_enabled=1 AND happy_hour_triggered_at IS NULL AND suspended=0 AND stock>0
+      RETURNING id
+    `).bind(newPrice, item.pricePaise, now, item.id).first()
+    if (!updated) continue
+    triggeredCount++
+
+    const { results: followers } = await db.prepare(`
+      SELECT f.user_id AS userId, f.latitude, f.longitude, f.radius_km AS radiusKm
+      FROM shop_follows f
+      WHERE f.shop_id=?
+        AND COALESCE((SELECT drop_alerts FROM notification_preferences WHERE user_id=f.user_id), 1) = 1
+        AND EXISTS (SELECT 1 FROM push_devices d WHERE d.user_id=f.user_id)
+    `).bind(item.shopId).all()
+
+    const { results: cravers } = await db.prepare(`
+      SELECT a.user_id AS userId, a.keyword, a.keyword_norm AS keywordNorm, a.latitude, a.longitude,
+        a.locality, a.radius_km AS radiusKm, a.min_discount AS minDiscount
+      FROM craving_alerts a
+      WHERE COALESCE((SELECT drop_alerts FROM notification_preferences WHERE user_id=a.user_id), 1) = 1
+        AND EXISTS (SELECT 1 FROM push_devices d WHERE d.user_id=a.user_id)
+    `).all()
+
+    const recipientIds = new Set()
+    for (const f of followers) {
+      if (f.latitude != null && f.longitude != null && f.radiusKm != null && (item.shopLat !== 0 || item.shopLng !== 0)) {
+        if (haversineKm(f.latitude, f.longitude, item.shopLat, item.shopLng) > f.radiusKm) continue
+      }
+      recipientIds.add(f.userId)
+    }
+    const slashedDeal = { ...item, pricePaise: newPrice }
+    for (const cr of cravers) {
+      if (matchesCravingAlert(cr, slashedDeal)) recipientIds.add(cr.userId)
+    }
+    if (recipientIds.size) {
+      await db.batch([...recipientIds].map(userId => db.prepare(`
+        INSERT INTO promo_alerts(kind, user_id, shop_id, batch_id, old_price_paise, new_price_paise, mins_left, created_at)
+        VALUES('happy_hour', ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(user_id, batch_id, kind) DO NOTHING
+      `).bind(userId, item.shopId, item.id, item.pricePaise, newPrice, minsLeft, now)))
+    }
+  }
+  return triggeredCount
+}
+
+export async function sendPendingPromoAlerts(env, now = Date.now()) {
+  if (env.ENABLE_PUSH !== '1') return
+  const lease = now + 120_000
+  const { results: alerts } = await env.DB.prepare(`
+    UPDATE promo_alerts SET push_lease_until=?, push_attempts=push_attempts+1
+    WHERE id IN (
+      SELECT id FROM promo_alerts WHERE push_state='pending' AND push_lease_until<=? ORDER BY id LIMIT 30
+    )
+    RETURNING id, kind, user_id AS userId, shop_id AS shopId, batch_id AS batchId, keyword,
+      old_price_paise AS oldPricePaise, new_price_paise AS newPricePaise, mins_left AS minsLeft, push_attempts AS pushAttempts
+  `).bind(lease, now).all()
+
+  for (const alert of alerts) {
+    const info = await env.DB.prepare(`
+      SELECT p.name, b.price_paise AS pricePaise, b.original_paise AS originalPaise,
+        b.stock, b.suspended, b.moderation_status AS moderationStatus, b.pickup_until AS pickupUntil,
+        s.name AS shopName, s.verified AS shopVerified
+      FROM batches b
+      JOIN products p ON p.id=b.product_id
+      JOIN shops s ON s.id=b.shop_id
+      WHERE b.id=?
+    `).bind(alert.batchId).first()
+
+    if (!info || !info.shopVerified || info.suspended || info.moderationStatus !== 'approved' || info.stock <= 0 || info.pickupUntil <= now) {
+      await env.DB.prepare("UPDATE promo_alerts SET push_state='skipped' WHERE id=? AND push_lease_until=?").bind(alert.id, lease).run()
+      continue
+    }
+
+    const { results: registered } = await env.DB.prepare(`
+      SELECT token FROM push_devices WHERE user_id=?
+      AND COALESCE((SELECT drop_alerts FROM notification_preferences WHERE user_id=?), 1) = 1
+      ORDER BY updated_at DESC LIMIT 10
+    `).bind(alert.userId, alert.userId).all()
+
+    if (registered.length) {
+      await env.DB.batch(registered.map(({ token }) => env.DB.prepare(
+        "INSERT INTO promo_alert_deliveries(alert_id, token, state, attempts) VALUES(?, ?, 'pending', 0) ON CONFLICT(alert_id, token) DO NOTHING"
+      ).bind(alert.id, token)))
+    }
+
+    const { results: devices } = await env.DB.prepare(`
+      SELECT d.token FROM promo_alert_deliveries d
+      WHERE d.alert_id=? AND d.state='pending' AND d.attempts<?
+        AND d.token IN (SELECT token FROM push_devices WHERE user_id=?)
+        AND COALESCE((SELECT drop_alerts FROM notification_preferences WHERE user_id=?), 1) = 1
+    `).bind(alert.id, maxAttempts, alert.userId, alert.userId).all()
+
+    const newRupees = rupeeText(alert.newPricePaise ?? info.pricePaise)
+    const oldRupees = rupeeText(alert.oldPricePaise ?? info.originalPaise)
+    const discount = info.originalPaise > 0 ? Math.floor(100 * (info.originalPaise - info.pricePaise) / info.originalPaise) : 0
+    const title = alert.kind === 'happy_hour'
+      ? `Happy Hour Rush at ${info.shopName}`
+      : `Craving alert: ${alert.keyword || info.name}`
+    const body = alert.kind === 'happy_hour'
+      ? `${info.shopName} just slashed ${info.name} from ${oldRupees} to ${newRupees} for the last ${alert.minsLeft ?? 45} mins`
+      : `${info.shopName} dropped ${info.name} at ${rupeeText(info.pricePaise)} (${discount}% off) near you`
+
+    const retryable = devices.length ? await dispatchDevices(env, {
+      deliveryTable: 'promo_alert_deliveries', fkColumn: 'alert_id', recordId: alert.id,
+      userId: alert.userId, title, body, data: { batchId: alert.batchId, shopId: alert.shopId, kind: alert.kind }, devices,
+    }) : false
+
+    const remaining = await env.DB.prepare(
+      "SELECT count(*) AS count FROM promo_alert_deliveries WHERE alert_id=? AND state='pending'"
+    ).bind(alert.id).first()
+    if (retryable && (remaining?.count ?? 0) > 0 && alert.pushAttempts < maxAttempts) continue
+    const sent = await env.DB.prepare(
+      "SELECT count(*) AS submitted FROM promo_alert_deliveries WHERE alert_id=? AND state='submitted'"
+    ).bind(alert.id).first()
+    const finalState = (remaining?.count ?? 0) === 0 && (sent?.submitted ?? 0) === 0 && registered.length > 0 ? 'failed' : 'submitted'
+    await env.DB.prepare('UPDATE promo_alerts SET push_state=? WHERE id=? AND push_lease_until=?')
       .bind(finalState, alert.id, lease).run()
   }
 }

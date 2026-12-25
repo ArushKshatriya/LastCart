@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { cartTotals, changeQuantity, findDeals, hasDietaryConflict, hasRequiredDietaryTag, parseIndiaPinResponse, rankSimilarDeals, savingsPercent } from '../packages/shared/catalog.mjs'
 import { DEFAULT_API_ORIGIN, resolveApiConfig, safeOrigin } from '../apps/mobile/src/config.js'
+import { parseVoiceListingTranscript } from '../apps/api/src/voice-parse.js'
 
 const bread = { id: 'bread', name: 'Sourdough loaf', category: 'Bakery', brand: 'Local Oven',
   shop: 'The Bakehouse', locality: 'Thane West', distance: 0.4, pricePaise: 4800, originalPaise: 12000, stock: 2,
@@ -114,4 +115,31 @@ test('mobile config enforces HTTPS-only in release builds and never ships in dem
   assert.equal(resolveApiConfig({ rawUrl: 'demo', devMode: true }).apiOrigin, null)
   assert.equal(resolveApiConfig({ rawUrl: 'http://192.168.0.10:8787', devMode: true }).apiOrigin, 'http://192.168.0.10:8787')
   assert.equal(resolveApiConfig({ rawUrl: undefined, devMode: true }).apiOrigin, DEFAULT_API_ORIGIN)
+})
+
+test('parseVoiceListingTranscript parses English, Hindi, and Marathi voice descriptions', () => {
+  const now = Date.UTC(2026, 11, 25, 10, 0, 0)
+  const en = parseVoiceListingTranscript('10 pav bhaji buns expiring tomorrow, MRP 80, sell for 45', now)
+  assert.equal(en?.stock, '10')
+  assert.equal(en?.original, '80')
+  assert.equal(en?.price, '45')
+  assert.equal(en?.category, 'Bakery')
+  assert.equal(en?.dateAt, '2026-12-26')
+  assert.match(en?.name ?? '', /Pav Bhaji Buns/i)
+  assert.ok(en?.dietary?.includes('pure_veg'))
+
+  const hi = parseVoiceListingTranscript('5 पनीर पैकेट कल एक्सपायर, MRP 100, 60 में बेचें', now)
+  assert.equal(hi?.stock, '5')
+  assert.equal(hi?.original, '100')
+  assert.equal(hi?.price, '60')
+  assert.equal(hi?.category, 'Dairy')
+  assert.equal(hi?.dateAt, '2026-12-26')
+  assert.ok(hi?.dietary?.includes('pure_veg'))
+
+  const mr = parseVoiceListingTranscript('६ हापूस आंबे उद्या एक्सपायर, MRP २००, १२० ला विका', now)
+  assert.equal(mr?.stock, '6')
+  assert.equal(mr?.original, '200')
+  assert.equal(mr?.price, '120')
+  assert.equal(mr?.category, 'Produce')
+  assert.equal(mr?.dateAt, '2026-12-26')
 })

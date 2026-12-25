@@ -2,14 +2,14 @@ import { categories, dietaryOptions, savingsPercent, shopOpenState } from '@last
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import * as Crypto from 'expo-crypto'
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router'
-import { Bell, Clock, Compass, Flag, Heart, List, Map, MapPin, Package, ScanLine, Search, Share2, ShoppingBag, SlidersHorizontal, Store, X } from './icons'
+import { Bell, Clock, Compass, Flag, Heart, List, Map, MapPin, Package, ScanLine, Search, Share2, ShoppingBag, SlidersHorizontal, Store, X, Zap } from './icons'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ActivityIndicator, Alert, FlatList, KeyboardAvoidingView, Linking, Modal, RefreshControl, ScrollView, Share, StyleSheet, TextInput, View } from 'react-native'
 import { useReducedMotion } from 'react-native-reanimated'
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { AccountPanel, ProfileCard, ProfileRow, ProfileSectionLabel } from './account'
 import { RadarMap } from './radar-map'
-import { capabilities, connected, customerStats, followedShops, followShop, pickupPreferences, reservations, reserveOrder, unfollowShop, useDeal, useDeals, useFollowedShops, useNearbyShops, useRelatedDeals, useSavedDeals, useShopSummary } from './api'
+import { capabilities, connected, customerStats, deleteCravingAlert, followedShops, followShop, pickupPreferences, reservations, reserveOrder, saveCravingAlert, unfollowShop, useCravingAlerts, useDeal, useDeals, useFollowedShops, useNearbyShops, useRelatedDeals, useSavedDeals, useShopSummary } from './api'
 import { termsUrl } from './config'
 import { OrderSheet, PickupHistory, PickupUpdates, RecentOrdersPreview, ReportListing } from './pickup'
 import { dateLabel, deals, money } from './demo'
@@ -367,6 +367,16 @@ function MarketSheet({ sheet, close, open }) {
                     {t('heroSavingsLine', { pct: discountPct, amount: money(savedPaise) })}
                   </Label>
                 )}
+                {(deal.happyHourTriggeredAt || deal.happyHourEnabled) && (
+                  <View style={styles.heroHappyHourPill}>
+                    <Zap size={12} color="#FFFFFF" fill="#FFFFFF" />
+                    <Label bold size={11} tone="#FFFFFF">
+                      {deal.happyHourTriggeredAt
+                        ? t('happyHourTriggeredLine')
+                        : t('happyHourScheduledBadge', { pct: deal.happyHourExtraPct || 15 })}
+                    </Label>
+                  </View>
+                )}
               </View>
               <View style={styles.heroArtColumn}>
                 <ProductImage deal={deal} contain />
@@ -592,6 +602,7 @@ export function Explore() {
   const requestedDealId = Array.isArray(deepLinkDealId) ? deepLinkDealId[0] : deepLinkDealId
   const { sheet, setSheet, close } = useMarketSheet()
   const openedDeepLink = useRef(null)
+  const router = useRouter()
   const linkedDeal = useDeal(requestedDealId)
   const locality = useShop(state => state.locality)
   const place = useShop(state => state.place)
@@ -667,6 +678,14 @@ export function Explore() {
           <SlidersHorizontal size={19} color={color.purple} />
         </AnimatedPress>
       </View>
+      {connected && !query.trim() && (
+        <AnimatedPress pressScale={0.98} accessibilityRole="button" onPress={() => router.navigate('/following')}
+          style={styles.cravingShortcutPill}>
+          <Bell size={14} color={color.purple} />
+          <Label bold size={12} tone={color.purple} style={{ flex: 1 }}>{t('cravingExploreBanner')}</Label>
+          <Label bold size={11} tone={color.acid}>→</Label>
+        </AnimatedPress>
+      )}
       {recentSearches.length > 0 && !query.trim() && (
         <View style={styles.recentWrap}>
           <View style={styles.recentHead}>
@@ -892,6 +911,129 @@ function FollowedShopSection({ shop, onOpen, onOpenShop, onReport, onUnfollow, u
   )
 }
 
+function SmartCravingAlertsSection() {
+  const color = useTheme()
+  const styles = getStyles(color)
+  const { t } = useT()
+  const client = useQueryClient()
+  const place = useShop(state => state.place)
+  const locality = useShop(state => state.locality)
+  const radius = useShop(state => state.radius)
+  const cravings = useCravingAlerts()
+  const [keyword, setKeyword] = useState('')
+  const [minDiscount, setMinDiscount] = useState(40)
+  const [alertRadius, setAlertRadius] = useState(() => (radius >= 3 && radius <= 25 ? radius : 5))
+  const [statusNotice, setStatusNotice] = useState('')
+
+  const createAlert = useMutation({
+    mutationFn: () => {
+      const coords = place?.coordinates
+      return saveCravingAlert({
+        keyword: keyword.trim(),
+        locality: place?.label || locality || 'Mumbai',
+        minDiscount,
+        radiusKm: alertRadius,
+        ...(coords ? { latitude: coords[1], longitude: coords[0] } : {}),
+      })
+    },
+    onSuccess: () => {
+      const savedTerm = keyword.trim()
+      setKeyword('')
+      setStatusNotice(t('cravingSavedNotice', { keyword: savedTerm }))
+      void client.invalidateQueries({ queryKey: ['craving-alerts'] })
+    },
+  })
+
+  const removeAlert = useMutation({
+    mutationFn: /** @param {string} id */ id => deleteCravingAlert(id),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ['craving-alerts'] })
+    },
+  })
+
+  if (!connected) return null
+  const items = cravings.data?.items ?? []
+
+  return (
+    <View style={styles.cravingCard}>
+      <View style={styles.cravingHeadRow}>
+        <Bell size={18} color={color.purple} />
+        <View style={{ flex: 1, gap: 2 }}>
+          <Label bold size={14} tone={color.purple}>{t('cravingCardTitle')}</Label>
+          <Label size={12} tone={color.muted}>{t('cravingCardSub')}</Label>
+        </View>
+      </View>
+
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
+        {['Sourdough', 'Paneer', 'Alphonso Mango', 'Croissant', 'Milk'].map(sample => (
+          <Button key={sample} selected={keyword.toLowerCase() === sample.toLowerCase()} accent="purple"
+            onPress={() => { setStatusNotice(''); setKeyword(sample) }}>
+            {sample}
+          </Button>
+        ))}
+      </ScrollView>
+
+      <TextInput
+        accessibilityLabel={t('cravingCardTitle')}
+        placeholder={t('cravingKeywordPlaceholder')}
+        placeholderTextColor={color.input.hint}
+        selectionColor={color.input.accent}
+        style={styles.cravingInput}
+        value={keyword}
+        onChangeText={val => { setStatusNotice(''); setKeyword(val) }}
+        maxLength={40}
+      />
+
+      <Label size={11} bold tone={color.muted}>{t('cravingDiscountLabel')}</Label>
+      <View style={styles.chips}>
+        {[30, 40, 50, 60].map(pct => (
+          <Button key={pct} selected={minDiscount === pct} accent="lime" onPress={() => setMinDiscount(pct)}>
+            {pct}%+
+          </Button>
+        ))}
+      </View>
+
+      <Label size={11} bold tone={color.muted}>{t('cravingRadiusLabel')}</Label>
+      <View style={styles.chips}>
+        {[3, 5, 10, 25].map(km => (
+          <Button key={km} selected={alertRadius === km} accent="coral" onPress={() => setAlertRadius(km)}>
+            {km} {t('kmUnit')}
+          </Button>
+        ))}
+      </View>
+
+      <Button primary disabled={createAlert.isPending || keyword.trim().length < 2}
+        onPress={() => createAlert.mutate()}>
+        {t('cravingAddBtn')}
+      </Button>
+
+      {statusNotice ? <Label size={12} bold tone={color.acid}>{statusNotice}</Label> : null}
+
+      {items.length === 0 ? (
+        <Label size={12} tone={color.muted}>{t('cravingEmptyHint')}</Label>
+      ) : (
+        <View style={{ gap: 8 }}>
+          {items.map(alert => (
+            <View key={alert.id} style={styles.cravingAlertRow}>
+              <View style={{ flex: 1, gap: 2 }}>
+                <Label bold size={14}>{alert.keyword}</Label>
+                <Label size={11} tone={color.muted}>
+                  {t('cravingRuleSummary', { discount: alert.minDiscount, radius: alert.radiusKm })}
+                  {alert.locality ? ` · ${alert.locality}` : ''}
+                </Label>
+              </View>
+              <AnimatedPress pressScale={0.94} disabled={removeAlert.isPending}
+                onPress={() => removeAlert.mutate(alert.id)} style={styles.cravingDeleteBtn}>
+                <Label bold size={11} tone={color.coral}>{t('cravingRemoveBtn')}</Label>
+              </AnimatedPress>
+            </View>
+          ))}
+        </View>
+      )}
+    </View>
+  )
+}
+
 export function Following() {
   const router = useRouter()
   const client = useQueryClient()
@@ -912,8 +1054,11 @@ export function Following() {
   const refetchFollows = useRef(follows.refetch)
   refetchFollows.current = follows.refetch
   useFocusEffect(useCallback(() => {
-    if (connected) void refetchFollows.current()
-  }, []))
+    if (connected) {
+      void refetchFollows.current()
+      void client.invalidateQueries({ queryKey: ['craving-alerts'] })
+    }
+  }, [client]))
 
   const followedList = follows.data?.items ?? []
   const visibleShops = selectedShopId
@@ -924,6 +1069,7 @@ export function Following() {
     if (!connected) return
     await Promise.all([
       follows.refetch(),
+      client.invalidateQueries({ queryKey: ['craving-alerts'] }),
       client.invalidateQueries({ queryKey: ['deals'] }),
     ])
   }
@@ -942,6 +1088,7 @@ export function Following() {
       }
     >
       {fromProfile === '1' && <Button onPress={() => router.navigate('/profile')}>{t('backToProfileShort')}</Button>}
+      <SmartCravingAlertsSection />
       {!connected ? (
         <View style={styles.detailCard}>
           <Label tone={color.muted}>{t('connectFollowing')}</Label>
@@ -1453,6 +1600,25 @@ const getStyles = themedStyles(color => {
   heroOverline: { letterSpacing: 1.4, opacity: 0.85 },
   heroTitle: { lineHeight: 26, marginTop: 4 },
   heroPriceRow: { flexDirection: 'row', alignItems: 'baseline', gap: 6, marginTop: 12 },
+  heroHappyHourPill: {
+    flexDirection: 'row', alignItems: 'center', gap: 5, alignSelf: 'flex-start',
+    marginTop: 8, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8, backgroundColor: '#000000',
+  },
+  cravingShortcutPill: {
+    flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 12,
+    paddingHorizontal: 14, paddingVertical: 11, borderRadius: 14, backgroundColor: color.purpleSurface,
+  },
+  cravingCard: { padding: 16, borderRadius: 18, backgroundColor: color.panel, gap: 10, marginBottom: 14, ...cardShadow },
+  cravingHeadRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  cravingInput: {
+    minHeight: 46, borderRadius: 14, backgroundColor: color.input.fill, color: color.input.text,
+    paddingHorizontal: 14, fontFamily: fonts.body, fontSize: 14,
+  },
+  cravingAlertRow: {
+    flexDirection: 'row', alignItems: 'center', gap: 10, borderRadius: 12,
+    backgroundColor: color.surface, paddingHorizontal: 12, paddingVertical: 10,
+  },
+  cravingDeleteBtn: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 9, backgroundColor: color.coralSurface },
   heroOriginalPrice: { width: 68, textAlign: 'right', textDecorationLine: 'line-through', opacity: 0.72 },
   heroArtColumn: { width: 136, height: 112, borderRadius: 14, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
   heroShelfFooter: {

@@ -99,6 +99,8 @@ const webCheckout = await DB.prepare("SELECT name FROM sqlite_master WHERE type=
 if (!webCheckout) await DB.setup(file('../migrations/0019_web_billing_checkout.sql'))
 const upiAutopay = await DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='merchant_subscriptions'").first()
 if (!upiAutopay) await DB.setup(file('../migrations/0020_upi_autopay_subscriptions.sql'))
+const crazyFeatures = await DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='craving_alerts'").first()
+if (!crazyFeatures) await DB.setup(file('../migrations/0021_happy_hour_cravings.sql'))
 if (!existing) await DB.setup(file('../seed.sql'))
 await DB.prepare("UPDATE shops SET verified=1 WHERE verified=0 AND id IN (SELECT shop_id FROM merchant_applications WHERE status='approved')").run()
 

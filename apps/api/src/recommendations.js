@@ -160,6 +160,8 @@ const baseSelect = `
     b.price_paise AS pricePaise, b.original_paise AS originalPaise, b.stock, b.description, b.notes, a.address_json AS addressJson,
     CASE WHEN b.show_contact=1 THEN a.phone END AS shopPhone,
     b.listing_kind AS listingKind, b.dietary_tags AS dietaryTags, b.date_type AS dateType, b.date_at AS dateAt, b.pickup_from AS pickupFrom, b.pickup_until AS pickupUntil, b.created_at AS createdAt,
+    b.happy_hour_enabled AS happyHourEnabled, b.happy_hour_extra_pct AS happyHourExtraPct,
+    b.happy_hour_original_paise AS happyHourOriginalPaise, b.happy_hour_triggered_at AS happyHourTriggeredAt,
     (SELECT count(*) FROM order_ratings r WHERE r.shop_id=s.id) AS ratingTotal,
     (SELECT coalesce(sum(CASE WHEN r.thumb='up' THEN 1 ELSE 0 END), 0) FROM order_ratings r WHERE r.shop_id=s.id) AS ratingUp
 `
