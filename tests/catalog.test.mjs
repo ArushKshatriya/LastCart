@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { cartTotals, changeQuantity, findDeals, hasDietaryConflict, hasRequiredDietaryTag, parseIndiaPinResponse, rankSimilarDeals, savingsPercent } from '../packages/shared/catalog.mjs'
+import { DEFAULT_API_ORIGIN, resolveApiConfig, safeOrigin } from '../apps/mobile/src/config.js'
 
 const bread = { id: 'bread', name: 'Sourdough loaf', category: 'Bakery', brand: 'Local Oven',
   shop: 'The Bakehouse', locality: 'Thane West', distance: 0.4, pricePaise: 4800, originalPaise: 12000, stock: 2,
@@ -95,4 +96,22 @@ test('parseIndiaPinResponse rejects wrong-state POIs and prefers validated postc
   ])
   assert.equal(parsedNom?.latitude, 18.532987)
   assert.equal(parsedNom?.longitude, 73.879864)
+})
+
+test('mobile config enforces HTTPS-only in release builds and never ships in demo mode', () => {
+  assert.equal(safeOrigin('http://localhost:8787', false), null)
+  assert.equal(safeOrigin('http://192.168.1.10:8787', false), null)
+  assert.equal(safeOrigin('https://user:pass@lastcart.arush-kshatriya.workers.dev', false), null)
+  assert.equal(safeOrigin('https://lastcart.arush-kshatriya.workers.dev/v1', false), 'https://lastcart.arush-kshatriya.workers.dev')
+  assert.equal(safeOrigin('http://192.168.1.10:8787', true), 'http://192.168.1.10:8787')
+
+  // Release build ignores missing URL, cleartext HTTP, and 'demo' and uses HTTPS DEFAULT_API_ORIGIN
+  assert.equal(resolveApiConfig({ rawUrl: undefined, devMode: false }).apiOrigin, DEFAULT_API_ORIGIN)
+  assert.equal(resolveApiConfig({ rawUrl: 'http://localhost:8787', devMode: false }).apiOrigin, DEFAULT_API_ORIGIN)
+  assert.equal(resolveApiConfig({ rawUrl: 'demo', devMode: false }).apiOrigin, DEFAULT_API_ORIGIN)
+
+  // Dev build supports explicit 'demo' mode or local HTTP while defaulting cleanly to HTTPS
+  assert.equal(resolveApiConfig({ rawUrl: 'demo', devMode: true }).apiOrigin, null)
+  assert.equal(resolveApiConfig({ rawUrl: 'http://192.168.0.10:8787', devMode: true }).apiOrigin, 'http://192.168.0.10:8787')
+  assert.equal(resolveApiConfig({ rawUrl: undefined, devMode: true }).apiOrigin, DEFAULT_API_ORIGIN)
 })

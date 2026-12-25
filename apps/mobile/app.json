@@ -2,6 +2,7 @@
   "expo": {
     "name": "LastCart",
     "slug": "lastcart",
+    "version": "1.0.0",
     "scheme": "lastcart",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
@@ -30,6 +31,7 @@
     ],
     "android": {
       "package": "com.lastcart.mobile",
+      "allowBackup": false,
       "softwareKeyboardLayoutMode": "resize",
       "adaptiveIcon": {
         "foregroundImage": "./assets/lastcart-logo.png",
@@ -37,7 +39,15 @@
       }
     },
     "ios": {
-      "bundleIdentifier": "com.lastcart.mobile"
+      "bundleIdentifier": "com.lastcart.mobile",
+      "config": {
+        "usesNonExemptEncryption": false
+      },
+      "infoPlist": {
+        "NSAppTransportSecurity": {
+          "NSAllowsArbitraryLoads": false
+        }
+      }
     },
     "icon": "./assets/lastcart-logo.png",
     "splash": {
