@@ -507,7 +507,14 @@ export function ProductCard({ deal, onOpen, index, onOpenShop = undefined, onRep
                 <Label bold size={10} tone={onAccent}>
                   {deal.happyHourTriggeredAt
                     ? t('happyHourBadgeLive')
-                    : t('happyHourScheduledBadge', { pct: deal.happyHourExtraPct || 15 })}
+                    : t('happyHourScheduledBadge', {
+                        pct: deal.happyHourExtraPct || 15,
+                        lead: (deal.happyHourLeadMins || 60) >= 1440
+                          ? `${Math.round((deal.happyHourLeadMins || 60) / 1440)}d`
+                          : (deal.happyHourLeadMins || 60) >= 60
+                            ? `${Math.round((deal.happyHourLeadMins || 60) / 60)}h`
+                            : `${deal.happyHourLeadMins || 60}m`,
+                      })}
                 </Label>
               </View>
             )}

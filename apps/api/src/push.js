@@ -303,7 +303,8 @@ export async function enqueueCravingAlerts(db, batchId, now = Date.now()) {
 export async function triggerHappyHourDrops(db, now = Date.now()) {
   const { results: candidates } = await db.prepare(`
     SELECT b.id, b.shop_id AS shopId, p.name, p.brand, p.category, b.price_paise AS pricePaise,
-      b.original_paise AS originalPaise, b.happy_hour_extra_pct AS extraPct, b.pickup_until AS pickupUntil,
+      b.original_paise AS originalPaise, b.happy_hour_extra_pct AS extraPct,
+      b.happy_hour_lead_mins AS leadMins, b.pickup_until AS pickupUntil,
       s.locality AS shopLocality, s.latitude AS shopLat, s.longitude AS shopLng,
       (SELECT a.address_json FROM merchant_applications a WHERE a.shop_id=s.id ORDER BY a.created_at, a.id LIMIT 1) AS addressJson
     FROM batches b
@@ -317,10 +318,11 @@ export async function triggerHappyHourDrops(db, now = Date.now()) {
 
   let triggeredCount = 0
   for (const item of candidates) {
+    const leadMins = Math.min(2880, Math.max(15, Number(item.leadMins) || happyHourWindowMins))
     const minsToClose = minutesUntilShopClose(item.addressJson, now)
     const minsToPickup = Math.ceil((item.pickupUntil - now) / 60_000)
-    const inCloseWindow = minsToClose != null && minsToClose > 0 && minsToClose <= happyHourWindowMins
-    const inPickupWindow = minsToClose == null && minsToPickup > 0 && minsToPickup <= happyHourWindowMins
+    const inPickupWindow = minsToPickup > 0 && minsToPickup <= leadMins
+    const inCloseWindow = leadMins <= happyHourWindowMins && minsToClose != null && minsToClose > 0 && minsToClose <= leadMins
     if (!inCloseWindow && !inPickupWindow) continue
 
     const minsLeft = Math.max(1, inCloseWindow ? Math.min(minsToClose, minsToPickup) : minsToPickup)
@@ -431,8 +433,11 @@ export async function sendPendingPromoAlerts(env, now = Date.now()) {
     const title = alert.kind === 'happy_hour'
       ? `Happy Hour Rush at ${info.shopName}`
       : `Craving alert: ${alert.keyword || info.name}`
+    const timeWindowText = (alert.minsLeft ?? 45) > 90
+      ? `${Math.max(2, Math.round((alert.minsLeft ?? 120) / 60))} hrs`
+      : `${alert.minsLeft ?? 45} mins`
     const body = alert.kind === 'happy_hour'
-      ? `${info.shopName} just slashed ${info.name} from ${oldRupees} to ${newRupees} for the last ${alert.minsLeft ?? 45} mins`
+      ? `${info.shopName} just slashed ${info.name} from ${oldRupees} to ${newRupees} for the last ${timeWindowText}`
       : `${info.shopName} dropped ${info.name} at ${rupeeText(info.pricePaise)} (${discount}% off) near you`
 
     const retryable = devices.length ? await dispatchDevices(env, {

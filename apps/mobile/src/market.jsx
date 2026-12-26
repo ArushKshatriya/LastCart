@@ -373,7 +373,14 @@ function MarketSheet({ sheet, close, open }) {
                     <Label bold size={11} tone="#FFFFFF">
                       {deal.happyHourTriggeredAt
                         ? t('happyHourTriggeredLine')
-                        : t('happyHourScheduledBadge', { pct: deal.happyHourExtraPct || 15 })}
+                        : t('happyHourScheduledBadge', {
+                            pct: deal.happyHourExtraPct || 15,
+                            lead: (deal.happyHourLeadMins || 60) >= 1440
+                              ? `${Math.round((deal.happyHourLeadMins || 60) / 1440)}d`
+                              : (deal.happyHourLeadMins || 60) >= 60
+                                ? `${Math.round((deal.happyHourLeadMins || 60) / 60)}h`
+                                : `${deal.happyHourLeadMins || 60}m`,
+                          })}
                     </Label>
                   </View>
                 )}

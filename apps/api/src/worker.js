@@ -1137,6 +1137,7 @@ app.get('/v1/merchant/batches', async c => {
       b.suspended, b.moderation_status AS moderationStatus, b.description, b.notes,
       b.show_contact AS showContact, b.listing_kind AS listingKind, b.dietary_tags AS dietaryTags,
       b.happy_hour_enabled AS happyHourEnabled, b.happy_hour_extra_pct AS happyHourExtraPct,
+      b.happy_hour_lead_mins AS happyHourLeadMins,
       b.happy_hour_original_paise AS happyHourOriginalPaise, b.happy_hour_triggered_at AS happyHourTriggeredAt
     FROM batches b JOIN products p ON p.id=b.product_id
     WHERE b.shop_id=?${extra}
@@ -1220,7 +1221,8 @@ app.patch('/v1/merchant/batches/:id', async c => {
     dateAt: z.number().int().positive().optional(),
     happyHourEnabled: z.boolean().optional(),
     happyHourExtraPct: z.number().int().min(15).max(50).optional(),
-  }).refine(data => data.delta !== undefined || data.stock !== undefined || data.pricePaise !== undefined || data.pickupUntil !== undefined || data.dateAt !== undefined || data.happyHourEnabled !== undefined || data.happyHourExtraPct !== undefined))
+    happyHourLeadMins: z.number().int().min(15).max(2880).optional(),
+  }).refine(data => data.delta !== undefined || data.stock !== undefined || data.pricePaise !== undefined || data.pickupUntil !== undefined || data.dateAt !== undefined || data.happyHourEnabled !== undefined || data.happyHourExtraPct !== undefined || data.happyHourLeadMins !== undefined))
   if (!input.success) return fail(c, 400, 'invalid_stock_change')
   const result = await updateBatch(db(c), c.get('shop'), batchId.data, input.data)
   return c.json(result.body, /** @type {import('hono/utils/http-status').ContentfulStatusCode} */ (result.status))

@@ -21,7 +21,7 @@ async function fixture(t) {
   const directory = await mkdtemp(join(tmpdir(), 'lastcart-tests-'))
   t.after(() => rm(directory, { recursive: true, force: true }))
   const DB = sqliteBinding(join(directory, 'market.sqlite'))
-  await DB.setup('apps/api/migrations/0001_market.sql', 'apps/api/migrations/0002_operations.sql', 'apps/api/migrations/0003_accounts_and_delivery.sql', 'apps/api/migrations/0004_account_cleanup.sql', 'apps/api/migrations/0005_merchant_address.sql', 'apps/api/migrations/0006_merchant_billing.sql', 'apps/api/migrations/0007_listing_details.sql', 'apps/api/migrations/0008_report_moderation.sql', 'apps/api/migrations/0009_integrity_fixes.sql', 'apps/api/migrations/0010_improvements.sql', 'apps/api/migrations/0011_second_pass.sql', 'apps/api/migrations/0012_marketplace_features.sql', 'apps/api/migrations/0013_ratings_and_dietary.sql', 'apps/api/migrations/0014_ux_and_discovery.sql', 'apps/api/migrations/0015_batch_photos_and_caps.sql', 'apps/api/migrations/0016_account_profiles.sql', 'apps/api/migrations/0017_firebase_sessions.sql', 'apps/api/migrations/0018_system_auto_review.sql', 'apps/api/migrations/0019_web_billing_checkout.sql', 'apps/api/migrations/0020_upi_autopay_subscriptions.sql', 'apps/api/migrations/0021_happy_hour_cravings.sql', 'apps/api/seed.sql')
+  await DB.setup('apps/api/migrations/0001_market.sql', 'apps/api/migrations/0002_operations.sql', 'apps/api/migrations/0003_accounts_and_delivery.sql', 'apps/api/migrations/0004_account_cleanup.sql', 'apps/api/migrations/0005_merchant_address.sql', 'apps/api/migrations/0006_merchant_billing.sql', 'apps/api/migrations/0007_listing_details.sql', 'apps/api/migrations/0008_report_moderation.sql', 'apps/api/migrations/0009_integrity_fixes.sql', 'apps/api/migrations/0010_improvements.sql', 'apps/api/migrations/0011_second_pass.sql', 'apps/api/migrations/0012_marketplace_features.sql', 'apps/api/migrations/0013_ratings_and_dietary.sql', 'apps/api/migrations/0014_ux_and_discovery.sql', 'apps/api/migrations/0015_batch_photos_and_caps.sql', 'apps/api/migrations/0016_account_profiles.sql', 'apps/api/migrations/0017_firebase_sessions.sql', 'apps/api/migrations/0018_system_auto_review.sql', 'apps/api/migrations/0019_web_billing_checkout.sql', 'apps/api/migrations/0020_upi_autopay_subscriptions.sql', 'apps/api/migrations/0021_happy_hour_cravings.sql', 'apps/api/migrations/0022_happy_hour_lead_time.sql', 'apps/api/seed.sql')
   const env = { DB, ALLOW_TEST_RESERVATIONS: '1', PICKUP_SECRET: pickupSecret, MERCHANT_KEY: merchantKey, MERCHANT_SHOP_ID: shopId }
   async function request(path, { method = 'GET', token, key, payload, overrides } = {}) {
     const response = await app.request(path, {
@@ -2734,6 +2734,39 @@ test('happy hour rush drops price once in final hour, alerts nearby followers, a
   const htmlText = await dealHtml.text()
   assert.match(htmlText, /Artisan Sourdough/)
   assert.match(htmlText, /lastcart:\/\/deal\//)
+
+  // Reject Happy Hour lead time over 2 days (2880 mins) or under 15 mins
+  const over2DaysHh = await request('/v1/merchant/batches', {
+    method: 'POST', token: merchantKey,
+    payload: {
+      name: 'Too Early HH', brand: 'Oven', category: 'Bakery',
+      dateType: 'Best before', dateAt: now + 72 * 3600_000, pickupUntil: now + 72 * 3600_000,
+      listingKind: 'item', dietary: ['pure_veg'],
+      pricePaise: 8000, originalPaise: 10000, stock: 2, showContact: true,
+      happyHourEnabled: true, happyHourExtraPct: 20, happyHourLeadMins: 2881, termsVersion: TERMS_VERSION,
+    },
+  })
+  assert.equal(over2DaysHh.status, 400)
+
+  // Verify custom 2-day (48 hr = 2880 mins) pre-expiry rush triggers cleanly at 36 hrs left
+  const twoDayItem = await request('/v1/merchant/batches', {
+    method: 'POST', token: merchantKey,
+    payload: {
+      name: 'Two Day Rush Loaf', brand: 'Oven', category: 'Bakery',
+      dateType: 'Best before', dateAt: now + 36 * 3600_000, pickupUntil: now + 36 * 3600_000,
+      listingKind: 'item', dietary: ['pure_veg'],
+      pricePaise: 10000, originalPaise: 14000, stock: 2, showContact: false,
+      happyHourEnabled: true, happyHourExtraPct: 20, happyHourLeadMins: 2880, termsVersion: TERMS_VERSION,
+    },
+  })
+  assert.equal(twoDayItem.status, 201)
+  assert.equal(twoDayItem.body.happyHourLeadMins, 2880)
+
+  const twoDayDrops = await triggerHappyHourDrops(DB, now)
+  assert.equal(twoDayDrops, 1)
+  const twoDayRow = await DB.prepare('SELECT price_paise AS pricePaise, happy_hour_triggered_at AS triggeredAt FROM batches WHERE id=?').bind(twoDayItem.body.id).first()
+  assert.equal(twoDayRow.pricePaise, 8000)
+  assert.ok(twoDayRow.triggeredAt > 0)
 
   // Customer can list and delete craving alerts
   const listed = await request('/v1/customer/cravings', { token: customerToken })
