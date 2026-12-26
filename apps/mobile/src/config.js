@@ -29,6 +29,7 @@ export function resolveApiConfig({ rawUrl = process.env.EXPO_PUBLIC_API_URL, dev
       publicBaseOrigin: DEFAULT_API_ORIGIN,
       termsUrl: `${DEFAULT_API_ORIGIN}/terms`,
       privacyUrl: `${DEFAULT_API_ORIGIN}/privacy`,
+      billingUrl: `${DEFAULT_API_ORIGIN}/billing`,
     }
   }
   const validated = configured ? safeOrigin(configured, devMode) : null
@@ -38,7 +39,8 @@ export function resolveApiConfig({ rawUrl = process.env.EXPO_PUBLIC_API_URL, dev
     publicBaseOrigin: apiOrigin,
     termsUrl: `${apiOrigin}/terms`,
     privacyUrl: `${apiOrigin}/privacy`,
+    billingUrl: `${apiOrigin}/billing`,
   }
 }
 
-export const { apiOrigin, publicBaseOrigin, termsUrl, privacyUrl } = resolveApiConfig()
+export const { apiOrigin, publicBaseOrigin, termsUrl, privacyUrl, billingUrl } = resolveApiConfig()

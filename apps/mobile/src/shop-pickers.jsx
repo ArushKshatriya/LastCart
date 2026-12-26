@@ -1,12 +1,16 @@
 import { inIndiaBounds } from '@lastcart/shared'
+import * as Clipboard from 'expo-clipboard'
 import { useEffect, useRef, useState } from 'react'
 import { Platform, ScrollView, StyleSheet, View } from 'react-native'
 import Animated, { FadeInUp, useReducedMotion } from 'react-native-reanimated'
-import { ArrowUpRight, ChevronRight } from './icons'
+import { billingUrl } from './config'
+import { hapticLight } from './haptics'
+import { ArrowUpRight, Check, ChevronRight } from './icons'
 import { intlLocale, useT } from './i18n'
 import { detectCurrentLocation } from './location'
 import { ShopPinMap } from './radar-map'
 import { onAccent, themedStyles, useTheme } from './theme'
+import { showToast } from './toast'
 import { AnimatedPress, AnimatedRotate, Button, Collapsible, Label, Sheet } from './ui'
 
 export function formatIstInput(ms) {
@@ -479,7 +483,22 @@ export function BillingSection({ billing, money, lang, onOpenWebPortal = undefin
   const { t } = useT()
   const reduced = useReducedMotion()
   const [openFaq, setOpenFaq] = useState('faq1')
+  const [copiedBillingUrl, setCopiedBillingUrl] = useState(false)
+  const copyTimerRef = useRef(/** @type {ReturnType<typeof setTimeout> | null} */ (null))
   const data = billing.data
+
+  useEffect(() => () => {
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
+  }, [])
+
+  async function copyBillingAddress() {
+    hapticLight()
+    await Clipboard.setStringAsync(billingUrl).catch(() => {})
+    setCopiedBillingUrl(true)
+    showToast({ message: t('billingLinkCopiedToast'), tone: 'purple', seconds: 4 })
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
+    copyTimerRef.current = setTimeout(() => setCopiedBillingUrl(false), 2600)
+  }
   const activeProPlan = resolveActiveProPlan(data)
   const isMonthlyActive = activeProPlan === 'monthly'
   const isYearlyActive = activeProPlan === 'yearly'
@@ -554,9 +573,34 @@ export function BillingSection({ billing, money, lang, onOpenWebPortal = undefin
       </View>
 
       {isIos ? (
-        <View style={styles.card}>
-          <Label size={11} bold tone={color.purple}>{t('billingIosNoteTitle')}</Label>
+        <View style={[styles.card, styles.portalCard]}>
+          <View style={[styles.badge, { backgroundColor: color.mode === 'light' ? '#FFFFFF' : '#2C254B', alignSelf: 'flex-start' }]}>
+            <Label size={10} bold tone={color.purple}>{t('billingIosNoteTitle')}</Label>
+          </View>
+          <Label display size={20}>{t('billingIosGuideTitle')}</Label>
           <Label size={13} tone={color.muted}>{t('billingIosNoteBody')}</Label>
+          <View style={styles.stepsBox}>
+            <Label size={12.5} tone={color.text}>{t('billingIosStep1')}</Label>
+            <Label size={12.5} tone={color.text}>{t('billingIosStep2')}</Label>
+            <Label size={12.5} tone={color.text}>{t('billingIosStep3')}</Label>
+            <Label size={12.5} tone={color.text}>{t('billingIosStep4')}</Label>
+          </View>
+          <Label size={10} bold tone={color.muted}>{t('billingCopyUrlLabel')}</Label>
+          <AnimatedPress
+            accessibilityRole="button"
+            accessibilityLabel={`${t('billingCopyLinkBtn')} ${billingUrl}`}
+            pressScale={0.97}
+            onPress={copyBillingAddress}
+            style={[styles.copyUrlBox, copiedBillingUrl && styles.copyUrlBoxCopied]}
+          >
+            <Label bold size={12} selectable style={styles.copyUrlText}>{billingUrl}</Label>
+            <View style={[styles.copyPill, copiedBillingUrl && styles.copyPillDone]}>
+              {copiedBillingUrl ? <Check size={13} color={onAccent} /> : null}
+              <Label size={11} bold tone={copiedBillingUrl ? onAccent : color.acid}>
+                {copiedBillingUrl ? t('billingCopiedLinkBtn') : t('billingCopyLinkBtn')}
+              </Label>
+            </View>
+          </AnimatedPress>
         </View>
       ) : (
         <>
@@ -652,6 +696,18 @@ const getStyles = themedStyles(color => StyleSheet.create({
     marginTop: 4, minHeight: 48, borderRadius: 14, backgroundColor: '#C8E337',
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 16,
   },
+  stepsBox: { backgroundColor: color.surface, borderRadius: 14, padding: 12, gap: 6 },
+  copyUrlBox: {
+    backgroundColor: color.panel, borderRadius: 14, padding: 11,
+    flexDirection: 'row', alignItems: 'center', gap: 10,
+  },
+  copyUrlBoxCopied: { backgroundColor: color.accentSurface },
+  copyUrlText: { flex: 1, fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace' },
+  copyPill: {
+    flexDirection: 'row', alignItems: 'center', gap: 4,
+    paddingHorizontal: 10, paddingVertical: 7, borderRadius: 10, backgroundColor: color.accentSurface,
+  },
+  copyPillDone: { backgroundColor: '#C8E337' },
   packHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   badge: { paddingHorizontal: 9, paddingVertical: 4, borderRadius: 999, backgroundColor: color.accentSurface },
   badgeActive: { backgroundColor: '#C8E337' },
