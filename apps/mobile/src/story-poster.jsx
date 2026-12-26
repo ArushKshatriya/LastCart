@@ -3,7 +3,7 @@ import { useRef, useState } from 'react'
 import { Alert, Image, Linking, Modal, Platform, ScrollView, Share, StyleSheet, View, useWindowDimensions } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { publicBaseOrigin } from './config'
-import { Share2, X, Zap } from './icons'
+import { Download, Share2, X, Zap } from './icons'
 import { intlLocale, tCategory, useT } from './i18n'
 import { accentFill, coralFill, onAccent, purpleFill, themedStyles, useTheme } from './theme'
 import { AnimatedPress, Button, Label, ProductImage } from './ui'
@@ -13,6 +13,9 @@ try { viewShotMod = require('react-native-view-shot') } catch {}
 
 let sharingMod = null
 try { sharingMod = require('expo-sharing') } catch {}
+
+let mediaLibMod = null
+try { mediaLibMod = require('expo-media-library') } catch {}
 
 function formatPosterDate(deal, lang) {
   const ms = Number(deal?.dateAt ?? deal?.pickupUntil ?? Date.now() + 86_400_000)
@@ -50,6 +53,7 @@ export function StoryPosterModal({ visible, deal, shopName, locality = '', close
   const { width: winWidth } = useWindowDimensions()
   const posterRef = useRef(null)
   const [sharingImage, setSharingImage] = useState(false)
+  const [downloadingImage, setDownloadingImage] = useState(false)
   const [statusNote, setStatusNote] = useState('')
 
   if (!visible || !deal) return null
@@ -64,20 +68,27 @@ export function StoryPosterModal({ visible, deal, shopName, locality = '', close
   const shopDisplay = (shopName || deal.shop || 'LASTCART SHOP').toUpperCase()
   const happyHourLive = Boolean(deal.happyHourTriggeredAt || deal.happyHourEnabled)
 
+  async function capturePosterPng(resultMode = 'tmpfile') {
+    if (typeof viewShotMod?.captureRef !== 'function' || !posterRef.current) return null
+    return viewShotMod.captureRef(posterRef.current, {
+      format: 'png',
+      quality: 1,
+      width: 1080,
+      height: 1920,
+      ...(resultMode === 'data-uri' ? { result: 'data-uri' } : {}),
+    })
+  }
+
   async function sharePosterImage() {
-    if (sharingImage) return
+    if (sharingImage || downloadingImage) return
     setStatusNote('')
     setSharingImage(true)
     try {
       const canCapture = Platform.OS !== 'web' && typeof viewShotMod?.captureRef === 'function' && posterRef.current
       const canShareFile = canCapture && sharingMod && await sharingMod.isAvailableAsync()
       if (canCapture && canShareFile) {
-        const uri = await viewShotMod.captureRef(posterRef.current, {
-          format: 'png',
-          quality: 1,
-          width: 1080,
-          height: 1920,
-        })
+        const uri = await capturePosterPng()
+        if (!uri) throw new Error('capture_failed')
         await sharingMod.shareAsync(uri, {
           mimeType: 'image/png',
           UTI: 'public.png',
@@ -91,6 +102,48 @@ export function StoryPosterModal({ visible, deal, shopName, locality = '', close
       Alert.alert(t('posterShareFailedTitle'), t('posterShareFailedBody'))
     } finally {
       setSharingImage(false)
+    }
+  }
+
+  async function downloadPosterImage() {
+    if (downloadingImage || sharingImage) return
+    setStatusNote('')
+    setDownloadingImage(true)
+    try {
+      if (Platform.OS === 'web') {
+        const dataUri = await capturePosterPng('data-uri')
+        if (!dataUri || typeof document === 'undefined') throw new Error('web_capture_failed')
+        const a = document.createElement('a')
+        a.href = dataUri
+        a.download = `lastcart-${String(deal.name || 'story').toLowerCase().replace(/[^a-z0-9]+/g, '-')}.png`
+        document.body.appendChild(a)
+        a.click()
+        a.remove()
+        setStatusNote(t('posterDownloadedNotice'))
+        return
+      }
+      const uri = await capturePosterPng()
+      if (!uri) throw new Error('capture_failed')
+      if (mediaLibMod?.Asset?.create && typeof mediaLibMod.requestPermissionsAsync === 'function') {
+        const perm = await mediaLibMod.requestPermissionsAsync(true).catch(() => ({ granted: false }))
+        if (!perm?.granted) {
+          Alert.alert(t('posterShareFailedTitle'), t('posterDownloadPermDenied'))
+          return
+        }
+        await mediaLibMod.Asset.create(uri)
+        setStatusNote(t('posterDownloadedNotice'))
+        return
+      }
+      if (sharingMod && await sharingMod.isAvailableAsync()) {
+        await sharingMod.shareAsync(uri, { mimeType: 'image/png', UTI: 'public.png', dialogTitle: t('posterDownloadBtn') })
+        setStatusNote(t('posterSharedNotice'))
+        return
+      }
+      Alert.alert(t('posterShareFailedTitle'), t('posterDownloadFailedBody'))
+    } catch {
+      Alert.alert(t('posterShareFailedTitle'), t('posterDownloadFailedBody'))
+    } finally {
+      setDownloadingImage(false)
     }
   }
 
@@ -205,10 +258,18 @@ export function StoryPosterModal({ visible, deal, shopName, locality = '', close
           {statusNote ? <Label size={12} bold tone={color.acid} style={{ textAlign: 'center' }}>{statusNote}</Label> : null}
 
           <View style={styles.actions}>
-            <Button primary disabled={sharingImage} onPress={sharePosterImage}>
+            <Button primary disabled={sharingImage || downloadingImage} onPress={sharePosterImage}>
               {sharingImage ? t('posterGeneratingBtn') : t('posterShareStoryBtn')}
             </Button>
-            <Button accent="purple" selected onPress={shareCaptionText}>
+            <Button accent="coral" selected disabled={downloadingImage || sharingImage} onPress={downloadPosterImage}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <Download size={15} color={onAccent} />
+                <Label bold tone={onAccent}>
+                  {downloadingImage ? t('posterDownloadingBtn') : t('posterDownloadBtn')}
+                </Label>
+              </View>
+            </Button>
+            <Button accent="purple" selected disabled={downloadingImage || sharingImage} onPress={shareCaptionText}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                 <Share2 size={15} color={onAccent} />
                 <Label bold tone={onAccent}>{t('posterShareWhatsAppBtn')}</Label>

@@ -33,6 +33,13 @@
         {
           "microphonePermission": "Allow LastCart to record voice descriptions for quick listing."
         }
+      ],
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "Allow LastCart to save promotional story posters to your photo library.",
+          "savePhotosPermission": "Allow LastCart to save promotional story posters to your photo library."
+        }
       ]
     ],
     "android": {
