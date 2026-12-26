@@ -5,9 +5,8 @@ import { useRouter } from 'expo-router'
 import { useState } from 'react'
 import { Platform, StyleSheet, TextInput, View } from 'react-native'
 import {
-  capabilities, completeProfile, connected, currentAccount, deleteAccount, registerDevice, signOut, unregisterDevice,
+  capabilities, completeProfile, connected, currentAccount, deleteAccount, registerDevice, resetAccountQueries, signOut, unregisterDevice,
 } from './api'
-import { resetAccountQueries } from './entry'
 import { useShop } from './state'
 import { Bell, ChevronRight, Edit, Key, LogOut, ShoppingBag, Trash, User } from './icons'
 import { money } from './demo'
@@ -166,42 +165,114 @@ export function AccountPanel({ children, completed = undefined, savings = 0 }) {
       {notice ? <Label tone={color.acid}>{t(notice)}</Label> : null}
       {signedIn && <ProfileRow Icon={Trash} disabled={act.isPending} destructive onPress={() => open('delete')}>{t('deleteAccountBtn')}</ProfileRow>}
       {act.isError && act.variables === 'exit' && <Label tone={color.orange}>{t('signOutError')}</Label>}
-      {mode === 'edit' && <Sheet title={t('editProfileTitle')} backLabel={t('backToProfileLabel')} close={() => { if (!editProfile.isPending) setMode(null) }}>
-        <Label bold size={11} tone={color.muted}>{t('fieldFullName').toUpperCase()}</Label>
-        <TextInput placeholder={t('fieldFullName')} placeholderTextColor={color.input.hint} accessibilityLabel={t('fieldFullName')} underlineColorAndroid="transparent"
-          maxLength={80} autoComplete="name" value={editName} onChangeText={setEditName} style={styles.field} />
-        <Label bold size={11} tone={color.muted}>{t('fieldPhoneWithHint').toUpperCase()}</Label>
-        <TextInput placeholder={t('fieldPhoneWithHint')} placeholderTextColor={color.input.hint} accessibilityLabel={t('fieldPhoneWithHint')} underlineColorAndroid="transparent"
-          keyboardType="phone-pad" autoComplete="tel" maxLength={20} value={editPhone} onChangeText={setEditPhone} style={styles.field} />
-        {editProfile.isError && <Label tone={color.orange}>{t('profileSaveError')}</Label>}
-        <Button primary disabled={editProfile.isPending || editName.trim().length < 2 || !/^\+?[0-9]{10,15}$/.test(editPhone.replace(/[\s().-]/g, ''))} onPress={() => editProfile.mutate()}>
-          {editProfile.isPending ? t('savingUpper') : t('saveProfileBtn')}
-        </Button>
-      </Sheet>}
-      {mode === 'delete' && <Sheet title={t('deleteAccountTitle')} backLabel={t('backToProfileLabel')} close={() => { if (!act.isPending) setMode(null) }}>
-        {signedIn?.provider === 'google' ? <>
-          <Label tone={color.orange}>
-            {t('deleteGoogleWarn')}
-          </Label>
-          <TextInput placeholder={t('typeDeletePlaceholder')} placeholderTextColor={color.input.hint} accessibilityLabel={t('typeDeleteA11y')} underlineColorAndroid="transparent"
-            autoCapitalize="characters" autoCorrect={false} maxLength={16} value={deleteConfirm} onChangeText={setDeleteConfirm} style={styles.field} />
-          {act.isError && <Label tone={color.orange}>{t('deleteErrorMsg')}</Label>}
-          <Button primary disabled={act.isPending || deleteConfirm.trim() !== 'DELETE'} onPress={() => act.mutate('delete')}>
-            {act.isPending ? t('pleaseWaitUpper') : t('permanentlyDeleteUpper')}
-          </Button>
-        </> : <>
-          <Label tone={color.orange}>
-            {t('deletePasswordWarn')}
-          </Label>
-          <TextInput placeholder={t('fieldPassword')} placeholderTextColor={color.input.hint} accessibilityLabel={t('fieldPassword')} underlineColorAndroid="transparent"
-            secureTextEntry maxLength={128} autoComplete="current-password" value={password} onChangeText={setPassword} style={styles.field} />
-          {act.isError && <Label tone={color.orange}>{t('deletePasswordErrorMsg')}</Label>}
-          <Button primary disabled={act.isPending || password.length < 8} onPress={() => act.mutate('delete')}>
-            {act.isPending ? t('pleaseWaitUpper') : t('permanentlyDeleteUpper')}
-          </Button>
-        </>}
-      </Sheet>}
+      {mode === 'edit' && (
+        <EditOwnerProfileSheet
+          editName={editName}
+          setEditName={setEditName}
+          editPhone={editPhone}
+          setEditPhone={setEditPhone}
+          editProfile={editProfile}
+          close={() => { if (!editProfile.isPending) setMode(null) }}
+        />
+      )}
+      {mode === 'delete' && (
+        <DeleteAccountSheet
+          signedIn={signedIn}
+          password={password}
+          setPassword={setPassword}
+          deleteConfirm={deleteConfirm}
+          setDeleteConfirm={setDeleteConfirm}
+          pending={act.isPending}
+          isError={act.isError}
+          onDelete={() => act.mutate('delete')}
+          close={() => { if (!act.isPending) setMode(null) }}
+        />
+      )}
     </>
+  )
+}
+
+export function EditOwnerProfileSheet({ editName, setEditName, editPhone, setEditPhone, editProfile, close, backLabel = undefined }) {
+  const color = useTheme()
+  const styles = getStyles(color)
+  const { t } = useT()
+  return (
+    <Sheet title={t('editProfileTitle')} backLabel={backLabel || t('backToProfileLabel')} close={close}>
+      <Label bold size={11} tone={color.muted}>{t('fieldFullName').toUpperCase()}</Label>
+      <TextInput placeholder={t('fieldFullName')} placeholderTextColor={color.input.hint} accessibilityLabel={t('fieldFullName')} underlineColorAndroid="transparent"
+        maxLength={80} autoComplete="name" value={editName} onChangeText={setEditName} style={styles.field} />
+      <Label bold size={11} tone={color.muted}>{t('fieldPhoneWithHint').toUpperCase()}</Label>
+      <TextInput placeholder={t('fieldPhoneWithHint')} placeholderTextColor={color.input.hint} accessibilityLabel={t('fieldPhoneWithHint')} underlineColorAndroid="transparent"
+        keyboardType="phone-pad" autoComplete="tel" maxLength={20} value={editPhone} onChangeText={setEditPhone} style={styles.field} />
+      {editProfile.isError && <Label tone={color.orange}>{t('profileSaveError')}</Label>}
+      <Button primary disabled={editProfile.isPending || editName.trim().length < 2 || !/^\+?[0-9]{10,15}$/.test(editPhone.replace(/[\s().-]/g, ''))} onPress={() => editProfile.mutate()}>
+        {editProfile.isPending ? t('savingUpper') : t('saveProfileBtn')}
+      </Button>
+    </Sheet>
+  )
+}
+
+export function DeleteAccountSheet({ signedIn, password, setPassword, deleteConfirm, setDeleteConfirm, pending, isError, onDelete, close, backLabel = undefined }) {
+  const color = useTheme()
+  const styles = getStyles(color)
+  const { t } = useT()
+  const isGoogle = signedIn?.provider === 'google'
+  const canDelete = isGoogle
+    ? deleteConfirm.trim() === 'DELETE'
+    : password.length >= 8 && deleteConfirm.trim() === 'DELETE'
+  return (
+    <Sheet title={t('deleteAccountTitle')} backLabel={backLabel || t('backToProfileLabel')} close={close}>
+      {isGoogle ? (
+        <>
+          <Label tone={color.orange}>{t('deleteGoogleWarn')}</Label>
+          <TextInput
+            placeholder={t('typeDeletePlaceholder')}
+            placeholderTextColor={color.input.hint}
+            accessibilityLabel={t('typeDeleteA11y')}
+            underlineColorAndroid="transparent"
+            autoCapitalize="characters"
+            autoCorrect={false}
+            maxLength={16}
+            value={deleteConfirm}
+            onChangeText={setDeleteConfirm}
+            style={styles.field}
+          />
+          {isError && <Label tone={color.orange}>{t('deleteErrorMsg')}</Label>}
+        </>
+      ) : (
+        <>
+          <Label tone={color.orange}>{t('deletePasswordWarn')}</Label>
+          <TextInput
+            placeholder={t('fieldPassword')}
+            placeholderTextColor={color.input.hint}
+            accessibilityLabel={t('fieldPassword')}
+            underlineColorAndroid="transparent"
+            secureTextEntry
+            maxLength={128}
+            autoComplete="current-password"
+            value={password}
+            onChangeText={setPassword}
+            style={styles.field}
+          />
+          <TextInput
+            placeholder={t('typeDeletePlaceholder')}
+            placeholderTextColor={color.input.hint}
+            accessibilityLabel={t('typeDeleteA11y')}
+            underlineColorAndroid="transparent"
+            autoCapitalize="characters"
+            autoCorrect={false}
+            maxLength={16}
+            value={deleteConfirm}
+            onChangeText={setDeleteConfirm}
+            style={styles.field}
+          />
+          {isError && <Label tone={color.orange}>{t('deletePasswordErrorMsg')}</Label>}
+        </>
+      )}
+      <Button accent="coral" selected disabled={pending || !canDelete} onPress={onDelete}>
+        {pending ? t('pleaseWaitUpper') : t('permanentlyDeleteUpper')}
+      </Button>
+    </Sheet>
   )
 }
 

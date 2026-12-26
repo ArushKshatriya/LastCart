@@ -6,6 +6,14 @@ import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { apiOrigin } from './config'
 import { deals } from './demo'
 import { googleAuth, isExpoGo } from './google-auth'
+import { useShop } from './state'
+
+export function resetAccountQueries(client) {
+  useShop.getState().clearShopAddresses()
+  for (const key of ['account', 'reservations', 'customer-stats', 'followed-shops', 'pickup-preferences', 'pickup-notifications', 'shop-applications', 'merchant-stock', 'merchant-billing', 'merchant-analytics', 'merchant-pickups']) {
+    void client.resetQueries({ queryKey: [key] })
+  }
+}
 
 const origin = apiOrigin
 export const connected = Boolean(origin)

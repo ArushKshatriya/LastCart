@@ -840,7 +840,7 @@ app.post('/v1/customer/merchant-application', async c => {
 })
 app.get('/v1/customer/merchant-application', async c => {
   const { results } = await db(c).prepare(`
-    SELECT a.id,a.shop_id AS shopId,a.status,s.name,s.locality,
+    SELECT a.id,a.shop_id AS shopId,a.status,s.name,s.locality,a.phone,
       CASE WHEN s.latitude<>0 OR s.longitude<>0 THEN 1 ELSE 0 END AS locationMatched,
       a.address_json AS addressJson,s.latitude,s.longitude
     FROM merchant_applications a
@@ -1122,6 +1122,39 @@ app.patch('/v1/merchant/radar', async c => {
       .bind(c.get('shop'), c.get('shop'), 'shop_radar_toggled', input.data.showOnRadar ? 'visible' : 'hidden', Date.now()),
   ])
   return c.json({ showOnRadar: input.data.showOnRadar })
+})
+app.patch('/v1/merchant/profile', async c => {
+  if (c.get('merchantAuthType') === 'key') return fail(c, 403, 'account_required')
+  const input = await json(c, z.object({
+    name: z.string().trim().min(2).max(80).optional(),
+    phone: z.string().trim().transform(v => v.replace(/[\s().-]/g, '')).pipe(z.string().regex(/^\+?[0-9]{10,15}$/)).optional(),
+  }).refine(data => data.name !== undefined || data.phone !== undefined))
+  if (!input.success) {
+    const field = input.error?.issues?.[0]?.path?.[0]
+    return fail(c, 400, field === 'phone' ? 'invalid_shop_phone' : 'invalid_shop_name')
+  }
+  const row = await db(c).prepare(`
+    SELECT s.id AS shopId, s.name, COALESCE(a.phone, '') AS phone
+    FROM shops s
+    LEFT JOIN merchant_applications a ON a.id=(SELECT id FROM merchant_applications WHERE shop_id=s.id ORDER BY created_at,id LIMIT 1)
+    WHERE s.id=?
+  `).bind(c.get('shop')).first()
+  if (!row) return fail(c, 404, 'application_not_found')
+  const nextName = input.data.name ?? row.name
+  const nextPhone = input.data.phone ?? row.phone
+  const now = Date.now()
+  await db(c).batch([
+    ...(input.data.name !== undefined ? [
+      db(c).prepare('UPDATE shops SET name=? WHERE id=?').bind(nextName, c.get('shop')),
+      db(c).prepare('UPDATE batch_search SET shop=? WHERE batch_id IN (SELECT id FROM batches WHERE shop_id=?)').bind(nextName, c.get('shop')),
+    ] : []),
+    ...(input.data.phone !== undefined ? [
+      db(c).prepare('UPDATE merchant_applications SET phone=? WHERE shop_id=?').bind(nextPhone, c.get('shop')),
+    ] : []),
+    db(c).prepare('INSERT INTO audit_logs(shop_id,entity_id,event,detail,created_at) VALUES(?,?,?,?,?)')
+      .bind(c.get('shop'), c.get('shop'), 'shop_profile_updated', nextName, now),
+  ])
+  return c.json({ shopId: c.get('shop'), name: nextName, phone: nextPhone })
 })
 app.patch('/v1/merchant/timings', async c => {
   if (c.get('merchantAuthType') === 'key') return fail(c, 403, 'account_required')

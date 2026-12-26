@@ -10,11 +10,12 @@ import { AppState, Alert, Image, Keyboard, KeyboardAvoidingView, Linking, Platfo
 import Animated, { FadeIn, FadeInDown, useAnimatedStyle, useReducedMotion, useSharedValue, withSequence, withTiming } from 'react-native-reanimated'
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import Svg, { Path } from 'react-native-svg'
-import { capabilities, completeProfile, connected, createBillingCheckout, currentAccount, lookupPin, merchantApplications, parseVoiceListing, registerShop, resendVerification, sendReset, shopRequest, signIn, signInWithGoogle, signOut, signUp, uploadBatchImage } from './api'
+import { capabilities, completeProfile, connected, createBillingCheckout, currentAccount, deleteAccount, lookupPin, merchantApplications, parseVoiceListing, registerShop, resendVerification, resetAccountQueries, sendReset, shopRequest, signIn, signInWithGoogle, signOut, signUp, uploadBatchImage } from './api'
+import { DeleteAccountSheet, EditOwnerProfileSheet, ProfileCard, ProfileRow, ProfileSectionLabel } from './account'
 import { apiOrigin, publicBaseOrigin, termsUrl } from './config'
 import { supportsNativeGoogle } from './google-auth'
-import { ArrowUpRight, BarChart, CreditCard, MapPin, Package, PlusSquare, ScanLine, ShoppingBag, User, Zap } from './icons'
-import { languages, tAuthError, tCategory, tDateType, tDietary, tMerchantError, tModeration, useT } from './i18n'
+import { ArrowUpRight, BarChart, Clock, CreditCard, Edit, Key, LogOut, MapPin, Package, PlusSquare, ScanLine, ShoppingBag, Trash, User, Zap } from './icons'
+import { languages, tAuthError, tCategory, tDateType, tDietary, tLocality, tMerchantError, tModeration, useT } from './i18n'
 import { detectCurrentLocation } from './location'
 import { hapticLight, hapticMedium, hapticSuccess, hapticWarning } from './haptics'
 import { QrScanner } from './qr-scanner'
@@ -39,13 +40,6 @@ const modeKeys = {
   reset: 'modeReset',
   verify: 'modeVerify',
   google_details: 'modeGoogleDetails',
-}
-
-export function resetAccountQueries(client) {
-  useShop.getState().clearShopAddresses()
-  for (const key of ['account', 'reservations', 'customer-stats', 'followed-shops', 'pickup-preferences', 'pickup-notifications', 'shop-applications', 'merchant-stock', 'merchant-billing', 'merchant-analytics', 'merchant-pickups']) {
-    void client.resetQueries({ queryKey: [key] })
-  }
 }
 
 /** @param {(key: string, vars?: Record<string, string | number>) => string} t @param {string | { key: string, vars?: Record<string, string | number> } | null | undefined} msg */
@@ -1219,12 +1213,69 @@ export function Shopkeeper() {
       triggerVerifyShake()
     },
   })
+  const [shopProfileModal, setShopProfileModal] = useState(/** @type {null | 'shop_details' | 'owner_profile' | 'delete_account'} */ (null))
+  const [editShopName, setEditShopName] = useState('')
+  const [editShopPhone, setEditShopPhone] = useState('')
+  const [ownerEditName, setOwnerEditName] = useState('')
+  const [ownerEditPhone, setOwnerEditPhone] = useState('')
+  const [deletePassword, setDeletePassword] = useState('')
+  const [deleteConfirm, setDeleteConfirm] = useState('')
   const exit = useMutation({
     mutationFn: signOut,
     onSettled: () => {
       resetAccountQueries(client)
       useShop.getState().setEntryRole(null)
       router.replace('/welcome')
+    },
+  })
+  const editShopProfile = useMutation({
+    mutationFn: () => shopRequest(shopId, '/profile', {
+      method: 'PATCH',
+      body: { name: editShopName.trim(), phone: editShopPhone.trim() },
+    }),
+    onSuccess: updated => {
+      hapticSuccess()
+      client.setQueryData(['shop-applications'], /** @param {{ items?: any[] } | undefined} current */ current => {
+        if (!current || !Array.isArray(current.items)) return current
+        return {
+          ...current,
+          items: current.items.map(item => (
+            item.shopId === shopId
+              ? { ...item, name: updated?.name ?? item.name, phone: updated?.phone ?? item.phone }
+              : item
+          )),
+        }
+      })
+      void applications.refetch()
+      for (const key of ['deals', 'saved-deals', 'deal', 'related-deals', 'nearby-shops', 'shop-summary', 'followed-shops']) {
+        void client.invalidateQueries({ queryKey: [key] })
+      }
+      setShopProfileModal(null)
+      showToast({ message: t('shopProfileSavedToast'), seconds: 5 })
+    },
+    onError: () => hapticWarning(),
+  })
+  const editOwnerProfile = useMutation({
+    mutationFn: () => completeProfile({ name: ownerEditName.trim(), phone: ownerEditPhone.trim(), termsVersion: TERMS_VERSION }),
+    onSuccess: updated => {
+      hapticSuccess()
+      client.setQueryData(['account'], updated)
+      setShopProfileModal(null)
+      showToast({ message: t('profileSavedNotice'), seconds: 5 })
+    },
+    onError: () => hapticWarning(),
+  })
+  const removeAccount = useMutation({
+    mutationFn: () => deleteAccount(deletePassword),
+    onSuccess: () => {
+      hapticSuccess()
+      resetAccountQueries(client)
+      useShop.getState().setEntryRole(null)
+      router.replace('/welcome')
+    },
+    onError: () => {
+      hapticWarning()
+      void client.invalidateQueries({ queryKey: ['account'] })
     },
   })
 
@@ -2947,140 +2998,268 @@ export function Shopkeeper() {
               onStartCheckout={startWebBilling} checkoutPlan={checkoutPlan} />
           )}
 
-          {shopTab === 'shop' && (
-            <View style={styles.form}>
-              <Label display size={34}>{shop.name}</Label>
-              <Label size={11} bold tone={color.muted}>{t('shopSectionOverview')}</Label>
-              <View style={styles.shopSectionCard}>
-                <Label bold tone={color.acid}>{t('shopStatusVerified')}</Label>
-                {(() => {
-                  const savedAddr = shop.address ?? savedShopAddresses?.[shopId] ?? {}
-                  const addrSummary = [savedAddr.shopNumber, savedAddr.street, savedAddr.area, savedAddr.city ?? shop.locality, savedAddr.state, savedAddr.pin].filter(Boolean).join(', ')
-                  return addrSummary ? <Label size={12} tone={color.text}>{addrSummary}</Label> : null
-                })()}
-                <Label size={12} tone={shopTimings.openTime && shopTimings.closeTime ? color.text : color.orange}>
-                  {shopTimings.openTime && shopTimings.closeTime
-                    ? t('shopTimingsDisplay', { open: formatClockTime(shopTimings.openTime, lang), close: formatClockTime(shopTimings.closeTime, lang) })
-                    : t('shopTimingsNotSet')}
-                </Label>
-                <Label tone={color.muted}>
-                  {t(shop.locationMatched === 0 ? 'shopStatusLocationPending' : 'shopStatusLocationMatched')}
-                </Label>
-                {(() => {
-                  const showOnRadar = shop.showOnRadar !== false && shop.address?.showOnRadar !== false
-                  const radarSub = !showOnRadar
-                    ? t('showOnRadarSubOff')
-                    : (shop.locationMatched === 0 ? t('showOnRadarSubNeedsPin') : t('showOnRadarSubOn'))
-                  return (
-                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingTop: 4 }}>
-                      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                        <Label bold size={14}>{t('showOnRadarLabel')}</Label>
-                        <Label size={12} tone={showOnRadar && shop.locationMatched === 0 ? color.orange : color.muted}>{radarSub}</Label>
-                      </View>
-                      <Switch
-                        accessibilityLabel={t('showOnRadarLabel')}
-                        accessibilityRole="switch"
-                        accessibilityState={{ checked: showOnRadar }}
-                        disabled={busy}
-                        value={showOnRadar}
-                        onValueChange={nextVal => {
-                          setNotice(null)
-                          change.mutate({ path: '/radar', method: 'PATCH', body: { showOnRadar: Boolean(nextVal) } })
-                        }}
-                        trackColor={{ false: color.buttonFill, true: color.acid }}
-                        thumbColor={showOnRadar ? onAccent : color.text}
-                      />
+          {shopTab === 'shop' && (() => {
+            const savedAddr = shop.address ?? savedShopAddresses?.[shopId] ?? {}
+            const addrSummary = [savedAddr.shopNumber, savedAddr.street, savedAddr.area, savedAddr.city ?? shop.locality, savedAddr.state, savedAddr.pin].filter(Boolean).join(', ')
+            const showOnRadar = shop.showOnRadar !== false && shop.address?.showOnRadar !== false
+            const radarSub = !showOnRadar
+              ? t('showOnRadarSubOff')
+              : (shop.locationMatched === 0 ? t('showOnRadarSubNeedsPin') : t('showOnRadarSubOn'))
+            const displayPhone = shop.phone || account.data?.phone || ''
+            const initials = (shop.name || account.data?.name || account.data?.email || 'LC').slice(0, 2).toUpperCase()
+            const hoursSubtitle = shopTimings.openTime && shopTimings.closeTime
+              ? t('shopTimingsDisplay', { open: formatClockTime(shopTimings.openTime, lang), close: formatClockTime(shopTimings.closeTime, lang) })
+              : t('shopTimingsNotSet')
+            return (
+              <View style={styles.form}>
+                <View style={styles.shopSectionCard}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                    <View style={{ width: 48, height: 48, borderRadius: 24, backgroundColor: accentFill, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                      <Label bold size={18} tone={onAccent}>{initials}</Label>
                     </View>
-                  )
-                })()}
-                <View style={styles.recovery}>
+                    <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                      <Label display size={28} numberOfLines={2}>{shop.name}</Label>
+                      {account.data && (
+                        <Label size={12} tone={color.muted} numberOfLines={2}>
+                          {account.data.name ? `${account.data.name} · ` : ''}{account.data.email}{displayPhone ? ` · ${displayPhone}` : ''}
+                        </Label>
+                      )}
+                    </View>
+                    <View style={{ gap: 4, alignItems: 'flex-end' }}>
+                      <View style={{ paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8, backgroundColor: color.accentSurface }}>
+                        <Label bold size={10} tone={color.acid}>{t('shopVerifiedChip')}</Label>
+                      </View>
+                      {account.data && (
+                        <View style={{ paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8, backgroundColor: color.purpleSurface }}>
+                          <Label bold size={10} tone={color.purple}>
+                            {account.data.provider === 'google' ? t('providerGoogle') : t('providerEmail')}
+                          </Label>
+                        </View>
+                      )}
+                    </View>
+                  </View>
+                  <Label size={12} tone={color.muted}>
+                    {t(shop.locationMatched === 0 ? 'shopStatusLocationPending' : 'shopStatusLocationMatched')}
+                  </Label>
+                </View>
+
+                <ProfileSectionLabel>{t('shopSectionOverview')}</ProfileSectionLabel>
+                <ProfileCard>
+                  <ProfileRow
+                    Icon={Edit}
+                    subtitle={displayPhone ? t('editShopProfileSub', { name: shop.name, phone: displayPhone }) : shop.name}
+                    onPress={() => {
+                      hapticLight()
+                      editShopProfile.reset()
+                      setEditShopName(shop.name || '')
+                      setEditShopPhone(displayPhone)
+                      setShopProfileModal('shop_details')
+                    }}
+                  >
+                    {t('editShopProfileBtn')}
+                  </ProfileRow>
+                  <ProfileRow
+                    Icon={MapPin}
+                    divided
+                    subtitle={addrSummary || tLocality(lang, shop.locality)}
+                    onPress={() => {
+                      hapticLight()
+                      openEditAddress()
+                    }}
+                  >
+                    {t('editAddressBtn')}
+                  </ProfileRow>
+                  <ProfileRow
+                    Icon={Clock}
+                    divided
+                    subtitle={hoursSubtitle}
+                    onPress={() => {
+                      hapticLight()
+                      setShopTimePicker('shopOpen')
+                    }}
+                  >
+                    {t('editShopTimingsBtn')}
+                  </ProfileRow>
+                  <ProfileRow
+                    Icon={Package}
+                    divided
+                    detail={stock.data?.items ? String(stock.data.items.length) : undefined}
+                    onPress={() => selectNavTab('stock')}
+                  >
+                    {t('inventory')}
+                  </ProfileRow>
+                </ProfileCard>
+
+                <View style={styles.shopSectionCard}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+                    <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                      <Label bold size={14}>{t('showOnRadarLabel')}</Label>
+                      <Label size={12} tone={showOnRadar && shop.locationMatched === 0 ? color.orange : color.muted}>{radarSub}</Label>
+                    </View>
+                    <Switch
+                      accessibilityLabel={t('showOnRadarLabel')}
+                      accessibilityRole="switch"
+                      accessibilityState={{ checked: showOnRadar }}
+                      disabled={busy}
+                      value={showOnRadar}
+                      onValueChange={nextVal => {
+                        setNotice(null)
+                        change.mutate({ path: '/radar', method: 'PATCH', body: { showOnRadar: Boolean(nextVal) } })
+                      }}
+                      trackColor={{ false: color.buttonFill, true: color.acid }}
+                      thumbColor={showOnRadar ? onAccent : color.text}
+                    />
+                  </View>
                   {shop.locationMatched === 0 && (
-                    <Button disabled={busy} onPress={() => change.mutate({ path: '/location' })}>
+                    <Button accent="purple" disabled={busy} onPress={() => change.mutate({ path: '/location' })}>
                       {t('retryAddressMatchBtn')}
                     </Button>
                   )}
-                  <Button disabled={busy} onPress={openEditAddress}>{t('editAddressBtn')}</Button>
-                  <Button disabled={busy} onPress={() => selectNavTab('stock')}>
-                    {`${t('inventory')}${stock.data?.items ? ` (${stock.data.items.length})` : ''}`}
-                  </Button>
                 </View>
-              </View>
 
-              <Label size={11} bold tone={color.muted}>{t('shopSectionShops')}</Label>
-              <View style={styles.shopSectionCard}>
-                {shops.length > 1 && <View style={styles.recovery}>{shops.map(item =>
-                  <Button key={item.shopId} selected={shopId === item.shopId} disabled={busy} onPress={() => {
-                    setSelectedShop(item.shopId)
-                    setListingForm({ stock: '1' })
-                    setListingSubmitError(null)
-                    setBagItems([])
-                    setBagDraft({ name: '', qty: '1', mrp: '' })
-                    setBagError('')
-                    setDatePickerField(null)
-                    setListingTerms(false)
-                    setShowContact(true)
-                    setListingKind('item')
-                    setDietary([])
-                    setCategory('Bakery')
-                    setDateType('Use by')
-                    setPickupCode('')
-                    setScanningQr(false)
-                    change.reset()
-                    setNotice(null)
-                  }}>{item.name}</Button>
-                )}</View>}
-                <Button disabled={busy} onPress={() => {
-                  registration.reset()
-                  setShopValidation(null)
-                  setShopForm({})
-                  setShopTimings({ openTime: '', closeTime: '' })
-                  setPinCoords(null)
-                  lastAutoPinRef.current = ''
-                  setEditingAddress(false)
-                  setSetup(true)
-                }}>{t('addAnotherShopBtn')}</Button>
-              </View>
-
-              <Label size={11} bold tone={color.muted}>{t('shopSectionPlan')}</Label>
-              <View style={styles.shopSectionCard}>
-                {billing.isPending && <Label tone={color.muted}>{t('loadingShops')}</Label>}
-                {billing.isError && <Button onPress={() => billing.refetch()}>{t('retryBilling')}</Button>}
-                {billing.data && <>
-                  <Label bold>{billing.data.pro ? t('proPlanSummary') : t('freePaidSummary', { freeRemaining: billing.data.freeRemaining, credits: billing.data.credits })}</Label>
-                  <Label tone={color.muted}>{t('billingRatesSummary', {
-                    monthly: money(billing.data.plans.monthly.pricePaise),
-                    yearly: money(billing.data.plans.yearly.pricePaise),
-                    item: money(billing.data.plans.item.pricePaise),
-                  })}</Label>
-                  <Button onPress={() => selectNavTab('billing')}>{t('openBillingTabBtn')}</Button>
-                </>}
-              </View>
-
-              <Label size={11} bold tone={color.muted}>{t('preferencesTitle')}</Label>
-              <View style={styles.shopSectionCard}>
-                <Label bold>{t('languageLabel')}</Label>
-                <View style={styles.recovery}>
-                  {languages.map(item => (
-                    <Button key={item.id} selected={lang === item.id} onPress={() => setLanguage(item.id)}>{item.label}</Button>
-                  ))}
+                <ProfileSectionLabel>{t('shopSectionShops')}</ProfileSectionLabel>
+                <View style={styles.shopSectionCard}>
+                  {shops.length > 1 && <View style={styles.recovery}>{shops.map(item =>
+                    <Button key={item.shopId} selected={shopId === item.shopId} accent="lime" disabled={busy} onPress={() => {
+                      setSelectedShop(item.shopId)
+                      setListingForm({ stock: '1' })
+                      setListingSubmitError(null)
+                      setBagItems([])
+                      setBagDraft({ name: '', qty: '1', mrp: '' })
+                      setBagError('')
+                      setDatePickerField(null)
+                      setListingTerms(false)
+                      setShowContact(true)
+                      setListingKind('item')
+                      setDietary([])
+                      setCategory('Bakery')
+                      setDateType('Use by')
+                      setPickupCode('')
+                      setScanningQr(false)
+                      change.reset()
+                      setNotice(null)
+                    }}>{item.name}</Button>
+                  )}</View>}
+                  <Button accent="purple" selected disabled={busy} onPress={() => {
+                    registration.reset()
+                    setShopValidation(null)
+                    setShopForm({})
+                    setShopTimings({ openTime: '', closeTime: '' })
+                    setPinCoords(null)
+                    lastAutoPinRef.current = ''
+                    setEditingAddress(false)
+                    setSetup(true)
+                  }}>{t('addAnotherShopBtn')}</Button>
                 </View>
-                <Label bold>{t('appearanceLabel')}</Label>
-                <View style={styles.recovery}>
-                  {Object.entries(shopAppearanceKeys).map(([value, key]) => (
-                    <Button key={value} selected={appearance === value} onPress={() => setAppearance(value)}>{t(key)}</Button>
-                  ))}
-                </View>
-                <Button onPress={openTerms}>{t('readShopkeeperTerms')}</Button>
-              </View>
 
-              <Label size={11} bold tone={color.muted}>{t('shopSectionAccount')}</Label>
-              <View style={styles.shopSectionCard}>
-                {account.data && <Label tone={color.muted}>{t('signedInAs', { email: account.data.email })}</Label>}
-                <Button disabled={busy} onPress={() => { useShop.getState().setEntryRole(null); router.replace('/welcome') }}>{t('changeRole')}</Button>
-                <Button disabled={busy || exit.isPending} onPress={() => exit.mutate()}>{t('signOut')}</Button>
+                <ProfileSectionLabel>{t('shopSectionPlan')}</ProfileSectionLabel>
+                <View style={styles.shopSectionCard}>
+                  {billing.isPending && <Label tone={color.muted}>{t('loadingShops')}</Label>}
+                  {billing.isError && <Button onPress={() => billing.refetch()}>{t('retryBilling')}</Button>}
+                  {billing.data && <>
+                    <Label bold>{billing.data.pro ? t('proPlanSummary') : t('freePaidSummary', { freeRemaining: billing.data.freeRemaining, credits: billing.data.credits })}</Label>
+                    <Label tone={color.muted}>{t('billingRatesSummary', {
+                      monthly: money(billing.data.plans.monthly.pricePaise),
+                      yearly: money(billing.data.plans.yearly.pricePaise),
+                      item: money(billing.data.plans.item.pricePaise),
+                    })}</Label>
+                    <Button primary onPress={() => selectNavTab('billing')}>{t('openBillingTabBtn')}</Button>
+                  </>}
+                </View>
+
+                <ProfileSectionLabel>{t('preferencesTitle')}</ProfileSectionLabel>
+                <View style={styles.shopSectionCard}>
+                  <Label bold>{t('languageLabel')}</Label>
+                  <View style={styles.recovery}>
+                    {languages.map(item => (
+                      <Button key={item.id} selected={lang === item.id} accent="lime" onPress={() => setLanguage(item.id)}>{item.label}</Button>
+                    ))}
+                  </View>
+                  <Label bold>{t('appearanceLabel')}</Label>
+                  <View style={styles.recovery}>
+                    {Object.entries(shopAppearanceKeys).map(([value, key]) => (
+                      <Button key={value} selected={appearance === value} accent="purple" onPress={() => setAppearance(value)}>{t(key)}</Button>
+                    ))}
+                  </View>
+                  <Button onPress={openTerms}>{t('readShopkeeperTerms')}</Button>
+                </View>
+
+                <ProfileSectionLabel>{t('accountSecurityTitle')}</ProfileSectionLabel>
+                <ProfileCard>
+                  {account.data && (
+                    <ProfileRow
+                      Icon={Edit}
+                      subtitle={t('editOwnerProfileSub')}
+                      onPress={() => {
+                        hapticLight()
+                        editOwnerProfile.reset()
+                        setOwnerEditName(account.data?.name || '')
+                        setOwnerEditPhone(account.data?.phone || shop.phone || '')
+                        setShopProfileModal('owner_profile')
+                      }}
+                    >
+                      {t('editProfileBtn')}
+                    </ProfileRow>
+                  )}
+                  {account.data && account.data.provider !== 'google' && features.data?.emailAuth && (
+                    <ProfileRow
+                      Icon={Key}
+                      divided
+                      subtitle={t('resetPasswordSub')}
+                      onPress={() => {
+                        hapticLight()
+                        router.push({ pathname: '/welcome', params: { role: 'shopkeeper', mode: 'reset', fromProfile: '1' } })
+                      }}
+                    >
+                      {t('resetPasswordBtn')}
+                    </ProfileRow>
+                  )}
+                  <ProfileRow
+                    Icon={ShoppingBag}
+                    divided={Boolean(account.data)}
+                    detail={t('changeDetailBadge')}
+                    subtitle={t('switchToShopperRoleSub')}
+                    onPress={() => {
+                      hapticLight()
+                      useShop.getState().setEntryRole('customer')
+                      router.replace('/(market)')
+                    }}
+                  >
+                    {t('changeRole')}
+                  </ProfileRow>
+                  <ProfileRow
+                    Icon={LogOut}
+                    divided
+                    disabled={busy || exit.isPending}
+                    subtitle={t('signOutSub')}
+                    onPress={() => {
+                      hapticLight()
+                      exit.mutate()
+                    }}
+                  >
+                    {exit.isPending ? t('signingOutBtn') : t('signOut')}
+                  </ProfileRow>
+                </ProfileCard>
+
+                {account.data && (
+                  <ProfileRow
+                    Icon={Trash}
+                    destructive
+                    disabled={busy || removeAccount.isPending}
+                    onPress={() => {
+                      hapticLight()
+                      removeAccount.reset()
+                      setDeletePassword('')
+                      setDeleteConfirm('')
+                      setShopProfileModal('delete_account')
+                    }}
+                  >
+                    {t('deleteAccountBtn')}
+                  </ProfileRow>
+                )}
               </View>
-            </View>
-          )}
+            )
+          })()}
           </Animated.View>
         </ScrollView>
       </KeyboardAvoidingView>
@@ -3105,9 +3284,87 @@ export function Shopkeeper() {
           close={() => setShopTimePicker(null)}
           onSelect={nextClock => {
             const fieldKey = shopTimePicker === 'shopOpen' ? 'openTime' : 'closeTime'
-            setShopTimings(current => ({ ...current, [fieldKey]: nextClock }))
+            const nextTimings = { ...shopTimings, [fieldKey]: nextClock }
+            setShopTimings(nextTimings)
+            if (shopTab === 'shop' && shopTimePicker === 'shopOpen') {
+              setShopTimePicker('shopClose')
+              return
+            }
             setShopTimePicker(null)
+            if (shopTab === 'shop' && shopId && nextTimings.openTime && nextTimings.closeTime) {
+              void shopRequest(shopId, '/timings', { method: 'PATCH', body: nextTimings }).then(savedTimings => {
+                saveShopAddress(shopId, { ...(savedShopAddresses?.[shopId] ?? shop?.address ?? {}), ...savedTimings })
+                void applications.refetch()
+                for (const key of ['deals', 'saved-deals', 'deal', 'related-deals', 'nearby-shops', 'shop-summary']) {
+                  void client.invalidateQueries({ queryKey: [key] })
+                }
+                showToast({ message: t('shopTimingsDisplay', { open: formatClockTime(nextTimings.openTime, lang), close: formatClockTime(nextTimings.closeTime, lang) }), seconds: 5 })
+              }).catch(() => {})
+            }
           }}
+        />
+      )}
+
+      {shopProfileModal === 'shop_details' && (
+        <Sheet
+          title={t('editShopProfileTitle')}
+          backLabel={t('backBtn')}
+          close={() => { if (!editShopProfile.isPending) setShopProfileModal(null) }}
+        >
+          <EntryField
+            label={t('shopNameFieldLabel')}
+            value={editShopName}
+            onChangeText={setEditShopName}
+            maxLength={80}
+          />
+          <EntryField
+            label={t('shopPhoneFieldLabel')}
+            value={editShopPhone}
+            onChangeText={setEditShopPhone}
+            keyboardType="phone-pad"
+            maxLength={20}
+          />
+          {editShopProfile.isError && (
+            <Label tone={color.orange}>{t('shopProfileSaveError')}</Label>
+          )}
+          <Button
+            primary
+            disabled={
+              editShopProfile.isPending
+              || editShopName.trim().length < 2
+              || !/^\+?[0-9]{10,15}$/.test(editShopPhone.replace(/[\s().-]/g, ''))
+            }
+            onPress={() => editShopProfile.mutate()}
+          >
+            {editShopProfile.isPending ? t('savingUpper') : t('saveShopProfileBtn')}
+          </Button>
+        </Sheet>
+      )}
+
+      {shopProfileModal === 'owner_profile' && (
+        <EditOwnerProfileSheet
+          editName={ownerEditName}
+          setEditName={setOwnerEditName}
+          editPhone={ownerEditPhone}
+          setEditPhone={setOwnerEditPhone}
+          editProfile={editOwnerProfile}
+          backLabel={t('backBtn')}
+          close={() => { if (!editOwnerProfile.isPending) setShopProfileModal(null) }}
+        />
+      )}
+
+      {shopProfileModal === 'delete_account' && (
+        <DeleteAccountSheet
+          signedIn={account.data}
+          password={deletePassword}
+          setPassword={setDeletePassword}
+          deleteConfirm={deleteConfirm}
+          setDeleteConfirm={setDeleteConfirm}
+          pending={removeAccount.isPending}
+          isError={removeAccount.isError}
+          onDelete={() => removeAccount.mutate()}
+          backLabel={t('backBtn')}
+          close={() => { if (!removeAccount.isPending) setShopProfileModal(null) }}
         />
       )}
 

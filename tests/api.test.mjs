@@ -3114,3 +3114,94 @@ test('live-alerts returns merged real-time shop drops, happy hour drops, craving
   assert.ok(feed.body.items.some(item => item.orderId === order.body.id && item.kind === 'expiring_soon'))
   assert.ok(feed.body.items.some(item => item.batchId === batchId && item.kind === 'shop_drop'))
 })
+
+test('PATCH /v1/merchant/profile updates shop name, contact phone, and search index', async t => {
+  const { DB, request } = await fixture(t)
+  const env = {
+    DB,
+    ALLOW_TEST_RESERVATIONS: '1',
+    PICKUP_SECRET: pickupSecret,
+    BETTER_AUTH_URL: 'https://lastcart.example.test',
+    BETTER_AUTH_SECRET: 'local-test-auth-secret-not-for-production',
+    FIREBASE_WEB_API_KEY: 'test-firebase-key',
+  }
+  t.mock.method(globalThis, 'fetch', async url => {
+    const endpoint = String(url).split('?')[0].split('/').at(-1)
+    if (endpoint === 'accounts:signInWithPassword') {
+      return Response.json({ idToken: 'fb-profile-tok', localId: 'fb-profile-uid', email: 'profile@example.test' })
+    }
+    if (endpoint === 'accounts:lookup') {
+      return Response.json({ users: [{ localId: 'fb-profile-uid', email: 'profile@example.test', emailVerified: true, displayName: 'Corner Oven' }] })
+    }
+    return Response.json({ features: [] })
+  })
+
+  const siRaw = await app.request('http://localhost/v1/auth/firebase/sign-in', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: 'profile@example.test', password: 'password123' }),
+  }, env)
+  const token = siRaw.headers.get('set-auth-token')
+
+  const createdShop = await request('/v1/customer/merchant-application', {
+    method: 'POST',
+    token,
+    overrides: env,
+    payload: {
+      name: 'Old Bakery',
+      phone: '+91 98201 11122',
+      shopNumber: 'Shop 4',
+      street: 'Pokhran Rd 2',
+      area: 'Thane West',
+      city: 'Thane',
+      state: 'Maharashtra',
+      district: 'Thane',
+      pin: '400601',
+      latitude: 19.2183,
+      longitude: 72.9781,
+      openTime: '08:30',
+      closeTime: '21:30',
+      termsVersion: TERMS_VERSION,
+    },
+  })
+  assert.equal(createdShop.status, 201)
+  const targetShopId = createdShop.body.shopId
+
+  const batchRes = await app.request('http://localhost/v1/merchant/batches', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'X-LastCart-Shop': targetShopId, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      name: 'Artisan Rye Loaf',
+      brand: '',
+      category: 'Bakery',
+      dietary: ['pure_veg'],
+      pricePaise: 7000,
+      originalPaise: 10000,
+      stock: 3,
+      dateType: 'Use by',
+      pickupUntil: Date.now() + 3_600_000,
+      dateAt: Date.now() + 86_400_000,
+      termsVersion: '2026-12-09',
+    }),
+  }, env)
+  assert.equal(batchRes.status, 201)
+  const batchJson = await batchRes.json()
+
+  const updatedRes = await app.request('http://localhost/v1/merchant/profile', {
+    method: 'PATCH',
+    headers: { Authorization: `Bearer ${token}`, 'X-LastCart-Shop': targetShopId, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'Sunrise Oven Kitchen', phone: '+91 98201 77665' }),
+  }, env)
+  assert.equal(updatedRes.status, 200)
+  const updatedJson = await updatedRes.json()
+  assert.equal(updatedJson.name, 'Sunrise Oven Kitchen')
+  assert.equal(updatedJson.phone, '+919820177665')
+
+  const shopRow = await DB.prepare('SELECT name FROM shops WHERE id=?').bind(targetShopId).first()
+  assert.equal(shopRow.name, 'Sunrise Oven Kitchen')
+  const ftsRow = await DB.prepare('SELECT shop FROM batch_search WHERE batch_id=?').bind(batchJson.id).first()
+  assert.equal(ftsRow.shop, 'Sunrise Oven Kitchen')
+  const appsCheck = await request('/v1/customer/merchant-application', { token, overrides: env })
+  assert.equal(appsCheck.body.items[0].name, 'Sunrise Oven Kitchen')
+  assert.equal(appsCheck.body.items[0].phone, '+919820177665')
+})
