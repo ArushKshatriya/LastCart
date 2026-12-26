@@ -142,4 +142,18 @@ test('parseVoiceListingTranscript parses English, Hindi, and Marathi voice descr
   assert.equal(mr?.price, '120')
   assert.equal(mr?.category, 'Produce')
   assert.equal(mr?.dateAt, '2026-12-26')
+
+  // Explicit calendar dates ("on 29th December", "Jan 5", "30/12", Hindi/Marathi dates)
+  const explicitEn = parseVoiceListingTranscript('8 sourdough loaves expiring on 29th December, MRP 120, sell for 60', now)
+  assert.equal(explicitEn?.dateAt, '2026-12-29')
+  assert.equal(explicitEn?.name, 'Sourdough Loaves')
+
+  const nextYearEn = parseVoiceListingTranscript('4 milk packs best before Jan 5, MRP 80, sell for 40', now)
+  assert.equal(nextYearEn?.dateAt, '2027-01-05')
+
+  const slashDate = parseVoiceListingTranscript('12 croissants expiry 30/12/2026, MRP 90, sell for 45', now)
+  assert.equal(slashDate?.dateAt, '2026-12-30')
+
+  const bareDayHi = parseVoiceListingTranscript('5 पनीर पैकेट 30 तारीख को एक्सपायर, MRP 100, 60 में बेचें', now)
+  assert.equal(bareDayHi?.dateAt, '2026-12-30')
 })

@@ -10,12 +10,52 @@ function normalizeDigits(raw) {
     .replace(/[₹]/g, ' rs ')
 }
 
-function istDateString(utcMs) {
+function istParts(utcMs) {
   const d = new Date(utcMs + istOffsetMs)
-  const y = d.getUTCFullYear()
-  const m = String(d.getUTCMonth() + 1).padStart(2, '0')
-  const day = String(d.getUTCDate()).padStart(2, '0')
-  return `${y}-${m}-${day}`
+  return { year: d.getUTCFullYear(), month: d.getUTCMonth() + 1, day: d.getUTCDate() }
+}
+
+function istDateString(utcMs) {
+  const { year, month, day } = istParts(utcMs)
+  return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`
+}
+
+function buildValidIsoDate(year, month, day) {
+  if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day)) return null
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null
+  const d = new Date(Date.UTC(year, month - 1, day))
+  if (d.getUTCFullYear() !== year || d.getUTCMonth() + 1 !== month || d.getUTCDate() !== day) return null
+  return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`
+}
+
+const monthMap = new Map([
+  ['jan', 1], ['january', 1], ['जनवरी', 1], ['जानेवारी', 1],
+  ['feb', 2], ['february', 2], ['फरवरी', 2], ['फेब्रुवारी', 2],
+  ['mar', 3], ['march', 3], ['मार्च', 3],
+  ['apr', 4], ['april', 4], ['अप्रैल', 4], ['एप्रिल', 4],
+  ['may', 5], ['मई', 5], ['मे', 5],
+  ['jun', 6], ['june', 6], ['जून', 6],
+  ['jul', 7], ['july', 7], ['जुलाई', 7], ['जुलै', 7],
+  ['aug', 8], ['august', 8], ['अगस्त', 8], ['ऑगस्ट', 8],
+  ['sep', 9], ['sept', 9], ['september', 9], ['सितंबर', 9], ['सप्टेंबर', 9],
+  ['oct', 10], ['october', 10], ['अक्टूबर', 10], ['ऑक्टोबर', 10],
+  ['nov', 11], ['november', 11], ['नवंबर', 11], ['नोव्हेंबर', 11],
+  ['dec', 12], ['december', 12], ['दिसंबर', 12], ['डिसेंबर', 12],
+])
+
+const monthTokenPattern = [...monthMap.keys()].sort((a, b) => b.length - a.length).join('|')
+const dayMonthRx = new RegExp(`(\\d{1,2})(?:st|nd|rd|th)?\\s*(?:of\\s+)?(${monthTokenPattern})(?:\\s*[,\\-]?\\s*(\\d{4}))?`, 'i')
+const monthDayRx = new RegExp(`(${monthTokenPattern})\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:\\s*[,\\-]?\\s*(\\d{4}))?`, 'i')
+
+function resolveFutureIsoDate(yearInput, month, day, todayIso, curYear) {
+  if (yearInput) {
+    const iso = buildValidIsoDate(yearInput, month, day)
+    return iso && iso >= todayIso ? iso : null
+  }
+  const thisYearIso = buildValidIsoDate(curYear, month, day)
+  if (thisYearIso && thisYearIso >= todayIso) return thisYearIso
+  const nextYearIso = buildValidIsoDate(curYear + 1, month, day)
+  return nextYearIso && nextYearIso >= todayIso ? nextYearIso : null
 }
 
 function titleCase(raw) {
@@ -59,15 +99,66 @@ function inferDietary(text) {
 }
 
 function extractExpiryDate(text, now = Date.now()) {
-  if (/(day after tomorrow|parso|परसों|परवा)/i.test(text)) return istDateString(now + 2 * 86_400_000)
-  if (/(tomorrow|kal|उद्या|कल\b)/i.test(text)) return istDateString(now + 86_400_000)
-  if (/(today|aaj|आजचं|आजचा|आज\b)/i.test(text)) return istDateString(now)
-  const inDays = text.match(/(?:in\s+)?(\d{1,2})\s*(?:days?|दिन|दिवस|दिवसांत)/i)
-  if (inDays) {
-    const offset = Math.max(0, Math.min(30, Number(inDays[1])))
-    return istDateString(now + offset * 86_400_000)
+  const todayIso = istDateString(now)
+  const { year: curYear, month: curMonth } = istParts(now)
+
+  const isoMatch = text.match(/\b(20\d{2})-(0?[1-9]|1[0-2])-(0?[1-9]|[12]\d|3[01])\b/)
+  if (isoMatch) {
+    const iso = buildValidIsoDate(Number(isoMatch[1]), Number(isoMatch[2]), Number(isoMatch[3]))
+    if (iso && iso >= todayIso) return { dateAt: iso, explicit: true }
   }
-  return istDateString(now + 86_400_000)
+
+  const dmMatch = text.match(dayMonthRx)
+  if (dmMatch) {
+    const month = monthMap.get(dmMatch[2].toLowerCase())
+    const year = dmMatch[3] ? Number(dmMatch[3]) : null
+    const iso = month ? resolveFutureIsoDate(year, month, Number(dmMatch[1]), todayIso, curYear) : null
+    if (iso) return { dateAt: iso, explicit: true }
+  }
+
+  const mdMatch = text.match(monthDayRx)
+  if (mdMatch) {
+    const month = monthMap.get(mdMatch[1].toLowerCase())
+    const year = mdMatch[3] ? Number(mdMatch[3]) : null
+    const iso = month ? resolveFutureIsoDate(year, month, Number(mdMatch[2]), todayIso, curYear) : null
+    if (iso) return { dateAt: iso, explicit: true }
+  }
+
+  const slashMatch = text.match(/\b(0?[1-9]|[12]\d|3[01])\s*[\/-]\s*(0?[1-9]|1[0-2])(?:\s*[\/-]\s*(20\d{2}|\d{2}))?\b/)
+  if (slashMatch) {
+    const day = Number(slashMatch[1])
+    const month = Number(slashMatch[2])
+    const yrRaw = slashMatch[3] ? Number(slashMatch[3]) : null
+    const year = yrRaw == null ? null : yrRaw < 100 ? 2000 + yrRaw : yrRaw
+    const iso = resolveFutureIsoDate(year, month, day, todayIso, curYear)
+    if (iso) return { dateAt: iso, explicit: true }
+  }
+
+  const bareDay = text.match(/(?:expir(?:ing|es|e)|best\s*before|use\s*by|valid\s*(?:until|till)|एक्सपायर|संपणार|समाप्त)\s*(?:on|by|date)?\s*(?:the\s*)?(\d{1,2})(?:st|nd|rd|th)?(?:\s*(?:तारीख|तारखेला))?(?!\s*(?:days?|दिन|दिवस|%|percent))/i)
+    || text.match(/(\d{1,2})\s*(?:तारीख|तारखेला)/i)
+  if (bareDay) {
+    const day = Number(bareDay[1])
+    if (day >= 1 && day <= 31) {
+      let iso = buildValidIsoDate(curYear, curMonth, day)
+      if (!iso || iso < todayIso) {
+        const nextMonth = curMonth === 12 ? 1 : curMonth + 1
+        const nextYear = curMonth === 12 ? curYear + 1 : curYear
+        iso = buildValidIsoDate(nextYear, nextMonth, day)
+      }
+      if (iso && iso >= todayIso) return { dateAt: iso, explicit: true }
+    }
+  }
+
+  if (/(day after tomorrow|parso|परसों|परवा)/i.test(text)) return { dateAt: istDateString(now + 2 * 86_400_000), explicit: true }
+  if (/(tomorrow|kal|उद्या|कल(?=\s|$|[,.;!?]))/i.test(text)) return { dateAt: istDateString(now + 86_400_000), explicit: true }
+  if (/(today|aaj|आजचं|आजचा|आज(?=\s|$|[,.;!?]))/i.test(text)) return { dateAt: todayIso, explicit: true }
+  if (/\bnext\s+week\b/i.test(text)) return { dateAt: istDateString(now + 7 * 86_400_000), explicit: true }
+  const inDays = text.match(/(?:in\s+|after\s+)?(\d{1,2})\s*(?:days?|दिन|दिवस|दिवसांत)/i)
+  if (inDays) {
+    const offset = Math.max(0, Math.min(365, Number(inDays[1])))
+    return { dateAt: istDateString(now + offset * 86_400_000), explicit: true }
+  }
+  return { dateAt: istDateString(now + 86_400_000), explicit: false }
 }
 
 export function parseVoiceListingTranscript(rawTranscript, now = Date.now()) {
@@ -115,7 +206,13 @@ export function parseVoiceListingTranscript(rawTranscript, now = Date.now()) {
     /(?:mrp|original(?:\s*price)?|worth|was|एमआरपी|असली\s*कीमत|मूल\s*किंमत|मूळ\s*किंमत)\s*(?:is|of|rs\.?|inr)?\s*\d+(?:\.\d{1,2})?/gi,
     /(?:sell\s*(?:for|at)?|selling\s*(?:price|for|at)?|discount(?:ed)?\s*(?:price)?|offer\s*price|give\s*for|for\s+rs\.?|बेचो|बेचें|विका|किंमत|ला\s*विका|में\s*(?:बेचो|बेचें))\s*(?:is|rs\.?|inr)?\s*\d+(?:\.\d{1,2})?/gi,
     /\d+(?:\.\d{1,2})?\s*(?:में\s*(?:बेचो|बेचें|बेचना)|ला\s*विका|रुपये\s*में|रुपयांना|rs\.?|inr|rupees|रुपये|रुपए|(?:में|ला)(?=\s|$|[,.;!?]))/gi,
-    /(?:expir(?:ing|es|e)|best\s*before|use\s*by|valid\s*until|एक्सपायर\s*होंगे|एक्सपायर|संपणार|समाप्त)?\s*(?:on|by|in)?\s*(?:day after tomorrow|tomorrow|today|parso|kal|aaj|उद्या|कल|आजचं|आजचा|आज|परसों|परवा|\d{1,2}\s*(?:days?|दिन|दिवस|दिवसांत))/gi,
+    /(?:expir(?:ing|es|e)|best\s*before|use\s*by|valid\s*(?:until|till)|एक्सपायर\s*होंगे|एक्सपायर|संपणार|समाप्त)?\s*(?:on|by|in|date)?\s*(?:the\s*)?\b20\d{2}-(?:0?[1-9]|1[0-2])-(?:0?[1-9]|[12]\d|3[01])\b/gi,
+    new RegExp(`(?:expir(?:ing|es|e)|best\\s*before|use\\s*by|valid\\s*(?:until|till)|एक्सपायर\\s*होंगे|एक्सपायर|संपणार|समाप्त)?\\s*(?:on|by|date)?\\s*(?:the\\s*)?\\d{1,2}(?:st|nd|rd|th)?\\s*(?:of\\s+)?(?:${monthTokenPattern})(?:\\s*[,\\-]?\\s*\\d{4})?`, 'gi'),
+    new RegExp(`(?:expir(?:ing|es|e)|best\\s*before|use\\s*by|valid\\s*(?:until|till)|एक्सपायर\\s*होंगे|एक्सपायर|संपणार|समाप्त)?\\s*(?:on|by|date)?\\s*(?:${monthTokenPattern})\\s+\\d{1,2}(?:st|nd|rd|th)?(?:\\s*[,\\-]?\\s*\\d{4})?`, 'gi'),
+    /(?:expir(?:ing|es|e)|best\s*before|use\s*by|valid\s*(?:until|till)|एक्सपायर|संपणार|समाप्त)?\s*(?:on|by|date)?\s*\b(?:0?[1-9]|[12]\d|3[01])\s*[\/-]\s*(?:0?[1-9]|1[0-2])(?:\s*[\/-]\s*(?:20\d{2}|\d{2}))?\b/gi,
+    /(?:expir(?:ing|es|e)|best\s*before|use\s*by|valid\s*(?:until|till)|एक्सपायर|संपणार|समाप्त)\s*(?:on|by|date)?\s*(?:the\s*)?\d{1,2}(?:st|nd|rd|th)?(?:\s*(?:तारीख|तारखेला))?/gi,
+    /\d{1,2}\s*(?:तारीख|तारखेला)/gi,
+    /(?:expir(?:ing|es|e)|best\s*before|use\s*by|valid\s*(?:until|till)|एक्सपायर\s*होंगे|एक्सपायर|संपणार|समाप्त)?\s*(?:on|by|in|after)?\s*(?:day after tomorrow|next week|tomorrow|today|parso|kal|aaj|उद्या|कल|आजचं|आजचा|आज|परसों|परवा|\d{1,2}\s*(?:days?|दिन|दिवस|दिवसांत))/gi,
     /\d{1,2}\s*%\s*(?:off|discount|छूट|सूट)/gi,
     /\b(?:pure\s*veg|non[-\s]?veg|vegetarian|vegan|jain|eggless|veg|list|add|please)\b/gi,
     /(?:शुद्ध\s*शाकाहारी|मांसाहारी|शाकाहारी|वीगन|व्हेगन|जैन|एगलेस|अंडविरहित|बिना\s*अंडे|लिस्ट\s*करो|जोड़ो|टाका|जोडा)/gi,
@@ -131,7 +228,7 @@ export function parseVoiceListingTranscript(rawTranscript, now = Date.now()) {
   const listingKind = isBag ? 'surprise_bag' : 'item'
   const category = inferCategory(normalized)
   const dietary = inferDietary(normalized)
-  const dateAt = extractExpiryDate(normalized, now)
+  const { dateAt, explicit: hasExplicitDate } = extractExpiryDate(normalized, now)
 
   return {
     transcript: String(rawTranscript ?? '').trim(),
@@ -142,6 +239,7 @@ export function parseVoiceListingTranscript(rawTranscript, now = Date.now()) {
     original: original != null ? String(original) : '',
     price: price != null ? String(price) : '',
     dateAt,
+    hasExplicitDate,
     dietary,
   }
 }
@@ -198,17 +296,18 @@ export async function parseVoiceWithWorkersAi(env, { audioBytes = null, audioBas
 
   if (env?.AI?.run) {
     try {
+      const todayIso = istDateString(now)
       const prompt = [
         'Extract JSON only for a food surplus listing from the merchant speech.',
         'Allowed categories: Bakery, Produce, Dairy, Pantry, Other.',
         'Allowed dietary ids: pure_veg, non_veg, vegan, jain, eggless.',
-        'Keys: name (string), category (string), listingKind ("item"|"surprise_bag"), stock (int), original (number MRP INR), price (number discounted INR), dietary (string[]).',
-        `Today IST is ${istDateString(now)}.`,
+        'Keys: name (string), category (string), listingKind ("item"|"surprise_bag"), stock (int), original (number MRP INR), price (number discounted INR), dateAt ("YYYY-MM-DD" expiry date >= today), dietary (string[]).',
+        `Today IST is ${todayIso}.`,
         `Speech: ${JSON.stringify(recognizedText)}`,
       ].join('\n')
       const aiRes = await env.AI.run('@cf/meta/llama-3.1-8b-instruct', {
         messages: [{ role: 'user', content: prompt }],
-        max_tokens: 200,
+        max_tokens: 220,
       })
       const rawReply = String(aiRes?.response ?? '').trim()
       const match = rawReply.match(/\{[\s\S]*\}/)
@@ -224,6 +323,9 @@ export async function parseVoiceWithWorkersAi(env, { audioBytes = null, audioBas
         }
         if (typeof llm.original === 'number' && llm.original > 0 && !parsed.original) parsed.original = String(llm.original)
         if (typeof llm.price === 'number' && llm.price > 0 && !parsed.price) parsed.price = String(llm.price)
+        if (!parsed.hasExplicitDate && typeof llm.dateAt === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(llm.dateAt.trim()) && llm.dateAt.trim() >= todayIso) {
+          parsed.dateAt = llm.dateAt.trim()
+        }
         if (Array.isArray(llm.dietary) && parsed.dietary.length === 0) {
           parsed.dietary = llm.dietary.filter(tag => validDietary.has(tag))
         }
@@ -232,5 +334,6 @@ export async function parseVoiceWithWorkersAi(env, { audioBytes = null, audioBas
     } catch {}
   }
 
-  return { status: 200, engine, ...parsed }
+  const { hasExplicitDate: _omit, ...publicParsed } = parsed
+  return { status: 200, engine, ...publicParsed }
 }
