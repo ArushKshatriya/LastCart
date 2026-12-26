@@ -377,7 +377,7 @@ function MarketSheet({ sheet, close, open }) {
                     {t('heroSavingsLine', { pct: discountPct, amount: money(savedPaise) })}
                   </Label>
                 )}
-                {(deal.happyHourTriggeredAt || deal.happyHourEnabled) && (
+                {Boolean(deal.happyHourTriggeredAt || deal.happyHourEnabled) && (
                   <View style={styles.heroHappyHourPill}>
                     <Zap size={12} color="#FFFFFF" fill="#FFFFFF" />
                     <Label bold size={11} tone="#FFFFFF">

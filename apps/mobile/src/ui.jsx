@@ -816,7 +816,7 @@ export function ProductCard({ deal, onOpen, index, onOpenShop = undefined, onRep
                 <Label bold size={10} tone={onAccent}>{t('surpriseBagUpper')}</Label>
               </View>
             )}
-            {(deal.happyHourTriggeredAt || deal.happyHourEnabled) && (
+            {Boolean(deal.happyHourTriggeredAt || deal.happyHourEnabled) && (
               <View style={styles.overlayHappyHourPill}>
                 <Zap size={10} color={onAccent} fill={onAccent} />
                 <Label bold size={10} tone={onAccent}>

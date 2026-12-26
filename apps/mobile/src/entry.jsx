@@ -2622,7 +2622,7 @@ export function Shopkeeper() {
                           <Label size={12} tone={color.muted}>
                             {`${tCategory(lang, item.category)}${item.dietary?.length ? ` · ${item.dietary.map(tag => tDietary(lang, tag)).join(', ')}` : ''}`}
                           </Label>
-                          {(item.happyHourTriggeredAt || item.happyHourEnabled) && (
+                          {Boolean(item.happyHourTriggeredAt || item.happyHourEnabled) && (
                             <Label bold size={11} tone={color.coral}>
                               {item.happyHourTriggeredAt
                                 ? t('happyHourTriggeredLine')
@@ -2817,7 +2817,7 @@ export function Shopkeeper() {
                                 })}>
                                 <Label bold size={12} tone={canSaveHh ? onAccent : color.muted}>{t('happyHourSaveBtn')}</Label>
                               </AnimatedPress>
-                              {item.happyHourEnabled && (
+                              {Boolean(item.happyHourEnabled) && (
                                 <AnimatedPress pressScale={0.94} disabled={busy} disabledOpacity={0.4}
                                   style={styles.stockMiniBtn}
                                   accessibilityRole="button" accessibilityLabel={t('happyHourTurnOffBtn')}
