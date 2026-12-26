@@ -252,6 +252,13 @@ body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 system-ui,-ap
 .histMain{display:grid;gap:.15rem}
 .histTitle{font-weight:700;font-size:.92rem}
 .histMeta{font-size:.78rem;color:var(--muted);font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
+.authForm{display:grid;gap:.75rem;margin-top:.25rem}
+.fieldGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:.75rem}
+.field{display:grid;gap:.35rem;font-size:.78rem;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--muted)}
+.input{width:100%;padding:.85rem .95rem;border-radius:12px;border:0;background:var(--surface);color:var(--text);font:inherit;font-size:.95rem}
+.input:focus{outline:2px solid var(--lime);outline-offset:1px}
+.authActions{display:flex;gap:.7rem;flex-wrap:wrap;align-items:center}
+.shopChoices{display:grid;gap:.65rem;margin-top:.4rem}
 .foot{text-align:center;color:var(--muted);font-size:.82rem;line-height:1.5;padding-top:.4rem}
 `
 
@@ -299,27 +306,59 @@ function resolvePortalPlanMeta(overview) {
   }
 }
 
-export function renderPublicBillingLandingPage({ billingPlans, appReturnUrl = 'lastcart://shopkeeper?tab=billing' }) {
+export function renderPublicBillingLandingPage({
+  billingPlans,
+  emailEnabled = true,
+  googleEnabled = false,
+  authError = '',
+  appReturnUrl = 'lastcart://shopkeeper?tab=billing',
+}) {
   const mPrice = formatInr(billingPlans?.monthly?.pricePaise ?? 199900)
   const yPrice = formatInr(billingPlans?.yearly?.pricePaise ?? 1999900)
   const iPrice = formatInr(billingPlans?.item?.pricePaise ?? 4900)
   const safeReturn = esc(appReturnUrl)
+  const initialBanner = authError
+    ? 'Could not complete sign-in. Please sign in with your LastCart shopkeeper email or Google account.'
+    : ''
 
-  return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>LastCart Web Billing — Plans &amp; Subscriptions</title>
+  return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer">
+<title>LastCart Web Billing — Sign In &amp; Manage Plans</title>
 <link rel="icon" type="image/png" href="${logoUrl}">
 <style>${hubStyles}</style>
 <div class="wrap">
   <header class="topbar">
     <div class="brand"><img src="${logoUrl}" alt="LastCart"><span class="brandTitle">LASTCART BILLING</span></div>
-    <a class="btn btnLime btnCompact" href="${safeReturn}">Open LastCart App</a>
+    <a class="btn btnSurface btnCompact" href="${safeReturn}">Open App</a>
   </header>
 
   <section class="hero">
     <span class="pill pillPurple">0% COMMISSION ON STORE PICKUPS</span>
-    <h1>Manage your LastCart shop plan on the web</h1>
-    <p class="sub">To ensure every upgrade and payment attaches to your exact shopkeeper profile, open this billing hub from the LastCart app&rsquo;s <strong>Shopkeeper &rarr; Billing</strong> tab.</p>
-    <div style="max-width:20rem"><a class="btn btnLime" href="${safeReturn}">Open in LastCart App</a></div>
+    <h1>Sign in to manage your LastCart shop plan</h1>
+    <p class="sub">Use the same email or Google account you use in the LastCart app (works across iOS, Android, and desktop). Upgrades sync to your shop automatically.</p>
+
+    <div id="authBanner" class="banner ${initialBanner ? 'show bannerWarn' : ''}" role="status" aria-live="polite">${esc(initialBanner)}</div>
+
+    ${emailEnabled ? `
+    <form id="loginForm" class="authForm">
+      <div class="fieldGrid">
+        <label class="field">Shopkeeper Email
+          <input class="input" type="email" name="email" autocomplete="email" placeholder="you@shop.com" required>
+        </label>
+        <label class="field">Password
+          <input class="input" type="password" name="password" autocomplete="current-password" placeholder="Enter your password" required>
+        </label>
+      </div>
+      <div class="authActions">
+        <button id="emailSignInBtn" type="submit" class="btn btnLime" style="flex:1;min-width:210px">Sign in with Email</button>
+        ${googleEnabled ? '<button id="googleSignInBtn" type="button" class="btn btnPurple" style="flex:1;min-width:210px">Continue with Google</button>' : ''}
+      </div>
+    </form>` : (googleEnabled ? `
+    <div class="authActions">
+      <button id="googleSignInBtn" type="button" class="btn btnPurple" style="max-width:20rem">Continue with Google</button>
+    </div>` : `
+    <div style="max-width:20rem"><a class="btn btnLime" href="${safeReturn}">Open in LastCart App</a></div>`)}
+
+    <div id="shopChoices" class="shopChoices" hidden></div>
   </section>
 
   <div class="secHead"><h2 class="secTitle">Available Shopkeeper Plans</h2></div>
@@ -354,6 +393,136 @@ export function renderPublicBillingLandingPage({ billingPlans, appReturnUrl = 'l
     </article>
   </section>
   <p class="foot">Shoppers always pay you directly at your counter (Cash or UPI). LastCart never takes a cut from your store sales.</p>
+</div>
+<script>
+const loginForm = document.getElementById('loginForm');
+const emailBtn = document.getElementById('emailSignInBtn');
+const googleBtn = document.getElementById('googleSignInBtn');
+const banner = document.getElementById('authBanner');
+const shopChoices = document.getElementById('shopChoices');
+
+function setBanner(kind, msg) {
+  banner.className = 'banner show ' + (kind === 'ok' ? 'bannerOk' : kind === 'warn' ? 'bannerWarn' : 'bannerInfo');
+  banner.textContent = msg;
+}
+
+function showShopPicker(shops) {
+  shopChoices.replaceChildren();
+  const title = document.createElement('p');
+  title.className = 'sub';
+  title.textContent = 'Select which verified shop you want to manage:';
+  shopChoices.appendChild(title);
+  shops.forEach(shop => {
+    const a = document.createElement('a');
+    a.className = 'btn btnSurface';
+    a.href = shop.portalUrl;
+    a.textContent = shop.name + (shop.locality ? ' · ' + shop.locality : '');
+    shopChoices.appendChild(a);
+  });
+  shopChoices.hidden = false;
+}
+
+if (loginForm) {
+  loginForm.addEventListener('submit', async e => {
+    e.preventDefault();
+    const email = String(loginForm.email.value || '').trim();
+    const password = String(loginForm.password.value || '');
+    if (!email || !password) return;
+    if (emailBtn) emailBtn.disabled = true;
+    if (googleBtn) googleBtn.disabled = true;
+    setBanner('info', 'Signing into your LastCart shopkeeper account…');
+    try {
+      const res = await fetch('/billing/auth/sign-in', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password }),
+      });
+      const body = await res.json().catch(() => null);
+      if (!res.ok || !body) {
+        const errMap = {
+          INVALID_EMAIL_OR_PASSWORD: 'Incorrect email or password. Try again or use Google sign-in.',
+          EMAIL_NOT_VERIFIED: 'Verify your email address in your inbox before signing in.',
+          no_verified_shop: 'No verified shop was found for this account yet. Submit your shop in LastCart first.',
+          rate_limited: 'Too many sign-in attempts. Please wait a minute and retry.',
+        };
+        setBanner('warn', errMap[body?.error] || 'Could not sign in right now. Check your details and retry.');
+        if (emailBtn) emailBtn.disabled = false;
+        if (googleBtn) googleBtn.disabled = false;
+        return;
+      }
+      if (Array.isArray(body.shops) && body.shops.length > 1) {
+        setBanner('ok', 'Signed in! Choose your shop below.');
+        showShopPicker(body.shops);
+        return;
+      }
+      if (body.portalUrl) {
+        setBanner('ok', 'Signed in! Opening your billing dashboard…');
+        location.href = body.portalUrl;
+        return;
+      }
+      setBanner('warn', 'Could not locate a verified shop portal for this account.');
+    } catch {
+      setBanner('warn', 'Network error contacting LastCart. Please try again.');
+    }
+    if (emailBtn) emailBtn.disabled = false;
+    if (googleBtn) googleBtn.disabled = false;
+  });
+}
+
+if (googleBtn) {
+  googleBtn.addEventListener('click', async () => {
+    if (emailBtn) emailBtn.disabled = true;
+    googleBtn.disabled = true;
+    setBanner('info', 'Redirecting to Google Sign-In…');
+    try {
+      const res = await fetch('/api/auth/sign-in/social', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          provider: 'google',
+          callbackURL: location.origin + '/billing/callback',
+          disableRedirect: true,
+        }),
+      });
+      const body = await res.json().catch(() => null);
+      if (res.ok && body?.url) {
+        location.href = body.url;
+        return;
+      }
+      setBanner('warn', body?.message || 'Google sign-in could not start. Try email sign-in or open LastCart.');
+    } catch {
+      setBanner('warn', 'Network error starting Google sign-in. Please retry.');
+    }
+    if (emailBtn) emailBtn.disabled = false;
+    googleBtn.disabled = false;
+  });
+}
+</script>
+</html>`
+}
+
+export function renderBillingShopPickerPage({ ownerEmail = '', shops = [] }) {
+  const shopCards = shops.length
+    ? shops.map(shop => `
+      <a class="btn btnLime" href="${esc(shop.portalUrl)}">
+        ${esc(shop.name)}${shop.locality ? ` · ${esc(shop.locality)}` : ''}
+      </a>`).join('')
+    : '<p class="sub">No approved &amp; verified shop was found for this account yet. Submit your shop in the LastCart app first, then return here.</p>'
+
+  return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer">
+<title>Select Shop — LastCart Billing</title>
+<link rel="icon" type="image/png" href="${logoUrl}">
+<style>${hubStyles}</style>
+<div class="wrap">
+  <header class="topbar">
+    <div class="brand"><img src="${logoUrl}" alt="LastCart"><span class="brandTitle">LASTCART BILLING</span></div>
+    <a class="btn btnSurface btnCompact" href="/billing">Switch Account</a>
+  </header>
+  <section class="hero">
+    <span class="pill pillLimeSoft">${esc(ownerEmail || 'SIGNED IN')}</span>
+    <h1>${shops.length ? 'Select a shop to manage billing' : 'No verified shop linked yet'}</h1>
+    <div class="shopChoices">${shopCards}</div>
+  </section>
 </div></html>`
 }
 

@@ -1,7 +1,7 @@
 import { allDietaryIds, formatShopAddress, indiaDistrictsByState, indiaStatesAndTerritories, parseShopTimings, ratingTagIds } from '@lastcart/shared'
 import { sendModerationAlerts } from './report-alerts.js'
 import { billingOverview, createBillingPortalHubSession, createCheckoutSession, getBillingPortalHubSession, getCheckoutPortalSession, grantPlan, handleRazorpayWebhook, listingPlans, selectPlanFromPortalHub, verifyRazorpayPayment } from './billing.js'
-import { renderBillingAccountHubPage, renderBillingPortalPage, renderPublicBillingLandingPage } from './billing-portal.js'
+import { renderBillingAccountHubPage, renderBillingPortalPage, renderBillingShopPickerPage, renderPublicBillingLandingPage } from './billing-portal.js'
 import { inspectListingSafety } from './listing-safety.js'
 import { privacyPage, termsPage, termsVersion } from './terms.js'
 import { accountRequestHeaders, authSettings } from './auth-settings.js'
@@ -276,7 +276,72 @@ app.get('/billing', async c => {
       billingPlans: listingPlans,
     }), !portal ? 404 : (portal.expired ? 410 : 200))
   }
-  return c.html(renderPublicBillingLandingPage({ billingPlans: listingPlans }))
+  const settings = authSettings(c.env)
+  return c.html(renderPublicBillingLandingPage({
+    billingPlans: listingPlans,
+    emailEnabled: settings.email,
+    googleEnabled: settings.google,
+    authError: c.req.query('auth_error') || '',
+  }))
+})
+async function openBillingPortalsForUser(c, user) {
+  const { results } = await db(c).prepare(`
+    SELECT m.shop_id AS shopId, s.name, s.locality
+    FROM merchant_memberships m
+    JOIN shops s ON s.id = m.shop_id
+    WHERE m.user_id = ? AND m.enabled = 1 AND s.verified = 1
+    ORDER BY s.name ASC
+  `).bind(user.id).all()
+  const shops = results ?? []
+  if (!shops.length) return []
+  const portalOrigin = (c.env.BETTER_AUTH_URL || new URL(c.req.url).origin).replace(/\/$/, '')
+  return Promise.all(shops.map(async s => {
+    const portal = await createBillingPortalHubSession(db(c), {
+      shopId: s.shopId,
+      account: user,
+      portalOrigin,
+      returnUrl: undefined,
+    })
+    return portal?.portalUrl ? { shopId: s.shopId, name: s.name, locality: s.locality, portalUrl: portal.portalUrl } : null
+  })).then(list => list.filter(Boolean))
+}
+app.post('/billing/auth/sign-in', async c => {
+  const limited = await limit(c, 'AUTH_LIMIT', `billing-auth:${clientAddress(c)}`)
+  if (limited) return limited
+  const input = await json(c, z.object({
+    email: z.string().trim().email().max(254),
+    password: z.string().min(1).max(128),
+  }))
+  if (!input.success) return fail(c, 400, 'INVALID_EMAIL_OR_PASSWORD')
+  let user = null
+  if (c.env.FIREBASE_WEB_API_KEY) {
+    const fb = await firebaseSignIn(db(c), c.env, input.data)
+    if (fb.status !== 200 || !fb.body?.user?.id) {
+      return c.json(fb.body, /** @type {import('hono/utils/http-status').ContentfulStatusCode} */ (fb.status))
+    }
+    user = { id: `auth_${fb.body.user.id}`, authUserId: fb.body.user.id, email: fb.body.user.email, name: fb.body.user.name }
+  } else {
+    const auth = await authFor(c.env)
+    if (!auth) return fail(c, 503, 'accounts_not_configured')
+    const signed = await auth.api.signInEmail({ body: input.data, headers: c.req.raw.headers }).catch(() => null)
+    if (!signed?.user?.id || !signed.user.emailVerified) return fail(c, 401, 'INVALID_EMAIL_OR_PASSWORD')
+    user = { id: `auth_${signed.user.id}`, authUserId: signed.user.id, email: signed.user.email, name: signed.user.name }
+  }
+  const portals = await openBillingPortalsForUser(c, user)
+  if (!portals.length) return fail(c, 404, 'no_verified_shop')
+  return c.json({ portalUrl: portals[0].portalUrl, shops: portals })
+})
+app.get('/billing/callback', async c => {
+  billingSecurityHeaders(c)
+  const auth = await authFor(c.env)
+  const session = await auth?.api.getSession({ headers: c.req.raw.headers }).catch(() => null)
+  if (!session?.user?.id || !session.user.emailVerified) {
+    return c.redirect('/billing?auth_error=sign_in_failed')
+  }
+  const user = { id: `auth_${session.user.id}`, authUserId: session.user.id, email: session.user.email, name: session.user.name }
+  const portals = await openBillingPortalsForUser(c, user)
+  if (portals.length === 1) return c.redirect(portals[0].portalUrl)
+  return c.html(renderBillingShopPickerPage({ ownerEmail: user.email, shops: portals }))
 })
 app.get('/billing/portal', async c => {
   const portalToken = c.req.query('portal')

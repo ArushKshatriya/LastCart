@@ -2648,6 +2648,21 @@ test('Spotify-style web billing hub authenticates via portal token, compares pla
   const termsRes = await app.request('https://lastcart.example.test/terms', {}, env)
   assert.equal(termsRes.status, 200)
   assert.match(await termsRes.text(), /href="\/privacy"/)
+
+  // Direct web billing sign-in for iOS / desktop users via POST /billing/auth/sign-in opens verified portal without exposing bearer token
+  const webAuth = await app.request('https://lastcart.example.test/billing/auth/sign-in', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: 'hub@example.test', password: 'Password123!' }),
+  }, env)
+  assert.equal(webAuth.status, 200)
+  const webAuthBody = await webAuth.json()
+  assert.match(webAuthBody.portalUrl, /^https:\/\/lastcart\.example\.test\/billing\?portal=/)
+  assert.equal(webAuthBody.shops?.[0]?.shopId, hubShopId)
+  assert.equal(webAuth.headers.get('set-auth-token'), null)
+  const directHubRes = await app.request(webAuthBody.portalUrl, {}, env)
+  assert.equal(directHubRes.status, 200)
+  assert.match(await directHubRes.text(), /PRO ANNUAL ACTIVE/)
 })
 
 test('razorpay UPI Autopay subscriptions verify mandate, charge renewals cleanly, and default to hold before KYC', async t => {

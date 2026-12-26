@@ -267,7 +267,7 @@ export async function getCheckoutPortalSession(db, token, now = Date.now()) {
 }
 
 export async function createBillingPortalHubSession(db, {
-  shopId, account = null, portalOrigin, returnUrl, now = Date.now(),
+  shopId, account = null, portalOrigin, returnUrl = undefined, now = Date.now(),
 }) {
   const profile = await resolveBillingProfile(db, shopId, account)
   if (!profile) return { error: 'verified_shop_required', status: 404 }
