@@ -19,6 +19,7 @@ import { intlLocale, languages, tCategory, tDietary, tLocality, tRatingTag, useT
 import { useShop } from './state'
 import { PlaceSearch, useLocateMe } from './place-search'
 import { accentFill, coralFill, onAccent, purpleFill, useTheme, themedStyles, fonts } from './theme'
+import { showToast, ToastHost, useModalToastLayer } from './toast'
 import { AnimatedPress, BrandLockup, Button, Collapsible, ContactShop, DealCardSkeleton, DietaryChips, DirectionsButton, ExpiryCountdown, ExploreFeedSkeleton, FollowShopPill, Label, LiquidHeart, OfflineBanner, ProductCard, ProductImage, RelatedDealSkeletonRow, Sheet, ShopScoreBadge, ShopSectionSkeleton, ShopStatusLine, useFollowShop, useKeyboardHeight } from './ui'
 
 const defaultFilters = { maxDistance: Infinity, minDiscount: 0, sort: 'nearby', listingKind: undefined, dietary: [] }
@@ -114,7 +115,7 @@ function StorefrontSheet({ shopId, close, onOpenDeal }) {
     <Sheet
       fullScreen
       title={(shop?.name || t('viewShop')).toUpperCase()}
-      headerRight={<FollowShopPill shopId={shop?.id ?? shopId} />}
+      headerRight={<FollowShopPill shopId={shop?.id ?? shopId} shopName={shop?.name} />}
       close={close}
     >
       {summary.isPending && <ExploreFeedSkeleton count={2} />}
@@ -181,6 +182,7 @@ function MarketSheet({ sheet, close, open }) {
   const features = useQuery({ queryKey: ['capabilities'], queryFn: capabilities, enabled: connected })
   const ordersQuery = useQuery({ queryKey: ['reservations'], queryFn: reservations, enabled: connected })
   const isStorefront = Boolean(sheet?.shopId && !sheet?.id)
+  useModalToastLayer(Boolean(sheet && !sheet.reservedOrder && !isStorefront && !sheet.reportBatchId))
   const liveDeal = useDeal(connected && sheet && !sheet.reportBatchId && !isStorefront && !sheet.reservedOrder && !String(sheet.id ?? '').startsWith('demo-') ? sheet.id : null)
   const rawDeal = sheet && !sheet.reportBatchId && !isStorefront && !sheet.reservedOrder ? sheet : null
   const deal = rawDeal ? (liveDeal.data ? { ...rawDeal, ...liveDeal.data } : rawDeal) : null
@@ -198,6 +200,10 @@ function MarketSheet({ sheet, close, open }) {
       for (const key of ['deals', 'saved-deals', 'deal', 'related-deals', 'nearby-shops', 'shop-summary', 'followed-shops', 'reservations', 'customer-stats', 'merchant-stock', 'merchant-pickups', 'merchant-analytics']) {
         void client.invalidateQueries({ queryKey: [key] })
       }
+      showToast({
+        message: t('toastReservedQrReady', { name: deal?.name || 'LastCart' }),
+        seconds: 5,
+      })
       open({ reservedOrder: order })
     },
     onError: () => {
@@ -322,8 +328,14 @@ function MarketSheet({ sheet, close, open }) {
             </AnimatedPress>
             <AnimatedPress pressScale={0.86} accessibilityRole="button" accessibilityLabel={isSaved ? t('removeSaved') : t('saveDeal')}
               onPress={() => {
+                const wasSaved = isSaved
                 hapticLight()
                 toggle(deal)
+                showToast({
+                  message: t(wasSaved ? 'toastRemovedSavedItem' : 'toastSavedItem', { name: deal.name }),
+                  seconds: 5,
+                  action: { label: t('toastUndo'), onPress: () => toggle(deal) },
+                })
               }} style={styles.topIconBtn}>
               <LiquidHeart size={20} filled={isSaved} strokeColor={color.text} />
             </AnimatedPress>
@@ -425,7 +437,7 @@ function MarketSheet({ sheet, close, open }) {
                   </Label>
                 </AnimatedPress>
                 {connected && deal.shopId ? (
-                  <FollowShopPill shopId={deal.shopId} variant="box" />
+                  <FollowShopPill shopId={deal.shopId} shopName={deal.shop} variant="box" />
                 ) : (
                   <AnimatedPress pressScale={0.95} accessibilityRole="button"
                     onPress={() => Alert.alert(t('followPillLabel'), t('connectFollowing'))} style={styles.sampleFollowBox}>
@@ -591,6 +603,7 @@ function MarketSheet({ sheet, close, open }) {
           </View>
         </ScrollView>
         {stickyFooter}
+        <ToastHost inModal />
       </View>
     </Modal>
   )
@@ -1224,7 +1237,7 @@ function RadarShop({ shop, onOpen, onReport = undefined, showFollow = true }) {
   const color = useTheme()
   const styles = getStyles(color)
   const { t } = useT()
-  const follow = useFollowShop(shop.id)
+  const follow = useFollowShop(shop.id, shop.name)
   const feed = useDeals(shop.locality, 'All', '', { ...defaultFilters, discounted: true }, shop.id)
   const items = feed.data?.pages.flatMap(page => page.items) ?? []
   return <View style={{ gap: 10 }}>
@@ -1381,7 +1394,7 @@ export function Radar() {
     {radarShopSheet && <Sheet
       fullScreen
       title={radarShopSheet.name.toUpperCase()}
-      headerRight={<FollowShopPill shopId={radarShopSheet.id} />}
+      headerRight={<FollowShopPill shopId={radarShopSheet.id} shopName={radarShopSheet.name} />}
       backLabel={t('backToList')}
       close={() => setRadarShopSheet(null)}
     >

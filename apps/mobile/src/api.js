@@ -373,6 +373,10 @@ export async function pickupNotifications() {
   return customerCall('/v1/customer/notifications')
 }
 
+export async function liveAlerts() {
+  return customerCall('/v1/customer/live-alerts')
+}
+
 export async function reportListing(batchId, reason, details, target) {
   return customerCall('/v1/customer/reports', { method: 'POST', body: { batchId, reason, details, target } })
 }

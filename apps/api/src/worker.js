@@ -593,6 +593,79 @@ app.get('/v1/customer/notifications', async c => {
   `).bind(c.get('user')).all()
   return c.json({ items: results })
 })
+app.get('/v1/customer/live-alerts', async c => {
+  const userId = c.get('user')
+  const [pickupRows, dropRows, promoRows] = await Promise.all([
+    db(c).prepare(`
+      SELECT n.id, n.order_id AS orderId, n.event, n.created_at AS createdAt,
+        (SELECT p.name FROM order_items i JOIN batches b ON b.id=i.batch_id JOIN products p ON p.id=b.product_id
+          WHERE i.order_id=n.order_id ORDER BY i.batch_id LIMIT 1) AS productName
+      FROM notifications n
+      WHERE n.user_id=?
+      ORDER BY n.id DESC LIMIT 8
+    `).bind(userId).all(),
+    db(c).prepare(`
+      SELECT a.id, a.shop_id AS shopId, a.batch_id AS batchId, a.created_at AS createdAt,
+        s.name AS shopName, p.name AS productName, b.price_paise AS pricePaise, b.original_paise AS originalPaise
+      FROM shop_drop_alerts a
+      JOIN shops s ON s.id=a.shop_id
+      JOIN batches b ON b.id=a.batch_id
+      JOIN products p ON p.id=b.product_id
+      WHERE a.user_id=? AND a.push_state<>'skipped'
+      ORDER BY a.id DESC LIMIT 8
+    `).bind(userId).all(),
+    db(c).prepare(`
+      SELECT a.id, a.kind, a.shop_id AS shopId, a.batch_id AS batchId, a.keyword,
+        a.old_price_paise AS oldPricePaise, a.new_price_paise AS newPricePaise,
+        a.mins_left AS minsLeft, a.created_at AS createdAt,
+        s.name AS shopName, p.name AS productName, b.price_paise AS pricePaise, b.original_paise AS originalPaise
+      FROM promo_alerts a
+      JOIN shops s ON s.id=a.shop_id
+      JOIN batches b ON b.id=a.batch_id
+      JOIN products p ON p.id=b.product_id
+      WHERE a.user_id=? AND a.push_state<>'skipped'
+      ORDER BY a.id DESC LIMIT 8
+    `).bind(userId).all(),
+  ])
+  const rupee = paise => `₹${Math.round(Number(paise || 0) / 100)}`
+  const merged = [
+    ...pickupRows.results.map(r => ({
+      id: `notif:${r.id}`,
+      kind: r.event,
+      title: r.event === 'expiring_soon' ? 'Pickup reminder' : 'Pickup update',
+      body: r.event === 'expiring_soon'
+        ? `Your ${r.productName || 'LastCart'} pickup expires within 10 min`
+        : `${r.productName || 'Pickup'} status updated`,
+      orderId: r.orderId,
+      createdAt: r.createdAt,
+    })),
+    ...dropRows.results.map(r => ({
+      id: `drop:${r.id}`,
+      kind: 'shop_drop',
+      title: `${r.shopName} dropped a deal`,
+      body: `${r.productName} · ${rupee(r.pricePaise)} (was ${rupee(r.originalPaise)})`,
+      batchId: r.batchId,
+      shopId: r.shopId,
+      createdAt: r.createdAt,
+    })),
+    ...promoRows.results.map(r => {
+      const pct = r.originalPaise > 0 ? Math.floor((100 * (r.originalPaise - r.pricePaise)) / r.originalPaise) : 0
+      return {
+        id: `promo:${r.id}`,
+        kind: r.kind,
+        title: r.kind === 'happy_hour' ? `Happy Hour at ${r.shopName}` : `Craving alert: ${r.keyword || r.productName}`,
+        body: r.kind === 'happy_hour'
+          ? `${r.productName} slashed from ${rupee(r.oldPricePaise ?? r.originalPaise)} to ${rupee(r.newPricePaise ?? r.pricePaise)}`
+          : `${r.shopName} dropped ${r.productName} at ${rupee(r.pricePaise)} (${pct}% off)`,
+        batchId: r.batchId,
+        shopId: r.shopId,
+        createdAt: r.createdAt,
+      }
+    }),
+  ]
+  merged.sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0))
+  return c.json({ items: merged.slice(0, 15) })
+})
 app.post('/v1/customer/reports', async c => {
   const request = await json(c, z.object({
     batchId: id,

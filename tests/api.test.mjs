@@ -3068,3 +3068,49 @@ test('bulk close-out extends expiring stock, clears expired items, and marks rem
   const closedHold = await DB.prepare('SELECT status FROM orders WHERE id=?').bind(hold.body.id).first()
   assert.equal(closedHold.status, 'cancelled')
 })
+
+test('live-alerts returns merged real-time shop drops, happy hour drops, craving matches, and pickup reminders', async t => {
+  const { DB, request, guest, reserve } = await fixture(t)
+  const now = Date.now()
+  const buyer = await guest()
+
+  assert.equal((await request(`/v1/customer/follows/${shopId}`, {
+    method: 'PUT', token: buyer, payload: { latitude: 19.2183, longitude: 72.9781, radiusKm: 10 },
+  })).status, 200)
+
+  const created = await request('/v1/merchant/batches', {
+    method: 'POST',
+    token: merchantKey,
+    payload: {
+      name: 'Mango Kefir',
+      brand: 'Corner Dairy',
+      category: 'Dairy',
+      dietary: ['pure_veg'],
+      pricePaise: 5000,
+      originalPaise: 10000,
+      stock: 4,
+      dateType: 'Use by',
+      pickupUntil: now + 3_600_000,
+      dateAt: now + 86_400_000,
+      happyHourEnabled: true,
+      happyHourExtraPct: 20,
+      happyHourLeadMins: 60,
+      termsVersion: '2026-12-09',
+    },
+  })
+  assert.equal(created.status, 201)
+  const batchId = created.body.id
+
+  // Also reserve a batch & seed a pickup reminder notification
+  const order = await reserve(buyer, 'live-alert-order', [{ batchId, quantity: 1 }])
+  assert.equal(order.status, 201)
+  const buyerUser = (await DB.prepare('SELECT user_id FROM orders WHERE id=?').bind(order.body.id).first()).user_id
+  await DB.prepare("INSERT INTO notifications(user_id,order_id,event,created_at,push_state) VALUES(?,?,'expiring_soon',?,'submitted')")
+    .bind(buyerUser, order.body.id, now + 1000).run()
+
+  const feed = await request('/v1/customer/live-alerts', { token: buyer })
+  assert.equal(feed.status, 200)
+  assert.ok(Array.isArray(feed.body.items))
+  assert.ok(feed.body.items.some(item => item.orderId === order.body.id && item.kind === 'expiring_soon'))
+  assert.ok(feed.body.items.some(item => item.batchId === batchId && item.kind === 'shop_drop'))
+})

@@ -13,6 +13,7 @@ import { savingsPercent, shopOpenState } from '@lastcart/shared'
 import { connected, followedShops, followShop, imageUrl, unfollowShop } from './api'
 import { money } from './demo'
 import { hapticLight, hapticSelect, hapticWarning } from './haptics'
+import { showToast, ToastHost, useModalToastLayer } from './toast'
 import { intlLocale, tDietary, tLocality, translate, useT } from './i18n'
 import { productIllustration } from './illustrations'
 import { useShop } from './state'
@@ -384,7 +385,8 @@ export function ContactShop({ phone }) {
   )
 }
 
-export function useFollowShop(shopId) {
+export function useFollowShop(shopId, shopName = '') {
+  const { t } = useT()
   const client = useQueryClient()
   const place = useShop(state => state.place)
   const radius = useShop(state => state.radius)
@@ -399,6 +401,17 @@ export function useFollowShop(shopId) {
     },
     onMutate: async nextFollow => {
       const target = typeof nextFollow === 'boolean' ? nextFollow : !isFollowing
+      showToast({
+        message: target
+          ? (shopName ? t('toastFollowingShop', { shop: shopName }) : t('toastFollowingShopGeneric'))
+          : (shopName ? t('toastUnfollowedShop', { shop: shopName }) : t('toastUnfollowedShopGeneric')),
+        seconds: 5,
+        tone: 'purple',
+        action: {
+          label: t('toastUndo'),
+          onPress: () => toggle.mutate(!target),
+        },
+      })
       await client.cancelQueries({ queryKey: ['followed-shops'] })
       const prevFollows = client.getQueryData(['followed-shops'])
       client.setQueryData(['followed-shops'], /** @param {{ items?: any[] } | undefined} current */ current => {
@@ -406,7 +419,7 @@ export function useFollowShop(shopId) {
         const filtered = list.filter(item => item.shopId !== shopId)
         if (!target) return { ...(current ?? {}), items: filtered }
         if (list.some(item => item.shopId === shopId)) return current
-        return { ...(current ?? {}), items: [{ shopId, name: '', locality: '' }, ...filtered] }
+        return { ...(current ?? {}), items: [{ shopId, name: shopName || '', locality: '' }, ...filtered] }
       })
       return { prevFollows }
     },
@@ -421,11 +434,11 @@ export function useFollowShop(shopId) {
   return { isFollowing, toggle, ready: connected && Boolean(shopId) }
 }
 
-export function FollowShopPill({ shopId, variant = 'pill' }) {
+export function FollowShopPill({ shopId, shopName = '', variant = 'pill' }) {
   const color = useTheme()
   const styles = getStyles(color)
   const { t } = useT()
-  const { isFollowing, toggle, ready } = useFollowShop(shopId)
+  const { isFollowing, toggle, ready } = useFollowShop(shopId, shopName)
   if (!ready) return null
   if (variant === 'box') {
     return (
@@ -783,8 +796,14 @@ export function ProductCard({ deal, onOpen, index, onOpenShop = undefined, onRep
             </AnimatedPress>
             <AnimatedPress accessibilityRole="button" accessibilityLabel={saved ? `Unsave ${deal.name}` : `Save ${deal.name}`}
               pressScale={0.84} onPress={() => {
+                const wasSaved = saved
                 hapticLight()
                 toggle(deal)
+                showToast({
+                  message: t(wasSaved ? 'toastRemovedSavedItem' : 'toastSavedItem', { name: deal.name }),
+                  seconds: 5,
+                  action: { label: t('toastUndo'), onPress: () => toggle(deal) },
+                })
               }} style={styles.circleBtn}>
               <LiquidHeart size={17} filled={saved} strokeColor="#F2F1E8" />
             </AnimatedPress>
@@ -843,7 +862,7 @@ export function ProductCard({ deal, onOpen, index, onOpenShop = undefined, onRep
               </Label>
             </AnimatedPress>
           )}
-          <FollowShopPill shopId={deal.shopId} />
+          <FollowShopPill shopId={deal.shopId} shopName={deal.shop} />
         </View>
 
         <AnimatedPress pressScale={0.99} onPress={() => onOpen(deal)} accessibilityRole="button" style={styles.cardBodyTap}>
@@ -888,6 +907,7 @@ export function Sheet({ title, children, close, backLabel = undefined, fullScree
   const styles = getStyles(color)
   const { t } = useT()
   const insets = useSafeAreaInsets()
+  useModalToastLayer(true)
   const kbHeight = useKeyboardHeight()
   const scrollRef = useRef(null)
   const translate = useSharedValue(550)
@@ -968,6 +988,7 @@ export function Sheet({ title, children, close, backLabel = undefined, fullScree
             </View>
           ) : null}
         </Animated.View>
+        <ToastHost inModal />
       </KeyboardAvoidingView>
     </Modal>
   )

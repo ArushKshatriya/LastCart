@@ -22,6 +22,7 @@ import { playCollectedChime, playErrorBuzz, playScanBeep } from './sounds'
 import { BillingSection, ExpiryCalendarSheet, formatClockTime, formatIstDateDisplay, formatIstInput, parseIstInput, ShopPinPickerSheet, ShopTimePickerSheet } from './shop-pickers'
 import { useEntryRole, useShop } from './state'
 import { StoryPosterModal } from './story-poster'
+import { showToast } from './toast'
 import { accentFill, onAccent, useTheme, themedStyles, fonts } from './theme'
 import { AnimatedPress, AnimatedRotate, BrandLockup, Button, Label, OfflineBanner, ProductImage, Sheet, StatsGridSkeleton, StockListSkeleton, useKeyboardHeight } from './ui'
 import { VerifyCollectedBanner, VerifyHandoverCard } from './verify-card'
@@ -1055,6 +1056,7 @@ export function Shopkeeper() {
         if (data?.id) setLastCreatedDeal(data)
         hapticSuccess()
         setNotice({ key: 'noticeListingSubmitted' })
+        showToast({ message: t('noticeListingSubmitted'), seconds: 5 })
         requestAnimationFrame(() => panelScroll.current?.scrollTo({ y: 0, animated: true }))
       } else if (path === '/pickups/redeem') {
         hapticSuccess()
@@ -1118,19 +1120,25 @@ export function Shopkeeper() {
         const count = Number(data?.updatedCount ?? 0)
         if (count <= 0) {
           setNotice({ key: 'noticeBulkNoneAffected' })
+          showToast({ message: t('noticeBulkNoneAffected'), seconds: 5, tone: 'purple' })
         } else if (data?.action === 'sold_out_all') {
           setNotice({ key: 'noticeBulkSoldOutDone', vars: { count } })
+          showToast({ message: t('noticeBulkSoldOutDone', { count }), seconds: 5, tone: 'coral' })
         } else if (data?.action === 'clear_expired') {
           setNotice({ key: 'noticeBulkClearExpiredDone', vars: { count } })
+          showToast({ message: t('noticeBulkClearExpiredDone', { count }), seconds: 5, tone: 'purple' })
         } else if (data?.action === 'extend_expiring') {
           setNotice({ key: 'noticeBulkExtendedDone', vars: { count } })
+          showToast({ message: t('noticeBulkExtendedDone', { count }), seconds: 5 })
         } else {
           setNotice({ key: 'noticeListingUpdated' })
         }
       } else if (path.endsWith('/withdraw')) {
         setNotice({ key: 'noticeListingWithdrawn' })
+        showToast({ message: t('noticeListingWithdrawn'), seconds: 5, tone: 'purple' })
       } else if (path.endsWith('/suspend')) {
         setNotice({ key: 'noticeItemUnlisted' })
+        showToast({ message: t('noticeItemUnlisted'), seconds: 5, tone: 'purple' })
       } else if (method === 'PATCH') {
         if (data?.id) {
           setStockDrafts(current => {
