@@ -211,9 +211,13 @@ export function VoiceListCard({ disabled = false, onParseAudio, onParseText }) {
             }}
             style={styles.examplePill}
           >
-            <Label size={12} tone={color.text} style={styles.exampleText}>"{sample}"</Label>
-            <View style={styles.exampleTryBadge}>
-              <Label bold size={10} tone={color.purple}>{t('voiceTryExample')}</Label>
+            <View style={styles.examplePillRow}>
+              <View style={styles.exampleTextWrap}>
+                <Label size={12} tone={color.text} style={styles.exampleText}>"{sample}"</Label>
+              </View>
+              <View style={styles.exampleTryBadge}>
+                <Label bold size={10} tone={color.purple}>{t('voiceTryExample')}</Label>
+              </View>
             </View>
           </AnimatedPress>
         ))}
@@ -343,9 +347,13 @@ export function VoiceBagItemCard({ disabled = false, onParseAudio, onParseText }
             onPress={() => void runTextAdd(sample)}
             style={styles.examplePill}
           >
-            <Label size={12} tone={color.text} style={styles.exampleText}>"{sample}"</Label>
-            <View style={styles.exampleTryBadge}>
-              <Label bold size={10} tone={color.purple}>{t('voiceTryExample')}</Label>
+            <View style={styles.examplePillRow}>
+              <View style={styles.exampleTextWrap}>
+                <Label size={12} tone={color.text} style={styles.exampleText}>"{sample}"</Label>
+              </View>
+              <View style={styles.exampleTryBadge}>
+                <Label bold size={10} tone={color.purple}>{t('voiceTryExample')}</Label>
+              </View>
             </View>
           </AnimatedPress>
         ))}
@@ -399,12 +407,16 @@ const getStyles = themedStyles(color => StyleSheet.create({
   micBtnActive: { backgroundColor: purpleFill },
   exampleBox: { backgroundColor: color.surface, borderRadius: 14, padding: 12, gap: 8 },
   examplePill: {
-    backgroundColor: color.buttonFill, borderRadius: 12, paddingHorizontal: 11, paddingVertical: 9,
-    minHeight: 42, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10,
+    width: '100%', overflow: 'hidden',
+    backgroundColor: color.buttonFill, borderRadius: 12, paddingHorizontal: 11, paddingVertical: 9, minHeight: 42,
   },
-  exampleText: { flex: 1, flexShrink: 1, minWidth: 0, lineHeight: 17 },
+  examplePillRow: {
+    width: '100%', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10,
+  },
+  exampleTextWrap: { flex: 1, minWidth: 0 },
+  exampleText: { lineHeight: 17 },
   exampleTryBadge: {
-    flexShrink: 0, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 7, backgroundColor: color.purpleSurface,
+    flexShrink: 0, alignSelf: 'center', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 7, backgroundColor: color.purpleSurface,
   },
   inputRow: { backgroundColor: color.input.fill, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 8 },
   input: {

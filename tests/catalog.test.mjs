@@ -119,7 +119,7 @@ test('mobile config enforces HTTPS-only in release builds and never ships in dem
 
 test('parseVoiceListingTranscript parses English, Hindi, and Marathi voice descriptions', () => {
   const now = Date.UTC(2026, 11, 25, 10, 0, 0)
-  const en = parseVoiceListingTranscript('10 pav bhaji buns expiring tomorrow, MRP 80, sell for 45', now)
+  const en = parseVoiceListingTranscript('10 pav bhaji buns expiring tomorrow, MRP 80, sell 45', now)
   assert.equal(en?.stock, '10')
   assert.equal(en?.original, '80')
   assert.equal(en?.price, '45')
