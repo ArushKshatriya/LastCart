@@ -2,7 +2,7 @@ import { categories, dietaryOptions, savingsPercent, shopOpenState } from '@last
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import * as Crypto from 'expo-crypto'
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router'
-import { Bell, Clock, Compass, Flag, Heart, List, Map, MapPin, Package, ScanLine, Search, Share2, ShoppingBag, SlidersHorizontal, Store, X, Zap } from './icons'
+import { Bell, ChevronLeft, Clock, Compass, Flag, Heart, List, Map, MapPin, Package, ScanLine, Search, Share2, ShoppingBag, SlidersHorizontal, Store, X, Zap } from './icons'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Alert, FlatList, KeyboardAvoidingView, Linking, Modal, RefreshControl, ScrollView, Share, StyleSheet, TextInput, View } from 'react-native'
 import { useReducedMotion } from 'react-native-reanimated'
@@ -317,10 +317,22 @@ function MarketSheet({ sheet, close, open }) {
     <Modal visible statusBarTranslucent onRequestClose={close} animationType="slide">
       <View style={[styles.detailScreenRoot, { paddingTop: Math.max(insets.top, 8), paddingBottom: insets.bottom }]}>
         <View style={styles.detailTopBar}>
-          <AnimatedPress pressScale={0.96} onPress={close} accessibilityRole="button" accessibilityLabel={t('closeLabel')}
-            style={styles.detailTitleBtn}>
-            <Label bold size={18} numberOfLines={1} style={{ flexShrink: 1 }}>{t('productDetailsTitle')}</Label>
+          <AnimatedPress
+            pressScale={0.94}
+            onPress={() => {
+              hapticLight()
+              close()
+            }}
+            accessibilityRole="button"
+            accessibilityLabel={t('backBtn')}
+            style={styles.detailBackBtn}
+          >
+            <ChevronLeft size={19} color={color.text} />
+            <Label bold size={13} tone={color.text}>{t('backBtn')}</Label>
           </AnimatedPress>
+          <View style={styles.detailTitleBtn}>
+            <Label bold size={17} numberOfLines={1} style={{ flexShrink: 1 }}>{t('productDetailsTitle')}</Label>
+          </View>
           <View style={styles.topHeaderActions}>
             <AnimatedPress pressScale={0.86} accessibilityRole="button" accessibilityLabel={t('shareDeal')}
               onPress={shareDeal} style={styles.topIconBtn}>
@@ -1612,6 +1624,10 @@ const getStyles = themedStyles(color => {
   detailScreenRoot: { flex: 1, backgroundColor: color.background },
   detailTopBar: {
     minHeight: 52, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10,
+  },
+  detailBackBtn: {
+    minHeight: 36, paddingLeft: 8, paddingRight: 12, borderRadius: 18,
+    backgroundColor: color.surface, flexDirection: 'row', alignItems: 'center', gap: 2, flexShrink: 0,
   },
   detailTitleBtn: { flex: 1, minWidth: 0, justifyContent: 'center', minHeight: 40 },
   detailScrollContent: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 32 },
