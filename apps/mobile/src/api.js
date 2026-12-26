@@ -478,6 +478,11 @@ export const createBillingCheckout = (shopId, plan, returnUrl = undefined) => sh
   body: { plan, ...(returnUrl ? { returnUrl } : {}) },
 })
 
+export const createBillingPortal = (shopId, returnUrl = undefined) => shopRequest(shopId, '/billing/portal-session', {
+  method: 'POST',
+  body: { ...(returnUrl ? { returnUrl } : {}) },
+})
+
 let fsMod = null
 try { fsMod = require('expo-file-system') } catch {}
 

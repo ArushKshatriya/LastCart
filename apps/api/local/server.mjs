@@ -103,6 +103,8 @@ const crazyFeatures = await DB.prepare("SELECT name FROM sqlite_master WHERE typ
 if (!crazyFeatures) await DB.setup(file('../migrations/0021_happy_hour_cravings.sql'))
 const hhLeadCol = await DB.prepare("SELECT 1 AS ok FROM pragma_table_info('batches') WHERE name='happy_hour_lead_mins'").first()
 if (!hhLeadCol) await DB.setup(file('../migrations/0022_happy_hour_lead_time.sql'))
+const billingHub = await DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='merchant_billing_portals'").first()
+if (!billingHub) await DB.setup(file('../migrations/0023_billing_portal_hub.sql'))
 if (!existing) await DB.setup(file('../seed.sql'))
 await DB.prepare("UPDATE shops SET verified=1 WHERE verified=0 AND id IN (SELECT shop_id FROM merchant_applications WHERE status='approved')").run()
 

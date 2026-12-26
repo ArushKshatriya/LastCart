@@ -21,7 +21,7 @@ async function fixture(t) {
   const directory = await mkdtemp(join(tmpdir(), 'lastcart-tests-'))
   t.after(() => rm(directory, { recursive: true, force: true }))
   const DB = sqliteBinding(join(directory, 'market.sqlite'))
-  await DB.setup('apps/api/migrations/0001_market.sql', 'apps/api/migrations/0002_operations.sql', 'apps/api/migrations/0003_accounts_and_delivery.sql', 'apps/api/migrations/0004_account_cleanup.sql', 'apps/api/migrations/0005_merchant_address.sql', 'apps/api/migrations/0006_merchant_billing.sql', 'apps/api/migrations/0007_listing_details.sql', 'apps/api/migrations/0008_report_moderation.sql', 'apps/api/migrations/0009_integrity_fixes.sql', 'apps/api/migrations/0010_improvements.sql', 'apps/api/migrations/0011_second_pass.sql', 'apps/api/migrations/0012_marketplace_features.sql', 'apps/api/migrations/0013_ratings_and_dietary.sql', 'apps/api/migrations/0014_ux_and_discovery.sql', 'apps/api/migrations/0015_batch_photos_and_caps.sql', 'apps/api/migrations/0016_account_profiles.sql', 'apps/api/migrations/0017_firebase_sessions.sql', 'apps/api/migrations/0018_system_auto_review.sql', 'apps/api/migrations/0019_web_billing_checkout.sql', 'apps/api/migrations/0020_upi_autopay_subscriptions.sql', 'apps/api/migrations/0021_happy_hour_cravings.sql', 'apps/api/migrations/0022_happy_hour_lead_time.sql', 'apps/api/seed.sql')
+  await DB.setup('apps/api/migrations/0001_market.sql', 'apps/api/migrations/0002_operations.sql', 'apps/api/migrations/0003_accounts_and_delivery.sql', 'apps/api/migrations/0004_account_cleanup.sql', 'apps/api/migrations/0005_merchant_address.sql', 'apps/api/migrations/0006_merchant_billing.sql', 'apps/api/migrations/0007_listing_details.sql', 'apps/api/migrations/0008_report_moderation.sql', 'apps/api/migrations/0009_integrity_fixes.sql', 'apps/api/migrations/0010_improvements.sql', 'apps/api/migrations/0011_second_pass.sql', 'apps/api/migrations/0012_marketplace_features.sql', 'apps/api/migrations/0013_ratings_and_dietary.sql', 'apps/api/migrations/0014_ux_and_discovery.sql', 'apps/api/migrations/0015_batch_photos_and_caps.sql', 'apps/api/migrations/0016_account_profiles.sql', 'apps/api/migrations/0017_firebase_sessions.sql', 'apps/api/migrations/0018_system_auto_review.sql', 'apps/api/migrations/0019_web_billing_checkout.sql', 'apps/api/migrations/0020_upi_autopay_subscriptions.sql', 'apps/api/migrations/0021_happy_hour_cravings.sql', 'apps/api/migrations/0022_happy_hour_lead_time.sql', 'apps/api/migrations/0023_billing_portal_hub.sql', 'apps/api/seed.sql')
   const env = { DB, ALLOW_TEST_RESERVATIONS: '1', PICKUP_SECRET: pickupSecret, MERCHANT_KEY: merchantKey, MERCHANT_SHOP_ID: shopId }
   async function request(path, { method = 'GET', token, key, payload, overrides } = {}) {
     const response = await app.request(path, {
@@ -2504,6 +2504,139 @@ test('web billing portal binds checkout to verified profile+shop, verifies HMAC+
   assert.equal(aliceBilling2.activePlan, 'yearly')
   const daysLeft2 = (aliceBilling2.activeUntil - Date.now()) / 86_400_000
   assert.ok(daysLeft2 > 394.9 && daysLeft2 < 395.1, `expected stacked ~395 days, got ${daysLeft2}`)
+})
+
+test('Spotify-style web billing hub authenticates via portal token, compares plans, selects upgrade, and activates on exact shop', async t => {
+  const { DB, request } = await fixture(t)
+  const { createHmac } = await import('node:crypto')
+  const firebaseApiKey = 'test-firebase-hub-key'
+  const rzpKeyId = 'rzp_test_hub'
+  const rzpSecret = 'test_secret_hub_123456'
+  let orderSeq = 0
+  /** @type {Record<string, any>} */
+  const mockOrders = {}
+  /** @type {Record<string, any>} */
+  const mockPayments = {}
+
+  const env = {
+    DB, ALLOW_TEST_RESERVATIONS: '1', PICKUP_SECRET: pickupSecret,
+    FIREBASE_WEB_API_KEY: firebaseApiKey,
+    BETTER_AUTH_URL: 'https://lastcart.example.test',
+    RAZORPAY_KEY_ID: rzpKeyId, RAZORPAY_KEY_SECRET: rzpSecret,
+  }
+
+  t.mock.method(globalThis, 'fetch', async (url, init = {}) => {
+    const u = String(url)
+    if (u.includes('identitytoolkit.googleapis.com')) {
+      const payload = JSON.parse(String(init.body || '{}'))
+      if (u.includes(':signUp')) return Response.json({ localId: `uid-${payload.email}`, email: payload.email, idToken: `id-${payload.email}` })
+      if (u.includes(':signInWithPassword')) return Response.json({ localId: `uid-${payload.email}`, email: payload.email, idToken: `id-${payload.email}` })
+      if (u.includes(':lookup')) {
+        const email = String(payload.idToken || '').replace(/^id-/, '')
+        return Response.json({ users: [{ localId: `uid-${email}`, email, emailVerified: true, displayName: email.split('@')[0] }] })
+      }
+      return Response.json({})
+    }
+    if (u === 'https://api.razorpay.com/v1/orders') {
+      const req = JSON.parse(String(init.body || '{}'))
+      const id = `order_hub_${++orderSeq}`
+      mockOrders[id] = { id, amount: req.amount, currency: req.currency, notes: req.notes }
+      return Response.json(mockOrders[id], { status: 200 })
+    }
+    if (u.startsWith('https://api.razorpay.com/v1/payments/')) {
+      const id = decodeURIComponent(u.split('/').pop() || '')
+      return mockPayments[id]
+        ? Response.json(mockPayments[id], { status: 200 })
+        : Response.json({ error: { description: 'not found' } }, { status: 404 })
+    }
+    if (u.includes('postalpincode') || u.includes('photon') || u.includes('nominatim')) return Response.json([])
+    throw new Error(`unexpected fetch in test: ${u}`)
+  })
+
+  await request('/v1/auth/firebase/sign-up', {
+    method: 'POST', overrides: env,
+    payload: { email: 'hub@example.test', password: 'Password123!', name: 'Hub Owner', role: 'shopkeeper' },
+  })
+  const siRaw = await app.request('https://lastcart.example.test/v1/auth/firebase/sign-in', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: 'hub@example.test', password: 'Password123!' }),
+  }, env)
+  const token = siRaw.headers.get('set-auth-token')
+  assert.ok(token?.startsWith('fb_'))
+  const appRes = await request('/v1/customer/merchant-application', {
+    method: 'POST', token, overrides: env,
+    payload: {
+      name: 'Hub Grocers', phone: '9820099999', shopNumber: '12', street: 'Station Rd', area: 'Kalwa',
+      city: 'Thane', state: 'Maharashtra', district: 'Thane', pin: '400605', termsVersion: TERMS_VERSION,
+    },
+  })
+  assert.equal(appRes.status, 201)
+  const hubShopId = appRes.body.shopId
+
+  // Public /billing landing page works without auth and points users back into the app
+  const publicLanding = await app.request('https://lastcart.example.test/billing', {}, env)
+  assert.equal(publicLanding.status, 200)
+  const landingHtml = await publicLanding.text()
+  assert.match(landingHtml, /lastcart:\/\/shopkeeper\?tab=billing/)
+  assert.match(landingHtml, /PRO ANNUAL PASS/)
+
+  // Merchant generates an authenticated Spotify-style Web Billing Portal URL
+  const portalReq = await app.request('https://lastcart.example.test/v1/merchant/billing/portal-session', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'X-LastCart-Shop': hubShopId, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ returnUrl: 'lastcart://shopkeeper?tab=billing&billing=paid' }),
+  }, env)
+  assert.equal(portalReq.status, 201)
+  const portalSession = await portalReq.json()
+  assert.equal(portalSession.shopId, hubShopId)
+  assert.equal(portalSession.ownerEmail, 'hub@example.test')
+  const portalToken = new URL(portalSession.portalUrl).searchParams.get('portal')
+  assert.ok(portalToken)
+
+  // Visiting /billing?portal=<token> shows shop, profile email, free tier status, and plans
+  const hubRes = await app.request(portalSession.portalUrl, {}, env)
+  assert.equal(hubRes.status, 200)
+  const hubHtml = await hubRes.text()
+  assert.match(hubHtml, /hub@example\.test/)
+  assert.match(hubHtml, /Hub Grocers/)
+  assert.match(hubHtml, /3 of 3 free listings remaining/)
+
+  // Selecting Yearly plan directly on the Web Billing Hub creates a Razorpay order scoped to hubShopId
+  const selectRes = await app.request('https://lastcart.example.test/billing/portal/checkout', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ portalToken, plan: 'yearly' }),
+  }, env)
+  assert.equal(selectRes.status, 201)
+  const checkout = await selectRes.json()
+  assert.equal(checkout.shopId, hubShopId)
+  assert.equal(checkout.plan, 'yearly')
+  assert.equal(checkout.amountPaise, 1999900)
+  assert.ok(checkout.sessionToken)
+
+  // Verify payment & confirm Web Billing Hub now displays PRO ANNUAL ACTIVE + entitlement history
+  const payId = 'pay_hub_yearly_1'
+  mockPayments[payId] = {
+    id: payId, order_id: checkout.gatewayOrderId, amount: 1999900, currency: 'INR', status: 'captured',
+    notes: mockOrders[checkout.gatewayOrderId].notes,
+  }
+  const sig = createHmac('sha256', rzpSecret).update(`${checkout.gatewayOrderId}|${payId}`).digest('hex')
+  const verRes = await app.request('https://lastcart.example.test/billing/verify', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      sessionToken: checkout.sessionToken,
+      razorpay_order_id: checkout.gatewayOrderId,
+      razorpay_payment_id: payId,
+      razorpay_signature: sig,
+    }),
+  }, env)
+  assert.equal(verRes.status, 200)
+
+  const hubAfter = await (await app.request(portalSession.portalUrl, {}, env)).text()
+  assert.match(hubAfter, /PRO ANNUAL ACTIVE/)
+  assert.match(hubAfter, /Pro Yearly Plan/)
+  assert.match(hubAfter, /rzp_pay_hub_yearly_1/)
 })
 
 test('razorpay UPI Autopay subscriptions verify mandate, charge renewals cleanly, and default to hold before KYC', async t => {

@@ -1,7 +1,7 @@
 import { allDietaryIds, formatShopAddress, indiaDistrictsByState, indiaStatesAndTerritories, parseShopTimings, ratingTagIds } from '@lastcart/shared'
 import { sendModerationAlerts } from './report-alerts.js'
-import { billingOverview, createCheckoutSession, getCheckoutPortalSession, grantPlan, handleRazorpayWebhook, verifyRazorpayPayment } from './billing.js'
-import { renderBillingPortalPage } from './billing-portal.js'
+import { billingOverview, createBillingPortalHubSession, createCheckoutSession, getBillingPortalHubSession, getCheckoutPortalSession, grantPlan, handleRazorpayWebhook, listingPlans, selectPlanFromPortalHub, verifyRazorpayPayment } from './billing.js'
+import { renderBillingAccountHubPage, renderBillingPortalPage, renderPublicBillingLandingPage } from './billing-portal.js'
 import { inspectListingSafety } from './listing-safety.js'
 import { termsPage, termsVersion } from './terms.js'
 import { accountRequestHeaders, authSettings } from './auth-settings.js'
@@ -241,19 +241,73 @@ app.get('/deal/:id', async c => {
 <style>body{background:#090b08;color:#f2f1e8;font:16px system-ui;max-width:32rem;margin:2.5rem auto;padding:1.25rem}.card{background:#141711;border-radius:18px;padding:1.25rem;display:grid;gap:.8rem}.tag{display:inline-block;width:fit-content;padding:.3rem .65rem;border-radius:999px;background:#c8e337;color:#080908;font-size:.78rem;font-weight:800}h1{margin:0;font-size:1.6rem}p{margin:0;color:#aaae9f}.price{font-size:2rem;font-weight:800;color:#c8e337}a{display:block;text-align:center;margin-top:.5rem;padding:.95rem;border-radius:12px;background:#c8e337;color:#080908;font-weight:800;text-decoration:none}</style>
 <div class="card"><span class="tag">${disc}% OFF · ${row.stock} LEFT</span><h1>${esc(row.name)}</h1><p>${esc(row.shopName)} · ${esc(row.locality)}</p><div class="price">${esc(inr(row.pricePaise))} <span style="font-size:1rem;color:#aaae9f;text-decoration:line-through">${esc(inr(row.originalPaise))}</span></div><a href="lastcart://deal/${esc(row.id)}">Open in LastCart App</a></div>`)
 })
-app.get('/billing/portal', async c => {
-  const token = c.req.query('session')
-  const session = await getCheckoutPortalSession(db(c), token)
+function billingSecurityHeaders(c) {
   c.header('Referrer-Policy', 'no-referrer')
+  c.header('Cache-Control', 'no-store')
   c.header(
     'Content-Security-Policy',
     "default-src 'none'; script-src 'unsafe-inline' https://checkout.razorpay.com; frame-src https://api.razorpay.com https://checkout.razorpay.com; connect-src 'self' https://api.razorpay.com https://lumberjack.razorpay.com; img-src data: https://cdn.razorpay.com; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'",
   )
+}
+app.get('/billing', async c => {
+  const sessionToken = c.req.query('session')
+  const portalToken = c.req.query('portal')
+  billingSecurityHeaders(c)
+  if (sessionToken) {
+    const session = await getCheckoutPortalSession(db(c), sessionToken)
+    return c.html(renderBillingPortalPage({
+      session,
+      portalToken: sessionToken,
+      razorpayKeyId: c.env.RAZORPAY_KEY_ID || '',
+    }), session ? 200 : 404)
+  }
+  if (portalToken) {
+    const portal = await getBillingPortalHubSession(db(c), c.env, portalToken)
+    return c.html(renderBillingAccountHubPage({
+      portal,
+      portalToken,
+      razorpayKeyId: c.env.RAZORPAY_KEY_ID || '',
+      billingPlans: listingPlans,
+    }), !portal ? 404 : (portal.expired ? 410 : 200))
+  }
+  return c.html(renderPublicBillingLandingPage({ billingPlans: listingPlans }))
+})
+app.get('/billing/portal', async c => {
+  const portalToken = c.req.query('portal')
+  billingSecurityHeaders(c)
+  if (portalToken) {
+    const portal = await getBillingPortalHubSession(db(c), c.env, portalToken)
+    return c.html(renderBillingAccountHubPage({
+      portal,
+      portalToken,
+      razorpayKeyId: c.env.RAZORPAY_KEY_ID || '',
+      billingPlans: listingPlans,
+    }), !portal ? 404 : (portal.expired ? 410 : 200))
+  }
+  const token = c.req.query('session')
+  const session = await getCheckoutPortalSession(db(c), token)
   return c.html(renderBillingPortalPage({
     session,
     portalToken: token || '',
     razorpayKeyId: c.env.RAZORPAY_KEY_ID || '',
   }), session ? 200 : 404)
+})
+app.post('/billing/portal/checkout', async c => {
+  const capped = await limit(c, 'MERCHANT_LIMIT', `billing-portal-checkout:${clientAddress(c)}`)
+  if (capped) return capped
+  const input = await json(c, z.object({
+    portalToken: z.string().min(32).max(128),
+    plan: z.enum(['monthly', 'yearly', 'item']),
+  }))
+  if (!input.success) return fail(c, 400, 'invalid_portal_checkout')
+  const portalOrigin = (c.env.BETTER_AUTH_URL || new URL(c.req.url).origin).replace(/\/$/, '')
+  const result = await selectPlanFromPortalHub(db(c), c.env, {
+    portalTokenRaw: input.data.portalToken,
+    plan: input.data.plan,
+    portalOrigin,
+  })
+  if (result.error) return fail(c, result.status, result.error)
+  return c.json(result, 201)
 })
 app.post('/billing/verify', async c => {
   const capped = await limit(c, 'MERCHANT_LIMIT', `billing-verify:${clientAddress(c)}`)
@@ -1077,6 +1131,20 @@ app.post('/v1/merchant/billing/checkout-session', async c => {
     plan: input.data.plan,
     portalOrigin,
     returnUrl: input.data.returnUrl,
+  })
+  if (result.error) return fail(c, result.status, result.error)
+  return c.json(result, 201)
+})
+app.post('/v1/merchant/billing/portal-session', async c => {
+  const body = await c.req.json().catch(() => ({}))
+  const parsed = z.object({ returnUrl: z.string().max(400).optional() }).safeParse(body ?? {})
+  if (!parsed.success) return fail(c, 400, 'invalid_portal_request')
+  const portalOrigin = (c.env.BETTER_AUTH_URL || new URL(c.req.url).origin).replace(/\/$/, '')
+  const result = await createBillingPortalHubSession(db(c), {
+    shopId: c.get('shop'),
+    account: c.get('account') ?? null,
+    portalOrigin,
+    returnUrl: parsed.data.returnUrl,
   })
   if (result.error) return fail(c, result.status, result.error)
   return c.json(result, 201)

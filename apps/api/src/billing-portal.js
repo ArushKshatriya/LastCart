@@ -201,3 +201,423 @@ payBtn.onclick = launchCheckout;
 </script>` : ''}
 </html>`
 }
+
+const hubStyles = `
+:root{color-scheme:dark;--bg:#090b08;--panel:#141711;--surface:#1b1f16;--surface2:#23281d;--text:#f2f1e8;--muted:#aaae9f;--lime:#c8e337;--limeText:#080908;--limeSoft:rgba(200,227,55,.14);--purple:#bcabff;--purpleSoft:rgba(188,171,255,.16);--coral:#ff825b;--coralSoft:rgba(255,130,91,.16)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;-webkit-font-smoothing:antialiased}
+.wrap{max-width:56rem;margin:0 auto;padding:1.5rem 1.15rem 3.5rem;display:grid;gap:1.1rem}
+.topbar{display:flex;align-items:center;justify-content:space-between;gap:.8rem;flex-wrap:wrap;padding:.25rem 0}
+.brand{display:flex;align-items:center;gap:.75rem;text-decoration:none;color:var(--text)}
+.brand img{width:44px;height:44px;border-radius:12px}
+.brandTitle{font-weight:900;font-size:1.15rem;letter-spacing:.04em}
+.pill{display:inline-flex;align-items:center;gap:.35rem;padding:.32rem .72rem;border-radius:999px;font-size:.72rem;font-weight:800;letter-spacing:.06em;text-transform:uppercase;width:fit-content}
+.pillLime{background:var(--lime);color:var(--limeText)}
+.pillLimeSoft{background:var(--limeSoft);color:var(--lime)}
+.pillPurple{background:var(--purpleSoft);color:var(--purple)}
+.pillCoral{background:var(--coralSoft);color:var(--coral)}
+.card{background:var(--panel);border-radius:20px;padding:1.3rem;display:grid;gap:.9rem}
+.hero{background:linear-gradient(145deg,#181d12 0%,#141711 58%,#1a1626 100%);border-radius:24px;padding:1.45rem;display:grid;gap:1rem}
+.heroYearly{background:linear-gradient(145deg,#1c2311 0%,#141711 65%,#221c38 100%)}
+.hero h1{margin:0;font-size:clamp(1.55rem,3.4vw,2.15rem);line-height:1.12;letter-spacing:-.02em;color:var(--text)}
+.sub{color:var(--muted);margin:0;font-size:.94rem}
+.metaGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:.7rem}
+.metaCell{background:rgba(255,255,255,.04);border-radius:14px;padding:.8rem .9rem;display:grid;gap:.2rem}
+.metaK{font-size:.72rem;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.metaV{font-size:.95rem;font-weight:700;word-break:break-word}
+.secHead{display:flex;align-items:baseline;justify-content:space-between;gap:.75rem;flex-wrap:wrap;margin-top:.35rem}
+.secTitle{font-size:.76rem;font-weight:800;letter-spacing:.09em;text-transform:uppercase;color:var(--muted);margin:0}
+.plansGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(235px,1fr));gap:.9rem}
+.planCard{background:var(--panel);border-radius:20px;padding:1.2rem;display:flex;flex-direction:column;justify-content:space-between;gap:.9rem}
+.planCardActive{background:linear-gradient(160deg,rgba(200,227,55,.16) 0%,var(--panel) 85%)}
+.planTop{display:grid;gap:.55rem}
+.planHead{display:flex;align-items:center;justify-content:space-between;gap:.5rem}
+.planName{font-size:1rem;font-weight:800;letter-spacing:.01em}
+.price{font-size:1.7rem;font-weight:900;letter-spacing:-.02em;line-height:1.1}
+.priceSub{font-size:.82rem;font-weight:600;color:var(--muted)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:.45rem;width:100%;padding:.85rem 1.05rem;border-radius:13px;border:0;font:inherit;font-size:.86rem;font-weight:800;letter-spacing:.02em;cursor:pointer;text-decoration:none;transition:transform .12s ease,opacity .12s ease}
+.btn:active{transform:scale(.985)}
+.btn:disabled{opacity:.55;cursor:not-allowed}
+.btnLime{background:var(--lime);color:var(--limeText)}
+.btnPurple{background:var(--purple);color:#110e1c}
+.btnSurface{background:var(--surface2);color:var(--text)}
+.btnCompact{width:auto;padding:.58rem .95rem;border-radius:11px;font-size:.82rem}
+.banner{border-radius:16px;padding:1rem 1.15rem;display:none;gap:.35rem;font-size:.9rem;line-height:1.45}
+.banner.show{display:grid}
+.bannerInfo{background:var(--purpleSoft);color:#e8e2ff}
+.bannerWarn{background:var(--coralSoft);color:#ffd8cc}
+.bannerOk{background:var(--limeSoft);color:#ecff9b}
+.histList{display:grid;gap:.6rem}
+.histRow{background:var(--surface);border-radius:14px;padding:.8rem .95rem;display:flex;align-items:center;justify-content:space-between;gap:.75rem;flex-wrap:wrap}
+.histMain{display:grid;gap:.15rem}
+.histTitle{font-weight:700;font-size:.92rem}
+.histMeta{font-size:.78rem;color:var(--muted);font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
+.foot{text-align:center;color:var(--muted);font-size:.82rem;line-height:1.5;padding-top:.4rem}
+`
+
+function resolvePortalPlanMeta(overview) {
+  if (!overview?.pro) {
+    if ((overview?.credits ?? 0) > 0) {
+      return {
+        planKey: 'credits',
+        label: 'Pay-Per-Item Credits',
+        badge: `${overview.credits} CREDIT${overview.credits === 1 ? '' : 'S'} ACTIVE`,
+        headline: `${overview.credits} non-expiring listing credit${overview.credits === 1 ? '' : 's'} ready`,
+        sub: 'Each valid listing uses 1 credit. Shoppers pay you directly at counter with 0% commission.',
+      }
+    }
+    return {
+      planKey: 'free',
+      label: 'Starter Free Trial',
+      badge: 'FREE TIER',
+      headline: `${overview?.freeRemaining ?? 0} of 3 free listings remaining`,
+      sub: 'Upgrade to Pro Monthly or Pro Annual anytime for unlimited listings all month or all year.',
+    }
+  }
+  const activePlan = overview.activePlan === 'yearly' || overview.activePlan === 'monthly'
+    ? overview.activePlan
+    : (overview.activeUntil && overview.activeUntil - Date.now() > 45 * 86_400_000 ? 'yearly' : 'monthly')
+  if (activePlan === 'yearly') {
+    return {
+      planKey: 'yearly',
+      label: 'Pro Annual Pass',
+      badge: 'PRO ANNUAL ACTIVE',
+      headline: 'Pro Yearly Pass · Unlimited listings',
+      sub: overview.activeUntil
+        ? `Active until ${formatIst(overview.activeUntil)}. Full year of unlimited surplus & Surprise Bag drops.`
+        : 'Unlimited surplus & Surprise Bag listings all year.',
+    }
+  }
+  return {
+    planKey: 'monthly',
+    label: 'Pro Monthly Pass',
+    badge: 'PRO MONTHLY ACTIVE',
+    headline: 'Pro Monthly Pass · Unlimited listings',
+    sub: overview.activeUntil
+      ? `Active until ${formatIst(overview.activeUntil)}. Unlimited daily surplus & Surprise Bag listings.`
+      : 'Unlimited daily surplus & Surprise Bag listings.',
+  }
+}
+
+export function renderPublicBillingLandingPage({ billingPlans, appReturnUrl = 'lastcart://shopkeeper?tab=billing' }) {
+  const mPrice = formatInr(billingPlans?.monthly?.pricePaise ?? 199900)
+  const yPrice = formatInr(billingPlans?.yearly?.pricePaise ?? 1999900)
+  const iPrice = formatInr(billingPlans?.item?.pricePaise ?? 4900)
+  const safeReturn = esc(appReturnUrl)
+
+  return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LastCart Web Billing — Plans &amp; Subscriptions</title>
+<link rel="icon" type="image/png" href="${logoUrl}">
+<style>${hubStyles}</style>
+<div class="wrap">
+  <header class="topbar">
+    <div class="brand"><img src="${logoUrl}" alt="LastCart"><span class="brandTitle">LASTCART BILLING</span></div>
+    <a class="btn btnLime btnCompact" href="${safeReturn}">Open LastCart App</a>
+  </header>
+
+  <section class="hero">
+    <span class="pill pillPurple">0% COMMISSION ON STORE PICKUPS</span>
+    <h1>Manage your LastCart shop plan on the web</h1>
+    <p class="sub">To ensure every upgrade and payment attaches to your exact shopkeeper profile, open this billing hub from the LastCart app&rsquo;s <strong>Shopkeeper &rarr; Billing</strong> tab.</p>
+    <div style="max-width:20rem"><a class="btn btnLime" href="${safeReturn}">Open in LastCart App</a></div>
+  </section>
+
+  <div class="secHead"><h2 class="secTitle">Available Shopkeeper Plans</h2></div>
+  <section class="plansGrid">
+    <article class="planCard">
+      <div class="planTop">
+        <div class="planHead"><span class="planName">STARTER TRIAL</span><span class="pill pillLimeSoft">INCLUDED</span></div>
+        <div class="price" style="color:var(--lime)">₹0 <span class="priceSub">/ 3 listings</span></div>
+        <p class="sub">Try LastCart risk-free with 3 complimentary listings and automated instant safety checks.</p>
+      </div>
+    </article>
+    <article class="planCard">
+      <div class="planTop">
+        <div class="planHead"><span class="planName">PRO MONTHLY PASS</span></div>
+        <div class="price" style="color:var(--lime)">${esc(mPrice)} <span class="priceSub">/ 30 days</span></div>
+        <p class="sub">Unlimited daily surplus &amp; Surprise Bag listings for 30 days. Built for busy bakeries &amp; stores.</p>
+      </div>
+    </article>
+    <article class="planCard">
+      <div class="planTop">
+        <div class="planHead"><span class="planName">PRO ANNUAL PASS</span><span class="pill pillPurple">BEST VALUE</span></div>
+        <div class="price" style="color:var(--purple)">${esc(yPrice)} <span class="priceSub">/ 365 days</span></div>
+        <p class="sub">Unlimited listings all year with maximum annual savings vs monthly billing.</p>
+      </div>
+    </article>
+    <article class="planCard">
+      <div class="planTop">
+        <div class="planHead"><span class="planName">PAY-PER-ITEM CREDIT</span></div>
+        <div class="price" style="color:var(--lime)">${esc(iPrice)} <span class="priceSub">/ extra listing</span></div>
+        <p class="sub">Single non-expiring listing credits when you occasionally exceed the free quota.</p>
+      </div>
+    </article>
+  </section>
+  <p class="foot">Shoppers always pay you directly at your counter (Cash or UPI). LastCart never takes a cut from your store sales.</p>
+</div></html>`
+}
+
+export function renderBillingAccountHubPage({
+  portal, portalToken, razorpayKeyId = '', billingPlans,
+}) {
+  if (!portal) {
+    return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Billing Link Not Found — LastCart</title>
+<link rel="icon" type="image/png" href="${logoUrl}">
+<style>${hubStyles}</style>
+<div class="wrap">
+  <header class="topbar">
+    <div class="brand"><img src="${logoUrl}" alt="LastCart"><span class="brandTitle">LASTCART BILLING</span></div>
+  </header>
+  <section class="hero">
+    <span class="pill pillCoral">SESSION NOT FOUND</span>
+    <h1>This billing link is invalid or already removed</h1>
+    <p class="sub">Open LastCart on your phone and tap <strong>Manage Plan on Web</strong> inside your Shopkeeper Billing tab to generate a fresh verified link for your account.</p>
+    <div style="max-width:20rem"><a class="btn btnLime" href="lastcart://shopkeeper?tab=billing">Return to LastCart App</a></div>
+  </section>
+</div></html>`
+  }
+
+  const returnHref = esc(portal.returnUrl || 'lastcart://shopkeeper?tab=billing')
+  const shopDisplay = `${esc(portal.shopName)}${portal.shopLocality ? ` · ${esc(portal.shopLocality)}` : ''}`
+  const profileDisplay = esc(portal.ownerEmail || portal.ownerUserId)
+
+  if (portal.expired) {
+    return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Billing Session Expired — LastCart</title>
+<link rel="icon" type="image/png" href="${logoUrl}">
+<style>${hubStyles}</style>
+<div class="wrap">
+  <header class="topbar">
+    <div class="brand"><img src="${logoUrl}" alt="LastCart"><span class="brandTitle">LASTCART BILLING</span></div>
+    <a class="btn btnSurface btnCompact" href="${returnHref}">Return to App</a>
+  </header>
+  <section class="hero">
+    <span class="pill pillCoral">LINK EXPIRED</span>
+    <h1>Your web billing session timed out</h1>
+    <p class="sub">For your security, web billing links for <strong>${shopDisplay}</strong> expire after 30 minutes. Open LastCart and tap <strong>Open Web Billing</strong> again for a fresh link.</p>
+    <div style="max-width:20rem"><a class="btn btnLime" href="${returnHref}">Return to LastCart App</a></div>
+  </section>
+</div></html>`
+  }
+
+  const overview = portal.overview || {}
+  const plans = overview.plans || billingPlans || {
+    monthly: { pricePaise: 199900, days: 30 },
+    yearly: { pricePaise: 1999900, days: 365 },
+    item: { pricePaise: 4900, days: null },
+  }
+  const meta = resolvePortalPlanMeta(overview)
+  const isYearly = meta.planKey === 'yearly'
+  const isMonthly = meta.planKey === 'monthly'
+  const mPrice = formatInr(plans.monthly.pricePaise)
+  const yPrice = formatInr(plans.yearly.pricePaise)
+  const iPrice = formatInr(plans.item.pricePaise)
+  const autopayText = overview.autopay?.status
+    ? String(overview.autopay.status).toUpperCase()
+    : (overview.autopayAvailable ? 'Available' : 'On Hold (KYC pending)')
+
+  const historyHtml = (portal.history || []).length
+    ? (portal.history || []).map(row => `
+      <div class="histRow">
+        <div class="histMain">
+          <span class="histTitle">${esc(planTitle[row.plan] || row.plan)}</span>
+          <span class="histMeta">${esc(row.reference)} · Granted ${esc(formatIst(row.createdAt))}</span>
+        </div>
+        <span class="pill ${row.expiresAt && row.expiresAt > Date.now() ? 'pillLimeSoft' : 'pillPurple'}">
+          ${row.expiresAt ? esc(`Until ${formatIst(row.expiresAt)}`) : 'Never expires'}
+        </span>
+      </div>`).join('')
+    : '<p class="sub">No paid passes or credits recorded yet for this shop. Your free trial slots appear above.</p>'
+
+  const clientCfg = JSON.stringify({
+    portalToken,
+    razorpayKeyId,
+    shopName: portal.shopName,
+    ownerEmail: portal.ownerEmail || '',
+    returnUrl: portal.returnUrl || 'lastcart://shopkeeper?tab=billing&billing=paid',
+    checkoutAvailable: Boolean(overview.checkoutAvailable && razorpayKeyId),
+    autopayAvailable: Boolean(overview.autopayAvailable),
+    currentPlanLabel: meta.label,
+    validUntilText: overview.activeUntil ? formatIst(overview.activeUntil) : '',
+  }).replace(/</g, '\\u003c')
+
+  return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer">
+<title>Account &amp; Billing — ${esc(portal.shopName)} · LastCart</title>
+<link rel="icon" type="image/png" href="${logoUrl}">
+<style>${hubStyles}</style>
+<div class="wrap">
+  <header class="topbar">
+    <div class="brand"><img src="${logoUrl}" alt="LastCart"><span class="brandTitle">LASTCART BILLING</span></div>
+    <a id="returnTopBtn" class="btn btnSurface btnCompact" href="${returnHref}">Return to LastCart App</a>
+  </header>
+
+  <section class="hero ${isYearly ? 'heroYearly' : ''}">
+    <span class="pill ${overview.pro ? 'pillLime' : 'pillPurple'}">${esc(meta.badge)}</span>
+    <h1>${esc(meta.headline)}</h1>
+    <p class="sub">${esc(meta.sub)}</p>
+    <div class="metaGrid">
+      <div class="metaCell"><span class="metaK">Verified Profile</span><span class="metaV">${profileDisplay}</span></div>
+      <div class="metaCell"><span class="metaK">Shop</span><span class="metaV">${shopDisplay}</span></div>
+      <div class="metaCell"><span class="metaK">Listing Credits</span><span class="metaV">${overview.pro ? 'Unlimited (Pro)' : `${overview.freeRemaining ?? 0} free · ${overview.credits ?? 0} paid`}</span></div>
+      <div class="metaCell"><span class="metaK">UPI Autopay</span><span class="metaV">${esc(autopayText)}</span></div>
+    </div>
+  </section>
+
+  <div id="hubStatus" class="banner" role="status" aria-live="polite"></div>
+
+  <div class="secHead">
+    <h2 class="secTitle">Available Plans &amp; Upgrades</h2>
+    <span class="pill pillPurple">0% ORDER COMMISSION</span>
+  </div>
+
+  <section class="plansGrid">
+    <article class="planCard ${isYearly ? 'planCardActive' : ''}">
+      <div class="planTop">
+        <div class="planHead">
+          <span class="planName">PRO ANNUAL PASS</span>
+          <span class="pill ${isYearly ? 'pillLime' : 'pillPurple'}">${isYearly ? 'ACTIVE' : 'BEST VALUE'}</span>
+        </div>
+        <div class="price" style="color:${isYearly ? 'var(--lime)' : 'var(--purple)'}">${esc(yPrice)} <span class="priceSub">/ 365 days</span></div>
+        <p class="sub">Unlimited daily surplus &amp; Surprise Bag listings for a full year. Save ₹3,989 compared to monthly.</p>
+      </div>
+      <button type="button" class="btn ${isYearly ? 'btnLime' : 'btnPurple'}" data-plan="yearly">
+        ${isYearly ? 'Extend Annual (+365 days)' : 'Choose Pro Annual'}
+      </button>
+    </article>
+
+    <article class="planCard ${isMonthly ? 'planCardActive' : ''}">
+      <div class="planTop">
+        <div class="planHead">
+          <span class="planName">PRO MONTHLY PASS</span>
+          ${isMonthly ? '<span class="pill pillLime">ACTIVE</span>' : ''}
+        </div>
+        <div class="price" style="color:var(--lime)">${esc(mPrice)} <span class="priceSub">/ 30 days</span></div>
+        <p class="sub">Unlimited daily surplus &amp; Surprise Bag listings for 30 days. Ideal for active bakeries &amp; markets.</p>
+      </div>
+      <button type="button" class="btn ${isYearly ? 'btnSurface' : 'btnLime'}" data-plan="monthly">
+        ${isMonthly ? 'Extend Monthly (+30 days)' : 'Choose Pro Monthly'}
+      </button>
+    </article>
+
+    <article class="planCard">
+      <div class="planTop">
+        <div class="planHead">
+          <span class="planName">PAY-PER-ITEM CREDIT</span>
+          ${!overview.pro && (overview.credits ?? 0) > 0 ? '<span class="pill pillLimeSoft">IN USE</span>' : ''}
+        </div>
+        <div class="price" style="color:var(--lime)">${esc(iPrice)} <span class="priceSub">/ extra listing</span></div>
+        <p class="sub">Add 1 non-expiring paid listing credit. Never expires until used on a valid food batch.</p>
+      </div>
+      <button type="button" class="btn btnSurface" data-plan="item">Buy 1 Listing Credit</button>
+    </article>
+
+    <article class="planCard">
+      <div class="planTop">
+        <div class="planHead">
+          <span class="planName">STARTER TRIAL</span>
+          <span class="pill ${!overview.pro && (overview.freeRemaining ?? 0) > 0 ? 'pillLime' : 'pillLimeSoft'}">${!overview.pro && (overview.freeRemaining ?? 0) > 0 ? 'ACTIVE' : 'INCLUDED'}</span>
+        </div>
+        <div class="price" style="color:var(--text)">₹0 <span class="priceSub">/ 3 listings</span></div>
+        <p class="sub">Included automatically for every verified LastCart shop (${overview.freeRemaining ?? 0} of 3 remaining).</p>
+      </div>
+      <a class="btn btnSurface" href="${returnHref}">List Surplus in App</a>
+    </article>
+  </section>
+
+  <section class="card">
+    <h2 class="secTitle">Plan &amp; Entitlement History</h2>
+    <div class="histList">${historyHtml}</div>
+  </section>
+
+  <p class="foot">Every upgrade made here unlocks immediately on <strong>${shopDisplay}</strong> (${profileDisplay}). Need help? Contact support from your LastCart Shop tab.</p>
+</div>
+${razorpayKeyId ? '<script src="https://checkout.razorpay.com/v1/checkout.js"></script>' : ''}
+<script>
+const hubCfg = ${clientCfg};
+const statusBox = document.getElementById('hubStatus');
+const planButtons = Array.from(document.querySelectorAll('button[data-plan]'));
+
+function showStatus(kind, text) {
+  statusBox.className = 'banner show ' + (kind === 'ok' ? 'bannerOk' : kind === 'warn' ? 'bannerWarn' : 'bannerInfo');
+  statusBox.textContent = text;
+}
+
+function setBusy(busy) {
+  planButtons.forEach(btn => { btn.disabled = busy; });
+}
+
+async function selectPlan(plan) {
+  setBusy(true);
+  showStatus('info', 'Preparing verified checkout session for ' + hubCfg.shopName + '…');
+  try {
+    const res = await fetch('/billing/portal/checkout', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ portalToken: hubCfg.portalToken, plan }),
+    });
+    const body = await res.json().catch(() => null);
+    if (!res.ok || !body) {
+      showStatus('warn', body?.error === 'portal_session_expired'
+        ? 'Your web billing session expired. Return to LastCart and tap Open Web Billing again.'
+        : (body?.error || 'Could not prepare checkout session right now. Please try again.'));
+      setBusy(false);
+      return;
+    }
+    if (!body.gatewayConfigured || !hubCfg.razorpayKeyId || (!body.gatewayOrderId && !body.gatewaySubscriptionId)) {
+      showStatus('warn', 'Razorpay UPI Autopay checkout is currently on hold pending merchant KYC activation. No charge was made, and your current plan (' + hubCfg.currentPlanLabel + (hubCfg.validUntilText ? ' until ' + hubCfg.validUntilText : '') + ') remains unchanged.');
+      setBusy(false);
+      return;
+    }
+    if (!window.Razorpay) {
+      showStatus('warn', 'Payment gateway script could not load. Check your connection and try again.');
+      setBusy(false);
+      return;
+    }
+    const rzp = new window.Razorpay({
+      key: hubCfg.razorpayKeyId,
+      ...(body.gatewaySubscriptionId
+        ? { subscription_id: body.gatewaySubscriptionId }
+        : { order_id: body.gatewayOrderId, amount: body.amountPaise, currency: 'INR' }),
+      name: 'LastCart',
+      description: String(plan).toUpperCase() + ' — ' + hubCfg.shopName,
+      prefill: { email: hubCfg.ownerEmail },
+      readonly: { email: true },
+      theme: { color: '#c8e337' },
+      modal: { ondismiss: () => setBusy(false) },
+      handler: async response => {
+        showStatus('info', 'Verifying payment signature and activating plan on ' + hubCfg.shopName + '…');
+        const verRes = await fetch('/billing/verify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            sessionToken: body.sessionToken,
+            ...(response.razorpay_order_id ? { razorpay_order_id: response.razorpay_order_id } : {}),
+            ...(response.razorpay_subscription_id ? { razorpay_subscription_id: response.razorpay_subscription_id } : {}),
+            razorpay_payment_id: response.razorpay_payment_id,
+            razorpay_signature: response.razorpay_signature,
+          }),
+        });
+        const verBody = await verRes.json().catch(() => null);
+        if (!verRes.ok) {
+          showStatus('warn', verBody?.error || 'Could not verify payment. Refresh or check LastCart.');
+          setBusy(false);
+          return;
+        }
+        showStatus('ok', 'Subscription confirmed and activated! Syncing back to LastCart…');
+        setTimeout(() => { location.href = verBody?.returnUrl || hubCfg.returnUrl; }, 900);
+      },
+    });
+    rzp.open();
+  } catch {
+    showStatus('warn', 'Network error contacting LastCart billing. Check your internet connection and retry.');
+    setBusy(false);
+  }
+}
+
+planButtons.forEach(btn => {
+  btn.addEventListener('click', () => selectPlan(btn.getAttribute('data-plan')));
+});
+</script>
+</html>`
+}

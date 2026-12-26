@@ -8,6 +8,7 @@ export const listingPlans = {
 
 const day = 86_400_000
 const portalTtlMs = 15 * 60_000
+const billingHubTtlMs = 30 * 60_000
 const encoder = new TextEncoder()
 
 const toHex = bytes => Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, '0')).join('')
@@ -263,6 +264,90 @@ export async function getCheckoutPortalSession(db, token, now = Date.now()) {
     currentActiveUntil,
     projectedActiveUntil,
   }
+}
+
+export async function createBillingPortalHubSession(db, {
+  shopId, account = null, portalOrigin, returnUrl, now = Date.now(),
+}) {
+  const profile = await resolveBillingProfile(db, shopId, account)
+  if (!profile) return { error: 'verified_shop_required', status: 404 }
+
+  const portalId = crypto.randomUUID()
+  const portalToken = sessionToken()
+  const tokenHash = await digest(portalToken)
+  const expiresAt = now + billingHubTtlMs
+  const cleanOrigin = portalOrigin.replace(/\/$/, '')
+  const cleanReturnUrl = sanitizeReturnUrl(returnUrl, cleanOrigin)
+
+  await db.prepare(`
+    INSERT INTO merchant_billing_portals(
+      id, token_hash, shop_id, owner_user_id, owner_email, return_url, created_at, expires_at
+    ) VALUES(?,?,?,?,?,?,?,?)
+  `).bind(
+    portalId, tokenHash, profile.shopId, profile.ownerUserId, profile.ownerEmail, cleanReturnUrl, now, expiresAt,
+  ).run()
+
+  return {
+    id: portalId,
+    portalUrl: `${cleanOrigin}/billing?portal=${encodeURIComponent(portalToken)}`,
+    expiresAt,
+    shopId: profile.shopId,
+    shopName: profile.shopName,
+    ownerUserId: profile.ownerUserId,
+    ownerEmail: profile.ownerEmail,
+  }
+}
+
+export async function getBillingPortalHubSession(db, env, token, now = Date.now()) {
+  if (!token || typeof token !== 'string' || token.length < 32) return null
+  const tokenHash = await digest(token)
+  const row = await db.prepare(`
+    SELECT p.id, p.shop_id AS shopId, p.owner_user_id AS ownerUserId, p.owner_email AS ownerEmail,
+      p.return_url AS returnUrl, p.created_at AS createdAt, p.expires_at AS expiresAt,
+      s.name AS shopName, s.locality AS shopLocality
+    FROM merchant_billing_portals p
+    JOIN shops s ON s.id = p.shop_id
+    WHERE p.token_hash = ?
+  `).bind(tokenHash).first()
+  if (!row) return null
+
+  const [overview, historyRows] = await Promise.all([
+    billingOverview(db, row.shopId, now, env),
+    db.prepare(`
+      SELECT reference, plan, expires_at AS expiresAt, created_at AS createdAt
+      FROM merchant_entitlements
+      WHERE shop_id = ?
+      ORDER BY created_at DESC, reference DESC
+      LIMIT 8
+    `).bind(row.shopId).all(),
+  ])
+
+  return {
+    ...row,
+    expired: row.expiresAt <= now,
+    overview,
+    history: historyRows?.results ?? [],
+  }
+}
+
+export async function selectPlanFromPortalHub(db, env, {
+  portalTokenRaw, plan, portalOrigin, now = Date.now(),
+}) {
+  const portal = await getBillingPortalHubSession(db, env, portalTokenRaw, now)
+  if (!portal) return { error: 'portal_session_not_found', status: 404 }
+  if (portal.expired) return { error: 'portal_session_expired', status: 410 }
+
+  const checkout = await createCheckoutSession(db, env, {
+    shopId: portal.shopId,
+    account: { id: portal.ownerUserId, email: portal.ownerEmail },
+    plan,
+    portalOrigin,
+    returnUrl: portal.returnUrl,
+    now,
+  })
+  if (checkout.error) return checkout
+  const sessionToken = new URL(checkout.portalUrl).searchParams.get('session') || ''
+  return { ...checkout, sessionToken }
 }
 
 async function completeCheckoutGrant(db, session, paymentId, now = Date.now()) {

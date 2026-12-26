@@ -2,11 +2,11 @@ import { inIndiaBounds } from '@lastcart/shared'
 import { useEffect, useRef, useState } from 'react'
 import { ScrollView, StyleSheet, View } from 'react-native'
 import Animated, { FadeInUp, useReducedMotion } from 'react-native-reanimated'
-import { ChevronRight } from './icons'
+import { ArrowUpRight, ChevronRight } from './icons'
 import { intlLocale, useT } from './i18n'
 import { detectCurrentLocation } from './location'
 import { ShopPinMap } from './radar-map'
-import { themedStyles, useTheme } from './theme'
+import { onAccent, themedStyles, useTheme } from './theme'
 import { AnimatedPress, AnimatedRotate, Button, Collapsible, Label, Sheet } from './ui'
 
 export function formatIstInput(ms) {
@@ -472,8 +472,8 @@ export function proPlanSummaryKey(data) {
   return 'proPlanSummary'
 }
 
-/** @param {{ billing: any, money: (p: number) => string, lang: string, onStartCheckout?: (plan: string) => void, checkoutPlan?: string | null }} props */
-export function BillingSection({ billing, money, lang, onStartCheckout = undefined, checkoutPlan = null }) {
+/** @param {{ billing: any, money: (p: number) => string, lang: string, onOpenWebPortal?: () => void, openingPortal?: boolean }} props */
+export function BillingSection({ billing, money, lang, onOpenWebPortal = undefined, openingPortal = false }) {
   const color = useTheme()
   const styles = getStyles(color)
   const { t } = useT()
@@ -552,13 +552,33 @@ export function BillingSection({ billing, money, lang, onStartCheckout = undefin
         </>}
       </View>
 
+      <View style={[styles.card, styles.portalCard]}>
+        <View style={[styles.badge, { backgroundColor: color.mode === 'light' ? '#FFFFFF' : '#2C254B', alignSelf: 'flex-start' }]}>
+          <Label size={10} bold tone={color.purple}>{t('billingPortalCardBadge')}</Label>
+        </View>
+        <Label display size={22}>{t('billingPortalCardTitle')}</Label>
+        <Label size={13} tone={color.muted}>{t('billingPortalCardBody')}</Label>
+        {onOpenWebPortal ? (
+          <AnimatedPress
+            accessibilityRole="button"
+            accessibilityState={{ disabled: openingPortal }}
+            disabled={openingPortal}
+            pressScale={0.96}
+            onPress={() => onOpenWebPortal()}
+            style={styles.portalBtn}
+          >
+            <Label bold style={{ textAlign: 'center' }} tone={onAccent}>
+              {openingPortal ? t('openingWebPortal') : t('openWebBillingBtn')}
+            </Label>
+            <ArrowUpRight size={17} color={onAccent} />
+          </AnimatedPress>
+        ) : null}
+      </View>
+
       <Label size={11} bold tone={color.muted}>{t('billingPacksTitle')}</Label>
+      <Label size={12} tone={color.muted}>{t('billingReadOnlyHint')}</Label>
       {packs.map((pack, idx) => {
         const usePurple = pack.id === 'yearly' && !pack.active
-        const canCheckout = Boolean(data?.checkoutAvailable && pack.id !== 'free' && onStartCheckout)
-        const buttonLabel = checkoutPlan === pack.id
-          ? t('openingWebPortal')
-          : (pack.id !== 'item' && data?.autopayAvailable ? t('setupAutopayWebBtn') : t('payOnWebBtn'))
         return (
         <Animated.View key={pack.id}
           entering={reduced ? undefined : FadeInUp.delay(idx * 45).duration(220)}
@@ -573,21 +593,6 @@ export function BillingSection({ billing, money, lang, onStartCheckout = undefin
           </View>
           <Label display size={26} tone={usePurple ? color.purple : color.acid}>{pack.price}</Label>
           <Label size={12} tone={color.muted}>{pack.desc}</Label>
-          {pack.id !== 'free' && (
-            canCheckout ? (
-              <View style={{ paddingTop: 4 }}>
-                <Button primary={pack.id === 'monthly' && !isYearlyActive} accent={usePurple ? 'purple' : 'lime'}
-                  disabled={Boolean(checkoutPlan)}
-                  onPress={() => onStartCheckout(pack.id)}>
-                  {buttonLabel}
-                </Button>
-              </View>
-            ) : (
-              <View style={[styles.badge, { backgroundColor: color.purpleSurface, alignSelf: 'flex-start', marginTop: 4 }]}>
-                <Label size={10} bold tone={color.purple}>{t('billingAutopayPausedBadge')}</Label>
-              </View>
-            )
-          )}
         </Animated.View>
         )
       })}
@@ -632,6 +637,11 @@ const getStyles = themedStyles(color => StyleSheet.create({
     ...(color.mode === 'light' ? { shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.05, shadowRadius: 6, elevation: 1 } : {}),
   },
   cardActive: { backgroundColor: color.accentSurface },
+  portalCard: { backgroundColor: color.purpleSurface, gap: 9 },
+  portalBtn: {
+    marginTop: 4, minHeight: 48, borderRadius: 14, backgroundColor: '#C8E337',
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 16,
+  },
   packHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   badge: { paddingHorizontal: 9, paddingVertical: 4, borderRadius: 999, backgroundColor: color.accentSurface },
   badgeActive: { backgroundColor: '#C8E337' },

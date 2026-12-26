@@ -10,7 +10,7 @@ import { AppState, Alert, Image, Keyboard, KeyboardAvoidingView, Linking, Platfo
 import Animated, { FadeIn, FadeInDown, useAnimatedStyle, useReducedMotion, useSharedValue, withSequence, withTiming } from 'react-native-reanimated'
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import Svg, { Path } from 'react-native-svg'
-import { capabilities, completeProfile, connected, createBillingCheckout, currentAccount, deleteAccount, lookupPin, merchantApplications, parseVoiceListing, registerShop, resendVerification, resetAccountQueries, sendReset, shopRequest, signIn, signInWithGoogle, signOut, signUp, uploadBatchImage } from './api'
+import { capabilities, completeProfile, connected, createBillingPortal, currentAccount, deleteAccount, lookupPin, merchantApplications, parseVoiceListing, registerShop, resendVerification, resetAccountQueries, sendReset, shopRequest, signIn, signInWithGoogle, signOut, signUp, uploadBatchImage } from './api'
 import { DeleteAccountSheet, EditOwnerProfileSheet, ProfileCard, ProfileRow, ProfileSectionLabel } from './account'
 import { apiOrigin, publicBaseOrigin, termsUrl } from './config'
 import { supportsNativeGoogle } from './google-auth'
@@ -1730,15 +1730,15 @@ export function Shopkeeper() {
       void pickups.refetch()
     }
   }
-  async function startWebBilling(plan) {
+  async function openWebBillingPortal() {
     if (!shopId || checkoutPlan) return
-    setCheckoutPlan(plan)
+    setCheckoutPlan('portal')
     setNotice(null)
     try {
       const returnUrl = Platform.OS === 'web'
         ? `${publicBaseOrigin}/shopkeeper?tab=billing&billing=paid`
         : ExpoLinking.createURL('shopkeeper', { queryParams: { tab: 'billing', billing: 'paid' } })
-      const session = await createBillingCheckout(shopId, plan, returnUrl)
+      const session = await createBillingPortal(shopId, returnUrl)
       if (!session?.portalUrl) throw new Error('billing_portal_failed')
       if (Platform.OS === 'web') {
         await Linking.openURL(session.portalUrl)
@@ -2995,7 +2995,8 @@ export function Shopkeeper() {
 
           {shopTab === 'billing' && (
             <BillingSection billing={billing} money={money} lang={lang}
-              onStartCheckout={startWebBilling} checkoutPlan={checkoutPlan} />
+              onOpenWebPortal={connected ? openWebBillingPortal : undefined}
+              openingPortal={checkoutPlan === 'portal'} />
           )}
 
           {shopTab === 'shop' && (() => {
