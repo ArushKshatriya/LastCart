@@ -253,8 +253,140 @@ export function VoiceListCard({ disabled = false, onParseAudio, onParseText }) {
   )
 }
 
+export function VoiceBagItemCard({ disabled = false, onParseAudio, onParseText }) {
+  const color = useTheme()
+  const styles = getStyles(color)
+  const { t } = useT()
+  const [transcript, setTranscript] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [addedNote, setAddedNote] = useState('')
+  const [errorMsg, setErrorMsg] = useState('')
+
+  const canUseAudio = Platform.OS !== 'web' && Boolean(audioMod?.useAudioRecorder && audioMod?.AudioModule)
+  const examples = [
+    t('voiceBagExample1'),
+    t('voiceBagExample2'),
+    t('voiceBagExample3'),
+  ]
+
+  async function runTextAdd(rawText) {
+    const clean = String(rawText ?? transcript).trim()
+    if (clean.length < 2 || busy) {
+      setErrorMsg(t('voiceTranscriptShort'))
+      return
+    }
+    setBusy(true)
+    setErrorMsg('')
+    setAddedNote('')
+    try {
+      const parsed = await onParseText(clean)
+      const count = Array.isArray(parsed?.items) ? parsed.items.length : 0
+      if (count > 0) {
+        const label = parsed.items.map(i => `${i.qty} × ${i.name}`).join(', ')
+        setAddedNote(t('voiceBagAddedLabel', { items: label }))
+        setTranscript('')
+      }
+    } catch (err) {
+      setErrorMsg(resolveVoiceError(t, err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function runAudioAdd(uri) {
+    setBusy(true)
+    setErrorMsg('')
+    setAddedNote('')
+    try {
+      const parsed = await onParseAudio(uri)
+      const count = Array.isArray(parsed?.items) ? parsed.items.length : 0
+      if (count > 0) {
+        const label = parsed.items.map(i => `${i.qty} × ${i.name}`).join(', ')
+        setAddedNote(t('voiceBagAddedLabel', { items: label }))
+        setTranscript('')
+      }
+    } catch (err) {
+      setErrorMsg(resolveVoiceError(t, err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <View style={styles.bagVoiceBox}>
+      <View style={styles.headRow}>
+        <View style={styles.iconBadge}>
+          <Mic size={15} color={color.purple} />
+        </View>
+        <View style={{ flex: 1, gap: 2 }}>
+          <Label bold size={12} tone={color.purple}>{t('voiceBagTitle')}</Label>
+          <Label size={11} tone={color.muted}>{t('voiceBagSubtitle')}</Label>
+        </View>
+      </View>
+
+      {canUseAudio ? (
+        <AudioMicButton
+          disabled={disabled}
+          busy={busy}
+          onAudioRecorded={runAudioAdd}
+          onError={setErrorMsg}
+        />
+      ) : null}
+
+      <View style={styles.exampleBox}>
+        <Label bold size={10} tone={color.acid}>{t('voiceExamplesTitle')}</Label>
+        {examples.map((sample, idx) => (
+          <AnimatedPress
+            key={idx}
+            pressScale={0.985}
+            disabled={disabled || busy}
+            onPress={() => void runTextAdd(sample)}
+            style={styles.examplePill}
+          >
+            <Label size={12} tone={color.text} style={styles.exampleText}>"{sample}"</Label>
+            <View style={styles.exampleTryBadge}>
+              <Label bold size={10} tone={color.purple}>{t('voiceTryExample')}</Label>
+            </View>
+          </AnimatedPress>
+        ))}
+      </View>
+
+      <View style={styles.inputRow}>
+        <TextInput
+          accessibilityLabel={t('voiceBagTitle')}
+          placeholder={t('voiceBagInputPlaceholder')}
+          placeholderTextColor={color.input.hint}
+          selectionColor={color.input.accent}
+          style={styles.input}
+          value={transcript}
+          onChangeText={val => {
+            setErrorMsg('')
+            setTranscript(val)
+          }}
+          multiline
+          maxLength={250}
+        />
+      </View>
+
+      <Button accent="purple" selected={transcript.trim().length >= 2} disabled={disabled || busy || transcript.trim().length < 2}
+        onPress={() => void runTextAdd(transcript)}>
+        {busy ? t('voiceParsingBtn') : t('voiceBagAddBtn')}
+      </Button>
+
+      {addedNote ? (
+        <View style={styles.heardBox}>
+          <Label size={12} bold tone={color.acid}>{addedNote}</Label>
+        </View>
+      ) : null}
+
+      {errorMsg ? <Label size={12} tone={color.orange}>{errorMsg}</Label> : null}
+    </View>
+  )
+}
+
 const getStyles = themedStyles(color => StyleSheet.create({
   card: { backgroundColor: color.panel, borderRadius: 20, padding: 16, gap: 10 },
+  bagVoiceBox: { backgroundColor: color.surface, borderRadius: 16, padding: 12, gap: 10 },
   headRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   iconBadge: {
     width: 34, height: 34, borderRadius: 11, backgroundColor: color.purpleSurface,

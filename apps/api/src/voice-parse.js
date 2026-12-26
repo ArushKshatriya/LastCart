@@ -253,7 +253,46 @@ function bytesToBase64(bytes) {
   return btoa(binary)
 }
 
-export async function parseVoiceWithWorkersAi(env, { audioBytes = null, audioBase64 = '', transcript = '', now = Date.now() }) {
+export function parseVoiceBagItemsTranscript(rawTranscript) {
+  const normalized = normalizeDigits(rawTranscript).trim()
+  if (!normalized) return []
+  const chunks = normalized.split(/\s*(?:,|;|\n|\band\b|और|आणि)\s*/i).map(c => c.trim()).filter(Boolean)
+  const items = []
+  for (const chunk of chunks) {
+    let qty = 1
+    const qtyMatch = chunk.match(/(?:qty|quantity|मात्रा)\s*[:=-]?\s*(\d{1,2})/i)
+      || chunk.match(/(\d{1,2})\s*(?:x|×|pieces|pcs|packets|packs|units|boxes|loaves|buns|नग|नगांचे|पैकेट|पॅकेट|बॉक्स)/i)
+      || chunk.match(/^\s*(\d{1,2})\s+(?!(?:%|percent|rs|inr|mrp)\b)/i)
+    if (qtyMatch) {
+      const n = Number(qtyMatch[1])
+      if (Number.isInteger(n) && n >= 1 && n <= 99) qty = n
+    }
+    let mrp = ''
+    const mrpMatch = chunk.match(/(?:mrp|worth|price|cost|each|unit|rs\.?|inr|एमआरपी|किंमत|कीमत)\s*(?:is|of|rs\.?|inr)?\s*(\d+(?:\.\d{1,2})?)/i)
+      || chunk.match(/(\d+(?:\.\d{1,2})?)\s*(?:rs\.?|inr|rupees|रुपये|रुपए|रुपयांना)\s*$/i)
+    if (mrpMatch) {
+      const val = Number(mrpMatch[1])
+      if (Number.isFinite(val) && val >= 1 && val <= 100000) mrp = String(val)
+    }
+    let cleaned = chunk
+      .replace(/(?:mrp|worth|price|cost|each|unit|rs\.?|inr|एमआरपी|किंमत|कीमत)\s*(?:is|of|rs\.?|inr)?\s*\d+(?:\.\d{1,2})?/gi, ' ')
+      .replace(/\d+(?:\.\d{1,2})?\s*(?:rs\.?|inr|rupees|रुपये|रुपए|रुपयांना)/gi, ' ')
+      .replace(/(?:qty|quantity|मात्रा)\s*[:=-]?\s*\d{1,2}/gi, ' ')
+      .replace(/^\s*\d{1,2}\s*(?:x|×)?\s+/i, ' ')
+      .replace(/\b(?:pieces|pcs|packets|packs|units|boxes|each|add|item)\b/gi, ' ')
+      .replace(/(?:नग|नगांचे|पैकेट|पॅकेट|बॉक्स|जोड़ो|टाका|जोडा)/gi, ' ')
+      .replace(/[,.;:!?/\\|]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+    const name = titleCase(cleaned)
+    if (name.length >= 2) {
+      items.push({ name: name.slice(0, 60), qty, ...(mrp ? { mrp } : {}) })
+    }
+  }
+  return items.slice(0, 20)
+}
+
+export async function parseVoiceWithWorkersAi(env, { audioBytes = null, audioBase64 = '', transcript = '', mode = 'listing', now = Date.now() }) {
   let recognizedText = String(transcript ?? '').trim()
   let engine = 'deterministic-parser'
 
@@ -289,6 +328,45 @@ export async function parseVoiceWithWorkersAi(env, { audioBytes = null, audioBas
     return hasAudio
       ? { error: 'voice_whisper_empty', status: 422 }
       : { error: 'voice_transcript_required', status: 400 }
+  }
+
+  if (mode === 'bag_items') {
+    let items = parseVoiceBagItemsTranscript(recognizedText)
+    if (env?.AI?.run && (!items.length || items.some(i => !i.mrp))) {
+      try {
+        const aiRes = await env.AI.run('@cf/meta/llama-3.1-8b-instruct', {
+          messages: [{
+            role: 'user',
+            content: [
+              'Extract a JSON array of items going into a Surprise Bag from this speech.',
+              'Each element: {"name": string, "qty": int 1..99, "mrp": number optional unit MRP in INR}.',
+              `Speech: ${JSON.stringify(recognizedText)}`,
+            ].join('\n'),
+          }],
+          max_tokens: 220,
+        })
+        const rawReply = String(aiRes?.response ?? '').trim()
+        const arrMatch = rawReply.match(/\[[\s\S]*\]/)
+        if (arrMatch) {
+          const parsedArr = JSON.parse(arrMatch[0])
+          if (Array.isArray(parsedArr) && parsedArr.length) {
+            const cleanAi = parsedArr
+              .map(entry => ({
+                name: titleCase(String(entry?.name ?? '')).slice(0, 60),
+                qty: Number.isInteger(entry?.qty) && entry.qty >= 1 && entry.qty <= 99 ? entry.qty : 1,
+                ...(typeof entry?.mrp === 'number' && entry.mrp >= 1 ? { mrp: String(entry.mrp) } : {}),
+              }))
+              .filter(entry => entry.name.length >= 2)
+            if (cleanAi.length) {
+              items = cleanAi.slice(0, 20)
+              engine = engine.includes('whisper') ? 'cloudflare-workers-ai-whisper+llm' : 'cloudflare-workers-ai-llm'
+            }
+          }
+        }
+      } catch {}
+    }
+    if (!items.length) return { error: 'voice_parse_failed', status: 400 }
+    return { status: 200, engine, transcript: recognizedText, items }
   }
 
   const parsed = parseVoiceListingTranscript(recognizedText, now)

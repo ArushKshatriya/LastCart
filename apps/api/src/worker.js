@@ -1235,13 +1235,16 @@ app.post('/v1/merchant/voice-parse', async c => {
   let audioBytes = null
   let audioBase64 = ''
   let transcript = ''
+  let mode = c.req.query('mode') === 'bag_items' ? 'bag_items' : 'listing'
   if (ct.includes('application/json')) {
     const input = await json(c, z.object({
       transcript: z.string().trim().min(2).max(500).optional(),
       audioBase64: z.string().min(16).max(3_800_000).optional(),
+      mode: z.enum(['listing', 'bag_items']).optional(),
     }).refine(d => Boolean(d.transcript || d.audioBase64)))
     if (!input.success) return fail(c, 400, 'voice_transcript_required')
     transcript = input.data.transcript || ''
+    if (input.data.mode) mode = input.data.mode
     if (input.data.audioBase64) {
       const clean = input.data.audioBase64.replace(/^data:[^;]+;base64,/, '').replace(/\s+/g, '')
       try {
@@ -1259,7 +1262,9 @@ app.post('/v1/merchant/voice-parse', async c => {
     const form = await c.req.formData().catch(() => null)
     const file = form?.get('audio')
     const rawText = form?.get('transcript')
+    const rawMode = form?.get('mode')
     if (typeof rawText === 'string') transcript = rawText
+    if (rawMode === 'bag_items') mode = 'bag_items'
     if (file && typeof file !== 'string' && typeof file.arrayBuffer === 'function') {
       const buf = await file.arrayBuffer()
       if (buf.byteLength > 4_000_000) return fail(c, 413, 'request_too_large')
@@ -1272,7 +1277,7 @@ app.post('/v1/merchant/voice-parse', async c => {
       audioBytes = buf
     }
   }
-  const result = await parseVoiceWithWorkersAi(c.env, { audioBytes, audioBase64, transcript })
+  const result = await parseVoiceWithWorkersAi(c.env, { audioBytes, audioBase64, transcript, mode })
   if (result.error) return fail(c, result.status, result.error)
   return c.json(result)
 })

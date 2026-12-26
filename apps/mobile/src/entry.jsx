@@ -22,7 +22,7 @@ import { useEntryRole, useShop } from './state'
 import { StoryPosterModal } from './story-poster'
 import { accentFill, onAccent, useTheme, themedStyles, fonts } from './theme'
 import { AnimatedPress, AnimatedRotate, BrandLockup, Button, Label, OfflineBanner, ProductImage, Sheet, useKeyboardHeight } from './ui'
-import { VoiceListCard } from './voice-list'
+import { VoiceBagItemCard, VoiceListCard } from './voice-list'
 
 const roles = [
   { id: 'customer', title: 'I’M SHOPPING', copy: 'Find nearby deals and buy in store.', Icon: User },
@@ -1273,6 +1273,20 @@ export function Shopkeeper() {
     setBagItems(next)
     syncBagWorth(next)
   }
+  function appendVoiceBagItems(parsedItems) {
+    if (!Array.isArray(parsedItems) || !parsedItems.length) return
+    const additions = parsedItems.map((entry, idx) => ({
+      id: `${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 7)}`,
+      name: String(entry.name || '').trim(),
+      qty: Math.max(1, Math.min(99, Number(entry.qty) || 1)),
+      ...(entry.mrp ? { mrp: String(entry.mrp) } : {}),
+    })).filter(entry => entry.name.length >= 2)
+    if (!additions.length) return
+    const next = [...bagItems, ...additions]
+    setBagItems(next)
+    syncBagWorth(next)
+    setBagError('')
+  }
   function stepStock(delta) {
     const current = /^[1-9]\d{0,3}$/.test(listingForm.stock?.trim() || '') ? Number(listingForm.stock.trim()) : 1
     const next = Math.max(1, Math.min(9999, current + delta))
@@ -1800,6 +1814,11 @@ export function Shopkeeper() {
                   <Animated.View entering={reduced ? undefined : FadeInDown.duration(200)} style={styles.pinStatusBox}>
                     <Label bold size={12} tone={color.purple}>{t('bagBuilderTitle')}</Label>
                     <Label size={12} tone={color.muted}>{t('bagBuilderSubtitle')}</Label>
+                    <VoiceBagItemCard
+                      disabled={busy}
+                      onParseAudio={uri => parseVoiceListing(shopId, { audioUri: uri, mode: 'bag_items' }).then(res => { appendVoiceBagItems(res?.items); return res })}
+                      onParseText={text => parseVoiceListing(shopId, { transcript: text, mode: 'bag_items' }).then(res => { appendVoiceBagItems(res?.items); return res })}
+                    />
                     {bagItems.map(item => {
                       const itemMrp = item.mrp && validMoney.test(item.mrp) ? item.qty * parseRupeesToPaise(item.mrp) : 0
                       return (

@@ -469,12 +469,12 @@ export const createBillingCheckout = (shopId, plan, returnUrl = undefined) => sh
 let fsMod = null
 try { fsMod = require('expo-file-system') } catch {}
 
-export async function parseVoiceListing(shopId, { audioUri = '', transcript = '' } = {}) {
+export async function parseVoiceListing(shopId, { audioUri = '', transcript = '', mode = 'listing' } = {}) {
   const cleanText = String(transcript ?? '').trim()
   if (cleanText && !audioUri) {
     return shopRequest(shopId, '/voice-parse', {
       method: 'POST',
-      body: { transcript: cleanText },
+      body: { transcript: cleanText, ...(mode !== 'listing' ? { mode } : {}) },
     })
   }
   if (!audioUri) throw new Error('voice_audio_empty')
@@ -505,7 +505,7 @@ export async function parseVoiceListing(shopId, { audioUri = '', transcript = ''
   if (audioBase64.length > 3_750_000) throw new Error('request_too_large')
   return shopRequest(shopId, '/voice-parse', {
     method: 'POST',
-    body: { audioBase64 },
+    body: { audioBase64, ...(mode !== 'listing' ? { mode } : {}) },
   })
 }
 

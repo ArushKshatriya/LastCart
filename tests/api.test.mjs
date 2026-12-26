@@ -2810,6 +2810,17 @@ test('merchant voice-parse handles English, Hindi, and Marathi transcripts and a
   assert.equal(audioRes.body.original, '120')
   assert.equal(audioRes.body.price, '60')
   assert.equal(audioRes.body.engine, 'cloudflare-workers-ai-whisper')
+
+  const bagRes = await request('/v1/merchant/voice-parse', {
+    method: 'POST', token: merchantKey,
+    payload: { mode: 'bag_items', transcript: '2 butter croissants MRP 60 and 1 sourdough loaf MRP 120' },
+  })
+  assert.equal(bagRes.status, 200)
+  assert.equal(bagRes.body.items.length, 2)
+  assert.equal(bagRes.body.items[0].qty, 2)
+  assert.equal(bagRes.body.items[0].mrp, '60')
+  assert.equal(bagRes.body.items[1].qty, 1)
+  assert.equal(bagRes.body.items[1].mrp, '120')
 })
 
 test('authenticated merchant image upload accepts > 8 KB PNGs up to 2 MB while enforcing > 2 MB limit', async t => {

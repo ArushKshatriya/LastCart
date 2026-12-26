@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { cartTotals, changeQuantity, findDeals, hasDietaryConflict, hasRequiredDietaryTag, parseIndiaPinResponse, rankSimilarDeals, savingsPercent } from '../packages/shared/catalog.mjs'
 import { DEFAULT_API_ORIGIN, resolveApiConfig, safeOrigin } from '../apps/mobile/src/config.js'
-import { parseVoiceListingTranscript } from '../apps/api/src/voice-parse.js'
+import { parseVoiceBagItemsTranscript, parseVoiceListingTranscript } from '../apps/api/src/voice-parse.js'
 
 const bread = { id: 'bread', name: 'Sourdough loaf', category: 'Bakery', brand: 'Local Oven',
   shop: 'The Bakehouse', locality: 'Thane West', distance: 0.4, pricePaise: 4800, originalPaise: 12000, stock: 2,
@@ -156,4 +156,21 @@ test('parseVoiceListingTranscript parses English, Hindi, and Marathi voice descr
 
   const bareDayHi = parseVoiceListingTranscript('5 पनीर पैकेट 30 तारीख को एक्सपायर, MRP 100, 60 में बेचें', now)
   assert.equal(bareDayHi?.dateAt, '2026-12-30')
+})
+
+test('parseVoiceBagItemsTranscript parses single and multiple surprise bag items across EN/HI/MR', () => {
+  const single = parseVoiceBagItemsTranscript('2 butter croissants MRP 60')
+  assert.equal(single.length, 1)
+  assert.equal(single[0].qty, 2)
+  assert.equal(single[0].name, 'Butter Croissants')
+  assert.equal(single[0].mrp, '60')
+
+  const multi = parseVoiceBagItemsTranscript('1 पनीर पैकेट MRP 90 और 2 पाव भाजी बन MRP 30, 3 हापूस आंबे MRP 120')
+  assert.equal(multi.length, 3)
+  assert.equal(multi[0].qty, 1)
+  assert.equal(multi[0].mrp, '90')
+  assert.equal(multi[1].qty, 2)
+  assert.equal(multi[1].mrp, '30')
+  assert.equal(multi[2].qty, 3)
+  assert.equal(multi[2].mrp, '120')
 })
