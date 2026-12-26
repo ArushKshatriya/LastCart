@@ -8,6 +8,26 @@ import { AnimatedPress, Button, Label } from './ui'
 let audioMod = null
 try { audioMod = require('expo-audio') } catch {}
 
+function buildVoicePreset() {
+  const base = audioMod?.RecordingPresets?.HIGH_QUALITY ?? {}
+  return {
+    ...base,
+    sampleRate: 16000,
+    numberOfChannels: 1,
+    bitRate: 32000,
+  }
+}
+
+function resolveVoiceError(t, err) {
+  const code = String(/** @type {{ message?: string } | null} */ (err)?.message || '')
+  if (code === 'voice_whisper_empty') return t('voiceWhisperEmptyError')
+  if (code === 'voice_audio_empty' || code === 'voice_transcript_required') return t('voiceAudioEmptyError')
+  if (code === 'network_error') return t('voiceNetworkError')
+  if (code === 'sign_in_required' || code === 'merchant_required') return t('mErrMerchantRequired')
+  if (code === 'request_too_large') return t('voiceTooLargeError')
+  return t('voiceParseFailedError')
+}
+
 function AudioMicButton({ disabled, busy, onAudioRecorded, onError }) {
   const color = useTheme()
   const styles = getStyles(color)
@@ -15,7 +35,8 @@ function AudioMicButton({ disabled, busy, onAudioRecorded, onError }) {
   const [recording, setRecording] = useState(false)
   const [seconds, setSeconds] = useState(0)
   const holdRef = useRef(false)
-  const recorder = audioMod.useAudioRecorder(audioMod.RecordingPresets.HIGH_QUALITY)
+  const startedAtRef = useRef(0)
+  const recorder = audioMod.useAudioRecorder(buildVoicePreset())
 
   useEffect(() => {
     if (!recording) {
@@ -41,6 +62,7 @@ function AudioMicButton({ disabled, busy, onAudioRecorded, onError }) {
       }
       await recorder.prepareToRecordAsync()
       recorder.record()
+      startedAtRef.current = Date.now()
       setRecording(true)
     } catch {
       holdRef.current = false
@@ -51,11 +73,16 @@ function AudioMicButton({ disabled, busy, onAudioRecorded, onError }) {
 
   async function stopRecording() {
     if (!recording) return
+    const elapsed = Date.now() - startedAtRef.current
     holdRef.current = false
     setRecording(false)
     try {
       await recorder.stop()
-      const uri = recorder.uri
+      if (elapsed < 450) {
+        onError(t('voiceTooShortError'))
+        return
+      }
+      const uri = recorder.uri || recorder.getStatus?.()?.url
       if (uri) await onAudioRecorded(uri)
       else onError(t('voiceMicFailedError'))
     } catch {
@@ -123,8 +150,8 @@ export function VoiceListCard({ disabled = false, onParseAudio, onParseText }) {
     try {
       const parsed = await onParseText(clean)
       if (parsed?.transcript) setHeardText(parsed.transcript)
-    } catch {
-      setErrorMsg(t('voiceParseFailedError'))
+    } catch (err) {
+      setErrorMsg(resolveVoiceError(t, err))
     } finally {
       setBusy(false)
     }
@@ -134,16 +161,20 @@ export function VoiceListCard({ disabled = false, onParseAudio, onParseText }) {
     setBusy(true)
     setErrorMsg('')
     try {
-      const parsed = await onParseAudio(uri)
+      const parsed = await onAudioRecordedWithTrim(uri)
       if (parsed?.transcript) {
         setHeardText(parsed.transcript)
         setTranscript(parsed.transcript)
       }
-    } catch {
-      setErrorMsg(t('voiceParseFailedError'))
+    } catch (err) {
+      setErrorMsg(resolveVoiceError(t, err))
     } finally {
       setBusy(false)
     }
+  }
+
+  async function onAudioRecordedWithTrim(uri) {
+    return onParseAudio(uri)
   }
 
   return (

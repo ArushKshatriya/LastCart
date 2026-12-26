@@ -1229,11 +1229,28 @@ app.patch('/v1/merchant/batches/:id', async c => {
 app.post('/v1/merchant/voice-parse', async c => {
   const ct = String(c.req.header('Content-Type') ?? '').toLowerCase()
   let audioBytes = null
+  let audioBase64 = ''
   let transcript = ''
   if (ct.includes('application/json')) {
-    const input = await json(c, z.object({ transcript: z.string().trim().min(2).max(500) }))
+    const input = await json(c, z.object({
+      transcript: z.string().trim().min(2).max(500).optional(),
+      audioBase64: z.string().min(16).max(3_800_000).optional(),
+    }).refine(d => Boolean(d.transcript || d.audioBase64)))
     if (!input.success) return fail(c, 400, 'voice_transcript_required')
-    transcript = input.data.transcript
+    transcript = input.data.transcript || ''
+    if (input.data.audioBase64) {
+      const clean = input.data.audioBase64.replace(/^data:[^;]+;base64,/, '').replace(/\s+/g, '')
+      try {
+        const bin = atob(clean)
+        const bytes = new Uint8Array(bin.length)
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+        if (bytes.byteLength < 64) return fail(c, 400, 'voice_audio_empty')
+        audioBytes = bytes.buffer
+        audioBase64 = clean
+      } catch {
+        return fail(c, 400, 'voice_audio_empty')
+      }
+    }
   } else if (ct.includes('multipart/form-data')) {
     const form = await c.req.formData().catch(() => null)
     const file = form?.get('audio')
@@ -1251,7 +1268,7 @@ app.post('/v1/merchant/voice-parse', async c => {
       audioBytes = buf
     }
   }
-  const result = await parseVoiceWithWorkersAi(c.env, { audioBytes, transcript })
+  const result = await parseVoiceWithWorkersAi(c.env, { audioBytes, audioBase64, transcript })
   if (result.error) return fail(c, result.status, result.error)
   return c.json(result)
 })

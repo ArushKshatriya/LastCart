@@ -146,26 +146,51 @@ export function parseVoiceListingTranscript(rawTranscript, now = Date.now()) {
   }
 }
 
-export async function parseVoiceWithWorkersAi(env, { audioBytes = null, transcript = '', now = Date.now() }) {
+function bytesToBase64(bytes) {
+  let binary = ''
+  const chunk = 0x8000
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk))
+  }
+  return btoa(binary)
+}
+
+export async function parseVoiceWithWorkersAi(env, { audioBytes = null, audioBase64 = '', transcript = '', now = Date.now() }) {
   let recognizedText = String(transcript ?? '').trim()
   let engine = 'deterministic-parser'
 
-  if (audioBytes && audioBytes.byteLength > 0 && env?.AI?.run) {
-    for (const model of ['@cf/openai/whisper-large-v3-turbo', '@cf/openai/whisper']) {
+  const uint8 = audioBytes && audioBytes.byteLength > 0 ? new Uint8Array(audioBytes) : null
+  const cleanB64 = String(audioBase64 || '').replace(/^data:[^;]+;base64,/, '').trim()
+  const hasAudio = Boolean((uint8 && uint8.byteLength > 0) || cleanB64.length > 0)
+
+  if (hasAudio && env?.AI?.run) {
+    const b64 = cleanB64 || (uint8 ? bytesToBase64(uint8) : '')
+    const rawArr = uint8 ? Array.from(uint8) : null
+    const attempts = [
+      ...(b64 ? [['@cf/openai/whisper-large-v3-turbo', { audio: b64 }]] : []),
+      ...(rawArr ? [['@cf/openai/whisper-large-v3-turbo', { audio: rawArr }]] : []),
+      ...(rawArr ? [['@cf/openai/whisper', { audio: rawArr }]] : []),
+      ...(rawArr ? [['@cf/openai/whisper-tiny-en', { audio: rawArr }]] : []),
+    ]
+    for (const [model, input] of attempts) {
       try {
-        const res = await env.AI.run(model, { audio: Array.from(new Uint8Array(audioBytes)) })
+        const res = await env.AI.run(model, input)
         const text = String(res?.text ?? '').trim()
         if (text) {
           recognizedText = text
           engine = 'cloudflare-workers-ai-whisper'
           break
         }
-      } catch {}
+      } catch (err) {
+        console.error(JSON.stringify({ event: 'voice_whisper_error', model, message: err instanceof Error ? err.message : String(err) }))
+      }
     }
   }
 
   if (!recognizedText) {
-    return { error: 'voice_transcript_required', status: 400 }
+    return hasAudio
+      ? { error: 'voice_whisper_empty', status: 422 }
+      : { error: 'voice_transcript_required', status: 400 }
   }
 
   const parsed = parseVoiceListingTranscript(recognizedText, now)

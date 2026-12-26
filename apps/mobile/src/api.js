@@ -449,6 +449,9 @@ export const createBillingCheckout = (shopId, plan, returnUrl = undefined) => sh
   body: { plan, ...(returnUrl ? { returnUrl } : {}) },
 })
 
+let fsMod = null
+try { fsMod = require('expo-file-system') } catch {}
+
 export async function parseVoiceListing(shopId, { audioUri = '', transcript = '' } = {}) {
   const cleanText = String(transcript ?? '').trim()
   if (cleanText && !audioUri) {
@@ -457,33 +460,36 @@ export async function parseVoiceListing(shopId, { audioUri = '', transcript = ''
       body: { transcript: cleanText },
     })
   }
-  if (!origin) throw new Error('api_not_configured')
-  const account = await loadAccount()
-  if (!account) throw Object.assign(new Error('sign_in_required'), { status: 401 })
-  const fileResponse = await fetch(audioUri)
-  const blob = await fileResponse.blob()
-  if (blob.size > 4_000_000) throw new Error('request_too_large')
-  const auth = accountHeaders(account)
-  const response = await fetch(`${origin}/v1/merchant/voice-parse`, {
-    method: 'POST',
-    credentials: 'omit',
-    headers: {
-      ...(auth.token && { Authorization: `Bearer ${auth.token}` }),
-      ...(auth.cookie && { Cookie: auth.cookie, 'X-LastCart-Session': '1' }),
-      'X-LastCart-Shop': shopId,
-      'Content-Type': blob.type || 'audio/mp4',
-    },
-    body: blob,
-  })
-  const data = await response.json().catch(() => null)
-  if (!response.ok) {
-    if (response.status === 401) await clearStoredAccount(account)
-    /** @type {Error & { status?: number }} */
-    const error = new Error(data?.code || data?.error || 'voice_parse_failed')
-    error.status = response.status
-    throw error
+  if (!audioUri) throw new Error('voice_audio_empty')
+  let audioBase64 = ''
+  if (fsMod?.File) {
+    try {
+      audioBase64 = await new fsMod.File(audioUri).base64()
+    } catch {}
   }
-  return data
+  if (!audioBase64) {
+    const fileResponse = await fetch(audioUri)
+    const blob = await fileResponse.blob()
+    if (blob.size > 2_800_000) throw new Error('request_too_large')
+    if (typeof FileReader !== 'undefined') {
+      audioBase64 = await new Promise((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onloadend = () => {
+          const out = String(reader.result ?? '')
+          const comma = out.indexOf(',')
+          resolve(comma >= 0 ? out.slice(comma + 1) : '')
+        }
+        reader.onerror = () => reject(new Error('voice_audio_empty'))
+        reader.readAsDataURL(blob)
+      })
+    }
+  }
+  if (!audioBase64 || audioBase64.length < 64) throw new Error('voice_audio_empty')
+  if (audioBase64.length > 3_750_000) throw new Error('request_too_large')
+  return shopRequest(shopId, '/voice-parse', {
+    method: 'POST',
+    body: { audioBase64 },
+  })
 }
 
 export const capabilities = () => call('/v1/capabilities')

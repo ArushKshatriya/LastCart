@@ -2723,7 +2723,7 @@ test('happy hour rush drops price once in final hour, alerts nearby followers, a
   assert.equal((await request('/v1/customer/cravings', { token: customerToken })).body.items.length, 0)
 })
 
-test('merchant voice-parse handles English, Hindi, and Marathi transcripts and rejects empty input', async t => {
+test('merchant voice-parse handles English, Hindi, and Marathi transcripts and audioBase64 uploads', async t => {
   const { request } = await fixture(t)
   assert.equal((await request('/v1/merchant/voice-parse', { method: 'POST', token: merchantKey, payload: { transcript: 'a' } })).status, 400)
 
@@ -2736,4 +2736,26 @@ test('merchant voice-parse handles English, Hindi, and Marathi transcripts and r
   assert.equal(res.body.original, '80')
   assert.equal(res.body.price, '45')
   assert.equal(res.body.category, 'Bakery')
+
+  const sampleB64 = Buffer.from('fake-m4a-audio-bytes-'.repeat(8)).toString('base64')
+  const audioRes = await request('/v1/merchant/voice-parse', {
+    method: 'POST', token: merchantKey,
+    payload: { audioBase64: sampleB64 },
+    overrides: {
+      AI: {
+        run: async (model, input) => {
+          if (model.includes('whisper')) {
+            assert.equal(typeof input.audio, 'string')
+            return { text: '6 croissants expiring tomorrow, MRP 120, sell for 60' }
+          }
+          return { response: '' }
+        },
+      },
+    },
+  })
+  assert.equal(audioRes.status, 200)
+  assert.equal(audioRes.body.stock, '6')
+  assert.equal(audioRes.body.original, '120')
+  assert.equal(audioRes.body.price, '60')
+  assert.equal(audioRes.body.engine, 'cloudflare-workers-ai-whisper')
 })
