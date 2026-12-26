@@ -7,7 +7,7 @@ import * as WebBrowser from 'expo-web-browser'
 import { Redirect, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AppState, Alert, Image, Keyboard, KeyboardAvoidingView, Linking, Platform, RefreshControl, ScrollView, StyleSheet, Switch, TextInput, useWindowDimensions, View } from 'react-native'
-import Animated, { FadeIn, FadeInDown, useReducedMotion } from 'react-native-reanimated'
+import Animated, { FadeIn, FadeInDown, useAnimatedStyle, useReducedMotion, useSharedValue, withSequence, withTiming } from 'react-native-reanimated'
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import Svg, { Path } from 'react-native-svg'
 import { capabilities, completeProfile, connected, createBillingCheckout, currentAccount, lookupPin, merchantApplications, parseVoiceListing, registerShop, resendVerification, sendReset, shopRequest, signIn, signInWithGoogle, signOut, signUp, uploadBatchImage } from './api'
@@ -18,11 +18,13 @@ import { languages, tAuthError, tCategory, tDateType, tDietary, tMerchantError, 
 import { detectCurrentLocation } from './location'
 import { hapticLight, hapticMedium, hapticSuccess, hapticWarning } from './haptics'
 import { QrScanner } from './qr-scanner'
+import { playCollectedChime, playErrorBuzz, playScanBeep } from './sounds'
 import { BillingSection, ExpiryCalendarSheet, formatClockTime, formatIstDateDisplay, formatIstInput, parseIstInput, ShopPinPickerSheet, ShopTimePickerSheet } from './shop-pickers'
 import { useEntryRole, useShop } from './state'
 import { StoryPosterModal } from './story-poster'
 import { accentFill, onAccent, useTheme, themedStyles, fonts } from './theme'
 import { AnimatedPress, AnimatedRotate, BrandLockup, Button, Label, OfflineBanner, ProductImage, Sheet, StatsGridSkeleton, StockListSkeleton, useKeyboardHeight } from './ui'
+import { VerifyCollectedBanner, VerifyHandoverCard } from './verify-card'
 import { VoiceBagItemCard, VoiceListCard } from './voice-list'
 
 const roles = [
@@ -755,6 +757,24 @@ export function Shopkeeper() {
   const saveShopAddress = useShop(state => state.saveShopAddress)
   const [pickupCode, setPickupCode] = useState('')
   const [scanningQr, setScanningQr] = useState(false)
+  const [verifyPreview, setVerifyPreview] = useState(/** @type {any} */ (null))
+  const [verifyCelebration, setVerifyCelebration] = useState(/** @type {{ id: string, summary: string, at: number } | null} */ (null))
+  const [verifyStreak, setVerifyStreak] = useState(0)
+  const [verifyErrorMsg, setVerifyErrorMsg] = useState('')
+  const scanNextAfterRedeemRef = useRef(false)
+  const verifyShake = useSharedValue(0)
+  const verifyShakeStyle = useAnimatedStyle(() => ({ transform: [{ translateX: verifyShake.value }] }))
+  function triggerVerifyShake() {
+    if (reduced) return
+    verifyShake.value = withSequence(
+      withTiming(-9, { duration: 48 }),
+      withTiming(9, { duration: 48 }),
+      withTiming(-7, { duration: 45 }),
+      withTiming(7, { duration: 45 }),
+      withTiming(-3, { duration: 38 }),
+      withTiming(0, { duration: 38 }),
+    )
+  }
   const [stockFilter, setStockFilter] = useState(/** @type {'all' | 'live' | 'off'} */ ('all'))
   const [stockDrafts, setStockDrafts] = useState(/** @type {Record<string, string>} */ ({}))
   const [editingCostId, setEditingCostId] = useState(/** @type {string | null} */ (null))
@@ -913,7 +933,13 @@ export function Shopkeeper() {
         requestAnimationFrame(() => panelScroll.current?.scrollTo({ y: 0, animated: true }))
       } else if (path === '/pickups/redeem') {
         hapticSuccess()
+        playCollectedChime()
         setPickupCode('')
+        setVerifyPreview(null)
+        setVerifyErrorMsg('')
+        setVerifyStreak(c => c + 1)
+        const shouldScanNext = scanNextAfterRedeemRef.current
+        scanNextAfterRedeemRef.current = false
         const redeemedItems = Array.isArray(data?.items) ? data.items : []
         if (shopId && redeemedItems.length) {
           const stockByBatch = new Map(redeemedItems.map(entry => [entry.batchId, entry.remainingStock]))
@@ -939,10 +965,13 @@ export function Shopkeeper() {
           const summary = redeemedItems
             .map(entry => `${entry.quantity} × ${entry.name} (${t('heroStockLeft', { stock: entry.remainingStock })})`)
             .join(', ')
+          setVerifyCelebration({ id: data?.id ?? String(Date.now()), summary, at: Date.now() })
           setNotice({ key: 'noticePickupCollectedDetails', vars: { items: summary } })
         } else {
+          setVerifyCelebration({ id: data?.id ?? String(Date.now()), summary: t('noticePickupCollected'), at: Date.now() })
           setNotice({ key: 'noticePickupCollected' })
         }
+        if (shouldScanNext) setScanningQr(true)
       } else if (path === '/radar') {
         const nextRadar = Boolean(data?.showOnRadar)
         if (shopId) {
@@ -1000,8 +1029,31 @@ export function Shopkeeper() {
         void client.invalidateQueries({ queryKey: [key] })
       }
     },
-    onError: () => {
+    onError: (_, vars) => {
       hapticWarning()
+      if (vars?.path === '/pickups/redeem') {
+        scanNextAfterRedeemRef.current = false
+        playErrorBuzz()
+        triggerVerifyShake()
+      }
+    },
+  })
+  const previewPickup = useMutation({
+    mutationFn: /** @param {string} code */ code => shopRequest(shopId, '/pickups/preview', { method: 'POST', body: { code } }),
+    onSuccess: data => {
+      setVerifyErrorMsg('')
+      setVerifyCelebration(null)
+      setVerifyPreview(data)
+      playScanBeep()
+      hapticMedium()
+    },
+    onError: err => {
+      setVerifyPreview(null)
+      const e = /** @type {{ message?: string }} */ (err)
+      setVerifyErrorMsg(tMerchantError(lang, e?.message) || t('mErrGeneric'))
+      playErrorBuzz()
+      hapticWarning()
+      triggerVerifyShake()
     },
   })
   const exit = useMutation({
@@ -1111,7 +1163,7 @@ export function Shopkeeper() {
     return <Redirect href="/welcome?role=shopkeeper&mode=google_details" />
   }
 
-  const busy = registration.isPending || change.isPending || photoUploading || savingTimings
+  const busy = registration.isPending || change.isPending || photoUploading || savingTimings || previewPickup.isPending
   const requiresChallenge = !editingAddress && Boolean(features.data?.merchantChallengeSiteKey)
   const canShowCreateShop = showSetup && (editingAddress || features.isSuccess)
   function setShopField(key, value) {
@@ -2125,23 +2177,73 @@ export function Shopkeeper() {
           {shopTab === 'verify' && (
             <View style={styles.form}>
               <Label display size={34}>{t('verifyPickup')}</Label>
-              <View style={styles.shopSectionCard}>
-                <EntryField label={t('pickupCodeFieldLabel')} value={pickupCode} onChangeText={setPickupCode}
-                  maxLength={64} autoCapitalize="characters" autoCorrect={false} />
+              {verifyCelebration && (
+                <VerifyCollectedBanner
+                  celebration={verifyCelebration}
+                  streakCount={verifyStreak}
+                  onDismiss={() => setVerifyCelebration(null)}
+                />
+              )}
+              {verifyPreview && (
+                <VerifyHandoverCard
+                  preview={verifyPreview}
+                  stockItems={stock.data?.items ?? []}
+                  money={money}
+                  collecting={change.isPending}
+                  streakCount={verifyStreak}
+                  onCollectAndNext={() => {
+                    scanNextAfterRedeemRef.current = true
+                    setNotice(null)
+                    change.mutate({ path: '/pickups/redeem', body: { code: verifyPreview.code } })
+                  }}
+                  onCollectOnly={() => {
+                    scanNextAfterRedeemRef.current = false
+                    setNotice(null)
+                    change.mutate({ path: '/pickups/redeem', body: { code: verifyPreview.code } })
+                  }}
+                  onDismiss={() => {
+                    setVerifyPreview(null)
+                    setVerifyErrorMsg('')
+                    setScanningQr(true)
+                  }}
+                />
+              )}
+              <Animated.View style={[styles.shopSectionCard, verifyShakeStyle]}>
+                <EntryField
+                  label={t('pickupCodeFieldLabel')}
+                  value={pickupCode}
+                  onChangeText={value => {
+                    setPickupCode(value)
+                    if (verifyErrorMsg) setVerifyErrorMsg('')
+                  }}
+                  maxLength={64}
+                  autoCapitalize="characters"
+                  autoCorrect={false}
+                />
                 {pickupCode.trim().length > 0 && !/^([2-9A-HJ-NP-Z]{6}|[a-f0-9]{64})$/i.test(pickupCode.trim()) && (
                   <Label size={12} tone={color.orange}>{t('pickupCodeHint')}</Label>
                 )}
+                {verifyErrorMsg ? (
+                  <Label bold size={13} tone={color.coral} accessibilityLiveRegion="polite">{verifyErrorMsg}</Label>
+                ) : null}
                 <View style={styles.recovery}>
                   <View style={{ flex: 1 }}>
                     <Button primary disabled={busy || !/^([2-9A-HJ-NP-Z]{6}|[a-f0-9]{64})$/i.test(pickupCode.trim())} onPress={() => {
                       Keyboard.dismiss()
                       setNotice(null)
+                      setVerifyErrorMsg('')
                       const code = pickupCode.trim()
-                      change.mutate({ path: '/pickups/redeem', body: { code: code.length === 6 ? code.toUpperCase() : code.toLowerCase() } })
-                    }}>{t('redeemPickup')}</Button>
+                      const normalized = code.length === 6 ? code.toUpperCase() : code.toLowerCase()
+                      previewPickup.mutate(normalized)
+                    }}>
+                      {previewPickup.isPending ? t('verifyCheckingCode') : t('redeemPickup')}
+                    </Button>
                   </View>
                   <View style={{ flex: 1 }}>
-                    <Button selected={scanningQr} accent="purple" disabled={busy} onPress={() => setScanningQr(value => !value)}>
+                    <Button selected={scanningQr} accent="purple" disabled={busy} onPress={() => {
+                      setVerifyErrorMsg('')
+                      setScanningQr(value => !value)
+                    }}>
                       {scanningQr ? t('closeCamera') : t('scanQr')}
                     </Button>
                   </View>
@@ -2152,10 +2254,11 @@ export function Shopkeeper() {
                     setScanningQr(false)
                     setPickupCode(code)
                     setNotice(null)
-                    change.mutate({ path: '/pickups/redeem', body: { code } })
+                    setVerifyErrorMsg('')
+                    previewPickup.mutate(code)
                   }}
                 />}
-              </View>
+              </Animated.View>
               <Label bold size={12} tone={color.muted}>{t('upcomingPickups')} ({upcomingCount})</Label>
               {pickups.isPending && <StockListSkeleton count={2} compact />}
               {pickups.isError && <Button onPress={() => pickups.refetch()}>{t('retryNow')}</Button>}

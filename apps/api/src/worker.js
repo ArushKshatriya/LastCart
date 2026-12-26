@@ -1312,6 +1312,57 @@ app.put('/v1/merchant/batches/:id/image', imageBody, async c => {
   return c.json({ id: target.id, imageKey: upload.key, imagePath: picturePath(upload.key), moderationStatus: 'approved' })
 })
 
+async function fetchPickupItems(c, orderId) {
+  const { results } = await db(c).prepare(`
+    SELECT i.batch_id AS batchId, p.name, p.category, b.listing_kind AS listingKind,
+      b.image_key AS imageKey, i.quantity, i.price_paise AS pricePaise, b.stock AS remainingStock
+    FROM order_items i
+    JOIN batches b ON b.id=i.batch_id
+    JOIN products p ON p.id=b.product_id
+    WHERE i.order_id=?
+    ORDER BY i.batch_id
+  `).bind(orderId).all()
+  return results.map(({ imageKey, ...item }) => ({
+    ...item,
+    imagePath: picturePath(imageKey),
+  }))
+}
+
+app.post('/v1/merchant/pickups/preview', async c => {
+  const request = await json(c, z.object({ code: z.union([hex, shortCode]) }))
+  if (!request.success) return fail(c, 400, 'invalid_pickup_code')
+  const raw = request.data.code.trim()
+  const isShort = raw.length === 6
+  if (isShort) {
+    const capped = await limit(c, 'BOOKING_LIMIT', `short:${c.get('shop')}`)
+    if (capped) return capped
+  }
+  const now = Date.now()
+  const hashed = isShort ? await shortCodeHash(c.get('shop'), raw) : await digest(raw)
+  const column = isShort ? 'pickup_short_hash' : 'pickup_hash'
+  const row = await db(c).prepare(`
+    SELECT id, status, expires_at AS expiresAt, created_at AS createdAt
+    FROM orders
+    WHERE ${column}=? AND shop_id=? AND status='reserved' AND expires_at>?
+      AND NOT EXISTS (SELECT 1 FROM order_items i JOIN batches b ON b.id=i.batch_id
+        JOIN shops s ON s.id=b.shop_id WHERE i.order_id=orders.id
+        AND (b.suspended=1 OR b.pickup_until<=? OR s.verified<>1))
+    LIMIT 1
+  `).bind(hashed, c.get('shop'), now, now).first()
+  if (!row) return fail(c, 409, 'pickup_unavailable')
+  const items = await fetchPickupItems(c, row.id)
+  const totalPaise = items.reduce((sum, item) => sum + Number(item.pricePaise || 0) * Number(item.quantity || 0), 0)
+  return c.json({
+    id: row.id,
+    status: row.status,
+    expiresAt: row.expiresAt,
+    createdAt: row.createdAt,
+    totalPaise,
+    code: isShort ? raw.toUpperCase() : raw.toLowerCase(),
+    items,
+  })
+})
+
 app.post('/v1/merchant/pickups/redeem', async c => {
   const request = await json(c, z.object({ code: z.union([hex, shortCode]) }))
   if (!request.success) return fail(c, 400, 'invalid_pickup_code')

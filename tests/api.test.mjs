@@ -2920,3 +2920,64 @@ test('unsafe images (nudity, intoxicants, harmful content) are flagged, not save
   assert.equal(metaJson.error, 'prohibited_image')
   assert.equal(metaJson.reason, 'intoxicatives')
 })
+
+test('merchant pickup preview inspects order items, photo, quantity, and remaining stock non-destructively', async t => {
+  const { request, guest, reserve } = await fixture(t)
+  const now = Date.now()
+  const created = await request('/v1/merchant/batches', {
+    method: 'POST',
+    token: merchantKey,
+    payload: {
+      name: 'Fresh Alphonsos',
+      brand: '',
+      category: 'Produce',
+      dietary: ['pure_veg'],
+      pricePaise: 12000,
+      originalPaise: 16000,
+      stock: 5,
+      dateType: 'Use by',
+      pickupUntil: now + 3_600_000,
+      dateAt: now + 86_400_000,
+      termsVersion: '2026-12-09',
+    },
+  })
+  assert.equal(created.status, 201)
+  const batchId = created.body.id
+
+  const buyer = await guest()
+  const order = await reserve(buyer, 'qr-preview-1', [{ batchId, quantity: 2 }])
+  assert.equal(order.status, 201)
+
+  // Preview via 6-char short code does not redeem yet and returns item metadata + remainingStock
+  const previewShort = await request('/v1/merchant/pickups/preview', {
+    method: 'POST',
+    token: merchantKey,
+    payload: { code: order.body.pickupShortCode },
+  })
+  assert.equal(previewShort.status, 200)
+  assert.equal(previewShort.body.status, 'reserved')
+  assert.equal(previewShort.body.totalPaise, 24000)
+  assert.equal(previewShort.body.items.length, 1)
+  assert.equal(previewShort.body.items[0].batchId, batchId)
+  assert.equal(previewShort.body.items[0].quantity, 2)
+  assert.equal(previewShort.body.items[0].remainingStock, 3)
+  assert.equal(previewShort.body.items[0].category, 'Produce')
+
+  // Redeem afterwards still succeeds cleanly
+  const redeemed = await request('/v1/merchant/pickups/redeem', {
+    method: 'POST',
+    token: merchantKey,
+    payload: { code: order.body.pickupCode },
+  })
+  assert.equal(redeemed.status, 200)
+  assert.equal(redeemed.body.status, 'collected')
+
+  // Subsequent preview after collection rejects with 409 pickup_unavailable
+  const afterCollect = await request('/v1/merchant/pickups/preview', {
+    method: 'POST',
+    token: merchantKey,
+    payload: { code: order.body.pickupCode },
+  })
+  assert.equal(afterCollect.status, 409)
+  assert.equal(afterCollect.body.error, 'pickup_unavailable')
+})
