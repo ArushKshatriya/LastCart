@@ -5,14 +5,14 @@ import { Alert, Image, Keyboard, KeyboardAvoidingView, Linking, Modal, Platform,
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import Animated, {
-  Easing, FadeInUp, ReduceMotion, useAnimatedProps, useAnimatedStyle, useReducedMotion, useSharedValue, withRepeat, withSequence, withSpring, withTiming,
+  cancelAnimation, Easing, FadeInUp, ReduceMotion, useAnimatedProps, useAnimatedStyle, useReducedMotion, useSharedValue, withDelay, withRepeat, withSequence, withSpring, withTiming,
 } from 'react-native-reanimated'
 import { scheduleOnRN } from 'react-native-worklets'
 import Svg, { ClipPath, Defs, G, Path, SvgXml } from 'react-native-svg'
 import { savingsPercent, shopOpenState } from '@lastcart/shared'
 import { connected, followedShops, followShop, imageUrl, unfollowShop } from './api'
 import { money } from './demo'
-import { hapticLight, hapticSelect, hapticWarning } from './haptics'
+import { hapticLight, hapticMedium, hapticSelect, hapticWarning } from './haptics'
 import { showToast, ToastHost, useModalToastLayer } from './toast'
 import { intlLocale, tDietary, tLocality, translate, useT } from './i18n'
 import { productIllustration } from './illustrations'
@@ -186,6 +186,133 @@ export function Button({ children, onPress, primary = false, selected = false, d
     >
       <Label bold style={{ textAlign: 'center' }} tone={primary || selected ? onAccent : color.text}>{children}</Label>
     </AnimatedPress>
+  )
+}
+
+export function HoldToActivateButton({ children, onActivate, disabled = false, accent = 'coral', holdMs = 1100, label = undefined }) {
+  const color = useTheme()
+  const styles = getStyles(color)
+  const reduced = useReducedMotion()
+  const [box, setBox] = useState({ w: 0, h: 0 })
+  const [holding, setHolding] = useState(false)
+  const btnW = useSharedValue(0)
+  const progress = useSharedValue(0)
+  const scale = useSharedValue(1)
+  const completedRef = useRef(false)
+  const holdTimerRef = useRef(/** @type {ReturnType<typeof setTimeout> | null} */ (null))
+  const midTimerRef = useRef(/** @type {ReturnType<typeof setTimeout> | null} */ (null))
+
+  const trackBg = accent === 'purple' ? color.purpleSurface : accent === 'lime' ? color.accentSurface : color.coralSurface
+  const fillBg = accent === 'purple' ? purpleFill : accent === 'lime' ? accentFill : coralFill
+  const restTone = accent === 'purple' ? color.purple : accent === 'lime' ? color.acid : color.coral
+
+  function clearTimers() {
+    if (holdTimerRef.current) {
+      clearTimeout(holdTimerRef.current)
+      holdTimerRef.current = null
+    }
+    if (midTimerRef.current) {
+      clearTimeout(midTimerRef.current)
+      midTimerRef.current = null
+    }
+  }
+
+  useEffect(() => () => clearTimers(), [])
+
+  function completeHold() {
+    clearTimers()
+    if (completedRef.current || disabled) return
+    completedRef.current = true
+    setHolding(false)
+    hapticMedium()
+    if (!reduced) {
+      progress.value = 1
+      scale.value = withSequence(
+        withSpring(1.03, { damping: 10, stiffness: 360 }),
+        withSpring(1, { damping: 14, stiffness: 260 }),
+      )
+      progress.value = withDelay(320, withTiming(0, { duration: 260, easing: Easing.out(Easing.quad) }))
+    } else {
+      progress.value = 0
+    }
+    onActivate?.()
+  }
+
+  function startHold() {
+    if (disabled) return
+    clearTimers()
+    completedRef.current = false
+    setHolding(true)
+    hapticSelect()
+    if (!reduced) {
+      cancelAnimation(progress)
+      cancelAnimation(scale)
+      progress.value = 0
+      progress.value = withTiming(1, { duration: holdMs, easing: Easing.linear })
+      scale.value = withSpring(0.975, { damping: 18, stiffness: 300 })
+    } else {
+      progress.value = 1
+    }
+    midTimerRef.current = setTimeout(() => {
+      if (!completedRef.current) hapticLight()
+    }, Math.round(holdMs * 0.5))
+    holdTimerRef.current = setTimeout(completeHold, holdMs)
+  }
+
+  function cancelHold() {
+    clearTimers()
+    if (completedRef.current) return
+    setHolding(false)
+    if (!reduced) {
+      cancelAnimation(progress)
+      cancelAnimation(scale)
+      progress.value = withTiming(0, { duration: 220, easing: Easing.out(Easing.quad) })
+      scale.value = withSpring(1, { damping: 16, stiffness: 260 })
+    } else {
+      progress.value = 0
+      scale.value = 1
+    }
+  }
+
+  const wrapMotion = useAnimatedStyle(() => ({
+    transform: [{ scale: scale.value }],
+  }))
+
+  const fillMotion = useAnimatedStyle(() => ({
+    width: btnW.value > 0 ? progress.value * btnW.value : 0,
+  }))
+
+  return (
+    <Animated.View style={wrapMotion}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={label || (typeof children === 'string' ? children : undefined)}
+        accessibilityHint="Press and hold until full to activate"
+        accessibilityState={{ disabled }}
+        disabled={disabled}
+        onLayout={event => {
+          const { width, height } = event.nativeEvent.layout
+          if (width > 0 && height > 0 && (width !== box.w || height !== box.h)) {
+            btnW.value = width
+            setBox({ w: width, h: height })
+          }
+        }}
+        onPressIn={startHold}
+        onPressOut={cancelHold}
+        style={[styles.holdButton, { backgroundColor: trackBg }, disabled && { opacity: 0.45 }]}
+      >
+        <Label bold style={{ textAlign: 'center', opacity: holding && reduced ? 0.8 : 1 }} tone={restTone}>
+          {children}
+        </Label>
+        <Animated.View pointerEvents="none" style={[styles.holdFillOverlay, { backgroundColor: fillBg }, fillMotion]}>
+          {box.w > 0 && (
+            <View style={[styles.holdFillTextBox, { width: box.w, height: box.h }]}>
+              <Label bold style={{ textAlign: 'center' }} tone={onAccent}>{children}</Label>
+            </View>
+          )}
+        </Animated.View>
+      </Pressable>
+    </Animated.View>
   )
 }
 
@@ -1018,6 +1145,12 @@ const getStyles = themedStyles(color => StyleSheet.create({
   brandLockup: { flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 1, paddingRight: 4 },
   wordmark: { flexShrink: 1, includeFontPadding: false, letterSpacing: -0.8, transform: [{ skewX: '-11deg' }] },
   button: { backgroundColor: color.buttonFill, borderRadius: 12, overflow: 'hidden', minHeight: 44, paddingHorizontal: 14, alignItems: 'center', justifyContent: 'center' },
+  holdButton: {
+    borderRadius: 13, overflow: 'hidden', minHeight: 48, paddingHorizontal: 14, paddingVertical: 10,
+    alignItems: 'center', justifyContent: 'center', position: 'relative',
+  },
+  holdFillOverlay: { position: 'absolute', top: 0, bottom: 0, left: 0, overflow: 'hidden' },
+  holdFillTextBox: { paddingHorizontal: 14, alignItems: 'center', justifyContent: 'center' },
   selected: { backgroundColor: accentFill },
   card: {
     flex: 1, minWidth: 0, borderRadius: 18, backgroundColor: color.panel, overflow: 'hidden',

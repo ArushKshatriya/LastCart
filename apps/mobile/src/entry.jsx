@@ -24,7 +24,7 @@ import { useEntryRole, useShop } from './state'
 import { StoryPosterModal } from './story-poster'
 import { showToast } from './toast'
 import { accentFill, onAccent, useTheme, themedStyles, fonts } from './theme'
-import { AnimatedPress, AnimatedRotate, BrandLockup, Button, Label, OfflineBanner, ProductImage, Sheet, StatsGridSkeleton, StockListSkeleton, useKeyboardHeight } from './ui'
+import { AnimatedPress, AnimatedRotate, BrandLockup, Button, HoldToActivateButton, Label, OfflineBanner, ProductImage, Sheet, StatsGridSkeleton, StockListSkeleton, useKeyboardHeight } from './ui'
 import { VerifyCollectedBanner, VerifyHandoverCard } from './verify-card'
 import { VoiceBagItemCard, VoiceListCard } from './voice-list'
 
@@ -2507,53 +2507,34 @@ export function Shopkeeper() {
                     <Label size={12} tone={color.muted}>
                       {t('closingTimeSub', { live: liveCount, expiring: expiringSoonCount, expired: expiredOrEmptyOpenCount })}
                     </Label>
-                    <View style={styles.recovery}>
+                    <Label size={11} tone={color.acid}>{t('closingTimeHoldHint')}</Label>
+                    <View style={{ gap: 8 }}>
                       {remainingOpenCount > 0 && (
-                        <Button
+                        <HoldToActivateButton
                           accent="coral"
-                          selected
                           disabled={busy}
-                          onPress={() => confirmAction(
-                            t('confirmBulkSoldOutTitle'),
-                            t('confirmBulkSoldOutMsg', { count: remainingOpenCount }),
-                            t('confirmBulkProceed'),
-                            t('cancelTitleCase'),
-                            () => change.mutate({ path: '/batches/bulk-close-out', body: { action: 'sold_out_all' } }),
-                          )}
+                          onActivate={() => change.mutate({ path: '/batches/bulk-close-out', body: { action: 'sold_out_all' } })}
                         >
                           {t('bulkSoldOutBtn', { count: remainingOpenCount })}
-                        </Button>
+                        </HoldToActivateButton>
                       )}
                       {expiredOrEmptyOpenCount > 0 && (
-                        <Button
+                        <HoldToActivateButton
                           accent="purple"
                           disabled={busy}
-                          onPress={() => confirmAction(
-                            t('confirmBulkClearExpiredTitle'),
-                            t('confirmBulkClearExpiredMsg', { count: expiredOrEmptyOpenCount }),
-                            t('confirmBulkProceed'),
-                            t('cancelTitleCase'),
-                            () => change.mutate({ path: '/batches/bulk-close-out', body: { action: 'clear_expired' } }),
-                          )}
+                          onActivate={() => change.mutate({ path: '/batches/bulk-close-out', body: { action: 'clear_expired' } })}
                         >
                           {t('bulkClearExpiredBtn', { count: expiredOrEmptyOpenCount })}
-                        </Button>
+                        </HoldToActivateButton>
                       )}
                       {expiringSoonCount > 0 && (
-                        <Button
+                        <HoldToActivateButton
                           accent="lime"
-                          selected
                           disabled={busy}
-                          onPress={() => confirmAction(
-                            t('confirmBulkExtendTitle'),
-                            t('confirmBulkExtendMsg', { count: expiringSoonCount }),
-                            t('confirmBulkProceed'),
-                            t('cancelTitleCase'),
-                            () => change.mutate({ path: '/batches/bulk-close-out', body: { action: 'extend_expiring' } }),
-                          )}
+                          onActivate={() => change.mutate({ path: '/batches/bulk-close-out', body: { action: 'extend_expiring' } })}
                         >
                           {t('bulkExtendExpiringBtn', { count: expiringSoonCount })}
-                        </Button>
+                        </HoldToActivateButton>
                       )}
                     </View>
                   </View>
