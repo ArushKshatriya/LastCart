@@ -2670,6 +2670,19 @@ test('happy hour rush drops price once in final hour, alerts nearby followers, a
     payload: { keyword: 'Sourdough', minDiscount: 40, radiusKm: 5, latitude: 18.5204, longitude: 73.8567, locality: 'Pune' },
   })
 
+  // Reject Happy Hour cut below 15% minimum
+  const tooLowHh = await request('/v1/merchant/batches', {
+    method: 'POST', token: merchantKey,
+    payload: {
+      name: 'Low HH', brand: 'Oven', category: 'Bakery',
+      dateType: 'Best before', dateAt: now + 40 * 60_000, pickupUntil: now + 40 * 60_000,
+      listingKind: 'item', dietary: ['pure_veg'],
+      pricePaise: 8000, originalPaise: 10000, stock: 2, showContact: true,
+      happyHourEnabled: true, happyHourExtraPct: 14, termsVersion: TERMS_VERSION,
+    },
+  })
+  assert.equal(tooLowHh.status, 400)
+
   // Create batch with Happy Hour +25% extra cut enabled, expiring in 40 mins (final hour)
   const created = await request('/v1/merchant/batches', {
     method: 'POST', token: merchantKey,
@@ -2678,12 +2691,18 @@ test('happy hour rush drops price once in final hour, alerts nearby followers, a
       dateType: 'Best before', dateAt: now + 40 * 60_000, pickupUntil: now + 40 * 60_000,
       listingKind: 'item', dietary: ['pure_veg'],
       pricePaise: 8000, originalPaise: 10000, stock: 3, showContact: true,
-      happyHourEnabled: true, happyHourExtraPct: 25, termsVersion: TERMS_VERSION,
+      happyHourEnabled: true, happyHourExtraPct: 32, termsVersion: TERMS_VERSION,
     },
   })
   assert.equal(created.status, 201)
   assert.equal(created.body.happyHourEnabled, 1)
-  assert.equal(created.body.happyHourExtraPct, 25)
+  assert.equal(created.body.happyHourExtraPct, 32)
+  assert.equal((await request(`/v1/merchant/batches/${encodeURIComponent(created.body.id)}`, { method: 'PATCH', token: merchantKey, payload: { happyHourExtraPct: 12 } })).status, 400)
+  const updatedHh = await request(`/v1/merchant/batches/${encodeURIComponent(created.body.id)}`, {
+    method: 'PATCH', token: merchantKey, payload: { happyHourEnabled: true, happyHourExtraPct: 25 },
+  })
+  assert.equal(updatedHh.status, 200)
+  assert.equal(updatedHh.body.happyHourExtraPct, 25)
 
   // Before Happy Hour triggers: initial price is ₹80 (20% off) -> does not match 40%+ craving alert yet
   assert.equal(await enqueueCravingAlerts(DB, created.body.id, now), 0)

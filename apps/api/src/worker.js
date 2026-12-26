@@ -1219,7 +1219,7 @@ app.patch('/v1/merchant/batches/:id', async c => {
     pickupUntil: z.number().int().positive().optional(),
     dateAt: z.number().int().positive().optional(),
     happyHourEnabled: z.boolean().optional(),
-    happyHourExtraPct: z.number().int().min(10).max(50).optional(),
+    happyHourExtraPct: z.number().int().min(15).max(50).optional(),
   }).refine(data => data.delta !== undefined || data.stock !== undefined || data.pricePaise !== undefined || data.pickupUntil !== undefined || data.dateAt !== undefined || data.happyHourEnabled !== undefined || data.happyHourExtraPct !== undefined))
   if (!input.success) return fail(c, 400, 'invalid_stock_change')
   const result = await updateBatch(db(c), c.get('shop'), batchId.data, input.data)

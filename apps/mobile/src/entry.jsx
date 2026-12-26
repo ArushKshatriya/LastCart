@@ -729,7 +729,12 @@ export function Shopkeeper() {
   const [listingKind, setListingKind] = useState('item')
   const [dietary, setDietary] = useState([])
   const [happyHourEnabled, setHappyHourEnabled] = useState(false)
-  const [happyHourExtraPct, setHappyHourExtraPct] = useState(15)
+  const [happyHourPctText, setHappyHourPctText] = useState('15')
+  const [editingHappyHourId, setEditingHappyHourId] = useState(/** @type {string | null} */ (null))
+  const [happyHourDrafts, setHappyHourDrafts] = useState(/** @type {Record<string, string>} */ ({}))
+  const happyHourPctTrim = happyHourPctText.trim()
+  const happyHourExtraPct = /^\d{1,2}$/.test(happyHourPctTrim) ? Number(happyHourPctTrim) : 0
+  const happyHourPctValid = !happyHourEnabled || (happyHourExtraPct >= 15 && happyHourExtraPct <= 50)
   const [lastCreatedDeal, setLastCreatedDeal] = useState(/** @type {any} */ (null))
   const [posterDeal, setPosterDeal] = useState(/** @type {any} */ (null))
   const [setup, setSetup] = useState(false)
@@ -862,7 +867,7 @@ export function Shopkeeper() {
         setListingKind('item')
         setDietary([])
         setHappyHourEnabled(false)
-        setHappyHourExtraPct(15)
+        setHappyHourPctText('15')
         if (data?.id) setLastCreatedDeal(data)
         setNotice({ key: 'noticeListingSubmitted' })
         requestAnimationFrame(() => panelScroll.current?.scrollTo({ y: 0, animated: true }))
@@ -932,6 +937,13 @@ export function Shopkeeper() {
             return next
           })
           setEditingCostId(current => (current === data.id ? null : current))
+          setHappyHourDrafts(current => {
+            if (!(data.id in current)) return current
+            const next = { ...current }
+            delete next[data.id]
+            return next
+          })
+          setEditingHappyHourId(current => (current === data.id ? null : current))
         }
         setNotice({ key: 'noticeListingUpdated' })
       } else {
@@ -970,7 +982,7 @@ export function Shopkeeper() {
 
   useEffect(() => {
     setListingSubmitError(null)
-  }, [listingForm, shopTimings.openTime, shopTimings.closeTime, listingTerms, bagItems.length, listingKind, category, dateType])
+  }, [listingForm, shopTimings.openTime, shopTimings.closeTime, listingTerms, bagItems.length, listingKind, category, dateType, happyHourEnabled, happyHourPctText])
 
   useEffect(() => {
     if (!shopId || showSetup) return
@@ -1257,6 +1269,7 @@ export function Shopkeeper() {
     if (!shopTimings.openTime || !shopTimings.closeTime) return failSubmit({ key: 'shopTimingsRequiredError' })
     if (!Number.isFinite(dateAt) || dateAt <= Date.now()) return failSubmit({ key: 'errMissingExpiryDate' })
     if (!hasRequiredDietaryTag(dietary)) return failSubmit({ key: 'errMissingDietary' })
+    if (happyHourEnabled && !happyHourPctValid) return failSubmit({ key: 'happyHourPctRangeError' })
     if (!listingTerms) return failSubmit({ key: 'errAcceptTermsSubmit' })
 
     try {
@@ -1327,7 +1340,8 @@ export function Shopkeeper() {
     setDateType(item.dateType === 'Best before' ? 'Best before' : 'Use by')
     setShowContact(Boolean(item.showContact))
     setHappyHourEnabled(Boolean(item.happyHourEnabled))
-    setHappyHourExtraPct(Number(item.happyHourExtraPct) || 15)
+    const dupPct = Number(item.happyHourExtraPct)
+    setHappyHourPctText(String(dupPct >= 15 && dupPct <= 50 ? dupPct : 15))
     setListingTerms(false)
     setListingForm({
       name: item.name ?? '',
@@ -1841,15 +1855,39 @@ export function Shopkeeper() {
                     {happyHourEnabled ? t('happyHourEnabledToggle', { pct: happyHourExtraPct }) : t('happyHourEnableToggle')}
                   </Button>
                   {happyHourEnabled && (
-                    <View style={{ gap: 6 }}>
+                    <View style={{ gap: 8 }}>
                       <Label bold size={11} tone={color.muted}>{t('happyHourExtraLabel')}</Label>
                       <View style={styles.recovery}>
-                        {[15, 20, 25].map(pct => (
-                          <Button key={pct} selected={happyHourExtraPct === pct} accent="coral" onPress={() => setHappyHourExtraPct(pct)}>
+                        {[15, 20, 25, 30].map(pct => (
+                          <Button key={pct} selected={happyHourExtraPct === pct} accent="coral" onPress={() => setHappyHourPctText(String(pct))}>
                             −{pct}%
                           </Button>
                         ))}
                       </View>
+                      <View style={styles.stockStepRow}>
+                        <TextInput
+                          accessibilityLabel={t('happyHourExtraLabel')}
+                          keyboardType="number-pad"
+                          maxLength={2}
+                          placeholder={t('happyHourCustomPlaceholder')}
+                          placeholderTextColor={color.input.hint}
+                          selectionColor={color.input.accent}
+                          style={[styles.field, { flex: 1 }]}
+                          value={happyHourPctText}
+                          onChangeText={val => setHappyHourPctText(val.replace(/\D/g, '').slice(0, 2))}
+                        />
+                        <Label bold size={16} tone={color.coral}>% extra</Label>
+                      </View>
+                      {!happyHourPctValid ? (
+                        <Label size={11} tone={color.orange}>{t('happyHourPctRangeError')}</Label>
+                      ) : hasPair && priceP >= 100 && priceP < origP ? (
+                        <Label size={11} tone={color.acid}>
+                          {t('happyHourFinalPricePreview', {
+                            from: money(priceP),
+                            to: money(Math.max(100, Math.min(Math.round((priceP * (100 - happyHourExtraPct)) / 100), Math.floor((origP * 85) / 100)))),
+                          })}
+                        </Label>
+                      ) : null}
                     </View>
                   )}
                 </View>
@@ -2222,6 +2260,70 @@ export function Shopkeeper() {
                         </View>
                       )}
 
+                      {canAdjustStock && editingHappyHourId === item.id && (() => {
+                        const hhRaw = happyHourDrafts[item.id] ?? String(Number(item.happyHourExtraPct) >= 15 ? item.happyHourExtraPct : 15)
+                        const hhVal = /^\d{1,2}$/.test(hhRaw.trim()) ? Number(hhRaw.trim()) : 0
+                        const hhValid = hhVal >= 15 && hhVal <= 50
+                        const hhPreviewP = hhValid
+                          ? Math.max(100, Math.min(Math.round((item.pricePaise * (100 - hhVal)) / 100), maxDiscountedPaise || item.pricePaise))
+                          : item.pricePaise
+                        return (
+                          <View style={styles.stockControlBox}>
+                            <Label size={11} bold tone={color.coral}>{t('happyHourExtraLabel')}</Label>
+                            <View style={styles.recovery}>
+                              {[15, 20, 25, 30].map(p => (
+                                <Button key={p} selected={hhVal === p} accent="coral"
+                                  onPress={() => setHappyHourDrafts(current => ({ ...current, [item.id]: String(p) }))}>
+                                  −{p}%
+                                </Button>
+                              ))}
+                            </View>
+                            <View style={styles.stockStepRow}>
+                              <TextInput
+                                value={hhRaw}
+                                onChangeText={val => setHappyHourDrafts(current => ({ ...current, [item.id]: val.replace(/\D/g, '').slice(0, 2) }))}
+                                keyboardType="number-pad"
+                                maxLength={2}
+                                placeholder={t('happyHourCustomPlaceholder')}
+                                placeholderTextColor={color.input.hint}
+                                accessibilityLabel={`${item.name} ${t('happyHourExtraLabel')}`}
+                                style={[styles.stockInput, { flex: 1, textAlign: 'left', paddingHorizontal: 12 }]}
+                              />
+                              <Label bold size={14} tone={color.coral}>%</Label>
+                              <AnimatedPress pressScale={0.94} disabled={busy || !hhValid} disabledOpacity={0.4}
+                                style={[styles.stockMiniBtn, hhValid && { backgroundColor: accentFill }]}
+                                accessibilityRole="button" accessibilityLabel={t('happyHourSaveBtn')}
+                                onPress={() => change.mutate({
+                                  path: '/batches/' + encodeURIComponent(item.id),
+                                  method: 'PATCH',
+                                  body: { happyHourEnabled: true, happyHourExtraPct: hhVal },
+                                })}>
+                                <Label bold size={12} tone={hhValid ? onAccent : color.muted}>{t('happyHourSaveBtn')}</Label>
+                              </AnimatedPress>
+                              {item.happyHourEnabled && (
+                                <AnimatedPress pressScale={0.94} disabled={busy} disabledOpacity={0.4}
+                                  style={styles.stockMiniBtn}
+                                  accessibilityRole="button" accessibilityLabel={t('happyHourTurnOffBtn')}
+                                  onPress={() => change.mutate({
+                                    path: '/batches/' + encodeURIComponent(item.id),
+                                    method: 'PATCH',
+                                    body: { happyHourEnabled: false },
+                                  })}>
+                                  <Label bold size={12} tone={color.coral}>{t('happyHourTurnOffBtn')}</Label>
+                                </AnimatedPress>
+                              )}
+                            </View>
+                            {!hhValid ? (
+                              <Label size={11} tone={color.orange}>{t('happyHourPctRangeError')}</Label>
+                            ) : (
+                              <Label size={11} tone={color.acid}>
+                                {t('happyHourFinalPricePreview', { from: money(item.pricePaise), to: money(hhPreviewP) })}
+                              </Label>
+                            )}
+                          </View>
+                        )
+                      })()}
+
                       <View style={styles.recovery}>
                         {!item.suspended && item.moderationStatus !== 'rejected' && <>
                           {!expired && item.originalPaise > 0 && (
@@ -2261,12 +2363,16 @@ export function Shopkeeper() {
                         {item.moderationStatus !== 'rejected' && (
                           <>
                             {!expired && !item.suspended && !item.happyHourTriggeredAt && (
-                              <Button selected={Boolean(item.happyHourEnabled)} accent="coral" disabled={busy}
-                                onPress={() => change.mutate({
-                                  path: '/batches/' + encodeURIComponent(item.id),
-                                  method: 'PATCH',
-                                  body: { happyHourEnabled: !item.happyHourEnabled, happyHourExtraPct: item.happyHourExtraPct || 15 },
-                                })}>
+                              <Button selected={Boolean(item.happyHourEnabled) || editingHappyHourId === item.id} accent="coral" disabled={busy}
+                                onPress={() => {
+                                  if (editingHappyHourId === item.id) {
+                                    setEditingHappyHourId(null)
+                                  } else {
+                                    const currentPct = Number(item.happyHourExtraPct)
+                                    setHappyHourDrafts(current => ({ ...current, [item.id]: String(currentPct >= 15 && currentPct <= 50 ? currentPct : 15) }))
+                                    setEditingHappyHourId(item.id)
+                                  }
+                                }}>
                                 {item.happyHourEnabled
                                   ? t('happyHourStockToggleOn', { pct: item.happyHourExtraPct || 15 })
                                   : t('happyHourStockToggleOff')}

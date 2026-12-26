@@ -15,7 +15,7 @@ export const listingSchema = z.object({
   listingKind: z.enum(['item', 'surprise_bag']).default('item'),
   dietary: z.array(dietaryEnum).max(allDietaryIds.length).default([]).transform(list => [...new Set(list)]),
   happyHourEnabled: z.boolean().default(false),
-  happyHourExtraPct: z.number().int().min(10).max(50).default(15),
+  happyHourExtraPct: z.number().int().min(15).max(50).default(15),
   category: z.enum(['Bakery', 'Produce', 'Dairy', 'Pantry', 'Other']),
   pricePaise: z.number().int().min(1).max(1_000_000),
   originalPaise: z.number().int().min(1).max(1_000_000),
