@@ -2848,3 +2848,64 @@ test('authenticated merchant image upload accepts > 8 KB PNGs up to 2 MB while e
   }, env)
   assert.equal(rejected.status, 413)
 })
+
+test('unsafe images (nudity, intoxicants, harmful content) are flagged, not saved, and revert batch to backup SVG', async t => {
+  const { DB } = await fixture(t)
+  const pngHeader = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])
+  const smallPng = new Uint8Array(64)
+  smallPng.set(pngHeader, 0)
+  const env = { DB, MERCHANT_KEY: merchantKey, MERCHANT_SHOP_ID: shopId }
+
+  // 1. First upload a safe photo
+  const safeRes = await app.request('https://lastcart.example.test/v1/merchant/batches/local-1/image', {
+    method: 'PUT',
+    headers: { Authorization: `Bearer ${merchantKey}`, 'Content-Type': 'image/png' },
+    body: smallPng,
+  }, {
+    ...env,
+    AI: { run: async () => ({ response: '{"safe":true,"category":"clean","reason":"fresh sourdough bread"}' }) },
+  })
+  assert.equal(safeRes.status, 200)
+  const safeJson = await safeRes.json()
+  assert.ok(safeJson.imagePath)
+
+  // 2. Upload an image flagged for intoxicants/nudity via AI vision -> 422 prohibited_image & clears photo to backup SVG
+  const unsafeRes = await app.request('https://lastcart.example.test/v1/merchant/batches/local-1/image', {
+    method: 'PUT',
+    headers: { Authorization: `Bearer ${merchantKey}`, 'Content-Type': 'image/png' },
+    body: smallPng,
+  }, {
+    ...env,
+    AI: { run: async () => ({ response: '{"safe":false,"category":"nudity","reason":"explicit nudity detected"}' }) },
+  })
+  assert.equal(unsafeRes.status, 422)
+  const unsafeJson = await unsafeRes.json()
+  assert.equal(unsafeJson.error, 'prohibited_image')
+  assert.equal(unsafeJson.reason, 'nudity')
+  assert.equal(unsafeJson.fallbackSvg, true)
+  assert.equal(unsafeJson.imagePath, null)
+
+  // Batch stays approved & falls back to backup SVG (image_key = NULL)
+  const row = await DB.prepare('SELECT image_key AS imageKey, moderation_status AS status FROM batches WHERE id=?').bind('local-1').first()
+  assert.equal(row.imageKey, null)
+  assert.equal(row.status, 'approved')
+
+  // Public deal endpoint shows imagePath = null + svg art = 'bread'
+  const dealsRes = await app.request('https://lastcart.example.test/v1/deals?locality=Thane%20West', {}, env)
+  const dealsJson = await dealsRes.json()
+  const breadDeal = dealsJson.items.find(d => d.id === 'local-1')
+  assert.equal(breadDeal.imagePath, null)
+  assert.equal(breadDeal.art, 'bread')
+
+  // 3. Embedded intoxicant metadata is flagged even without AI binding
+  const beerMeta = Buffer.concat([Buffer.from(pngHeader), Buffer.from('vodka liquor bottle promo')])
+  const metaRes = await app.request('https://lastcart.example.test/v1/merchant/batches/local-6/image', {
+    method: 'PUT',
+    headers: { Authorization: `Bearer ${merchantKey}`, 'Content-Type': 'image/png' },
+    body: beerMeta,
+  }, env)
+  assert.equal(metaRes.status, 422)
+  const metaJson = await metaRes.json()
+  assert.equal(metaJson.error, 'prohibited_image')
+  assert.equal(metaJson.reason, 'intoxicatives')
+})

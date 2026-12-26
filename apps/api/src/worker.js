@@ -1286,11 +1286,25 @@ app.put('/v1/merchant/batches/:id/image', imageBody, async c => {
     WHERE b.id=? AND b.shop_id=? AND b.suspended=0 AND b.moderation_status<>'rejected' AND b.pickup_until>? AND s.verified=1
   `).bind(batchId.data, c.get('shop'), now).first()
   if (!target) return fail(c, 409, 'batch_unavailable')
-  const key = await uploadImage(c.env, c.req.raw, target.id, now)
-  if (!key) return fail(c, 400, 'invalid_image')
+  const upload = await uploadImage(c.env, c.req.raw, target.id, now)
+  if (upload.flagged) {
+    await db(c).batch([
+      db(c).prepare('UPDATE batches SET image_key=NULL WHERE id=? AND shop_id=?').bind(target.id, c.get('shop')),
+      db(c).prepare('INSERT INTO audit_logs(shop_id,entity_id,event,detail,created_at) VALUES(?,?,?,?,?)')
+        .bind(c.get('shop'), target.id, 'system_image_flagged', upload.reason ?? 'harmful', now),
+    ])
+    return c.json({
+      error: 'prohibited_image',
+      reason: upload.reason ?? 'harmful',
+      imageKey: null,
+      imagePath: null,
+      fallbackSvg: true,
+    }, 422)
+  }
+  if (!upload.key) return fail(c, 400, 'invalid_image')
   await db(c).prepare("UPDATE batches SET image_key=?, moderation_status='approved' WHERE id=? AND shop_id=?")
-    .bind(key, target.id, c.get('shop')).run()
-  return c.json({ id: target.id, imageKey: key, moderationStatus: 'approved' })
+    .bind(upload.key, target.id, c.get('shop')).run()
+  return c.json({ id: target.id, imageKey: upload.key, imagePath: picturePath(upload.key), moderationStatus: 'approved' })
 })
 
 app.post('/v1/merchant/pickups/redeem', async c => {

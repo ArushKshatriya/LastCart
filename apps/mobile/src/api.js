@@ -310,9 +310,11 @@ export async function uploadBatchImage(shopId, batchId, uri) {
   const data = await response.json().catch(() => null)
   if (!response.ok) {
     if (response.status === 401) await clearStoredAccount(account)
-    /** @type {Error & { status?: number }} */
+    /** @type {Error & { status?: number, reason?: string, fallbackSvg?: boolean }} */
     const error = new Error(data?.code || data?.error || 'image_upload_failed')
     error.status = response.status
+    if (typeof data?.reason === 'string') error.reason = data.reason
+    if (data?.fallbackSvg) error.fallbackSvg = true
     throw error
   }
   return data

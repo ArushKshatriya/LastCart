@@ -1343,9 +1343,16 @@ export function Shopkeeper() {
           setPhotoUri('')
           setNotice({ key: 'noticeListingWithPhoto' })
           void stock.refetch()
-        } catch {
+        } catch (imgErr) {
+          const e = /** @type {{ message?: string, reason?: string }} */ (imgErr)
           setPhotoUri('')
-          setNotice({ key: 'noticeListingPhotoFailed' })
+          setLastCreatedDeal(current => current?.id === created.id ? { ...current, imagePath: null } : current)
+          void stock.refetch()
+          if (e?.message === 'prohibited_image') {
+            setNotice({ key: 'noticePhotoFlaggedSvg', vars: { reason: e.reason || 'harmful' } })
+          } else {
+            setNotice({ key: 'noticeListingPhotoFailed' })
+          }
         } finally {
           setPhotoUploading(false)
         }
@@ -2459,8 +2466,16 @@ export function Shopkeeper() {
                                 await uploadBatchImage(shopId, item.id, uri)
                                 setNotice({ key: 'noticePhotoUploaded' })
                                 void stock.refetch()
-                              } catch {
-                                setNotice({ key: 'noticePhotoFailed' })
+                                void client.invalidateQueries({ queryKey: ['deals'] })
+                              } catch (imgErr) {
+                                const e = /** @type {{ message?: string, reason?: string }} */ (imgErr)
+                                void stock.refetch()
+                                void client.invalidateQueries({ queryKey: ['deals'] })
+                                if (e?.message === 'prohibited_image') {
+                                  setNotice({ key: 'noticePhotoFlaggedSvg', vars: { reason: e.reason || 'harmful' } })
+                                } else {
+                                  setNotice({ key: 'noticePhotoFailed' })
+                                }
                               } finally {
                                 setPhotoUploading(false)
                               }
