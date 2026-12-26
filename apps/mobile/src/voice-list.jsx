@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Platform, StyleSheet, TextInput, View } from 'react-native'
 import { Mic } from './icons'
+import { hapticLight, hapticMedium, hapticSuccess, hapticWarning } from './haptics'
 import { useT } from './i18n'
 import { onAccent, purpleFill, themedStyles, useTheme } from './theme'
 import { AnimatedPress, Button, Label } from './ui'
@@ -64,9 +65,11 @@ function AudioMicButton({ disabled, busy, onAudioRecorded, onError }) {
       recorder.record()
       startedAtRef.current = Date.now()
       setRecording(true)
+      hapticMedium()
     } catch {
       holdRef.current = false
       setRecording(false)
+      hapticWarning()
       onError(t('voiceMicFailedError'))
     }
   }
@@ -76,16 +79,22 @@ function AudioMicButton({ disabled, busy, onAudioRecorded, onError }) {
     const elapsed = Date.now() - startedAtRef.current
     holdRef.current = false
     setRecording(false)
+    hapticMedium()
     try {
       await recorder.stop()
       if (elapsed < 450) {
+        hapticWarning()
         onError(t('voiceTooShortError'))
         return
       }
       const uri = recorder.uri || recorder.getStatus?.()?.url
       if (uri) await onAudioRecorded(uri)
-      else onError(t('voiceMicFailedError'))
+      else {
+        hapticWarning()
+        onError(t('voiceMicFailedError'))
+      }
     } catch {
+      hapticWarning()
       onError(t('voiceMicFailedError'))
     }
   }
@@ -150,7 +159,9 @@ export function VoiceListCard({ disabled = false, onParseAudio, onParseText }) {
     try {
       const parsed = await onParseText(clean)
       if (parsed?.transcript) setHeardText(parsed.transcript)
+      hapticSuccess()
     } catch (err) {
+      hapticWarning()
       setErrorMsg(resolveVoiceError(t, err))
     } finally {
       setBusy(false)
@@ -166,7 +177,9 @@ export function VoiceListCard({ disabled = false, onParseAudio, onParseText }) {
         setHeardText(parsed.transcript)
         setTranscript(parsed.transcript)
       }
+      hapticSuccess()
     } catch (err) {
+      hapticWarning()
       setErrorMsg(resolveVoiceError(t, err))
     } finally {
       setBusy(false)
@@ -289,8 +302,10 @@ export function VoiceBagItemCard({ disabled = false, onParseAudio, onParseText }
         const label = parsed.items.map(i => `${i.qty} × ${i.name}`).join(', ')
         setAddedNote(t('voiceBagAddedLabel', { items: label }))
         setTranscript('')
+        hapticLight()
       }
     } catch (err) {
+      hapticWarning()
       setErrorMsg(resolveVoiceError(t, err))
     } finally {
       setBusy(false)
@@ -308,8 +323,10 @@ export function VoiceBagItemCard({ disabled = false, onParseAudio, onParseText }
         const label = parsed.items.map(i => `${i.qty} × ${i.name}`).join(', ')
         setAddedNote(t('voiceBagAddedLabel', { items: label }))
         setTranscript('')
+        hapticLight()
       }
     } catch (err) {
+      hapticWarning()
       setErrorMsg(resolveVoiceError(t, err))
     } finally {
       setBusy(false)

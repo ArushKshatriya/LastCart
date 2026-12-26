@@ -16,12 +16,13 @@ import { supportsNativeGoogle } from './google-auth'
 import { ArrowUpRight, BarChart, CreditCard, MapPin, Package, PlusSquare, ScanLine, ShoppingBag, User, Zap } from './icons'
 import { languages, tAuthError, tCategory, tDateType, tDietary, tMerchantError, tModeration, useT } from './i18n'
 import { detectCurrentLocation } from './location'
+import { hapticLight, hapticMedium, hapticSuccess, hapticWarning } from './haptics'
 import { QrScanner } from './qr-scanner'
 import { BillingSection, ExpiryCalendarSheet, formatClockTime, formatIstDateDisplay, formatIstInput, parseIstInput, ShopPinPickerSheet, ShopTimePickerSheet } from './shop-pickers'
 import { useEntryRole, useShop } from './state'
 import { StoryPosterModal } from './story-poster'
 import { accentFill, onAccent, useTheme, themedStyles, fonts } from './theme'
-import { AnimatedPress, AnimatedRotate, BrandLockup, Button, Label, OfflineBanner, ProductImage, Sheet, useKeyboardHeight } from './ui'
+import { AnimatedPress, AnimatedRotate, BrandLockup, Button, Label, OfflineBanner, ProductImage, Sheet, StatsGridSkeleton, StockListSkeleton, useKeyboardHeight } from './ui'
 import { VoiceBagItemCard, VoiceListCard } from './voice-list'
 
 const roles = [
@@ -907,9 +908,11 @@ export function Shopkeeper() {
         setHappyHourPctText('15')
         setHappyHourHoursText('1')
         if (data?.id) setLastCreatedDeal(data)
+        hapticSuccess()
         setNotice({ key: 'noticeListingSubmitted' })
         requestAnimationFrame(() => panelScroll.current?.scrollTo({ y: 0, animated: true }))
       } else if (path === '/pickups/redeem') {
+        hapticSuccess()
         setPickupCode('')
         const redeemedItems = Array.isArray(data?.items) ? data.items : []
         if (shopId && redeemedItems.length) {
@@ -987,6 +990,7 @@ export function Shopkeeper() {
       } else {
         setNotice({ key: path === '/location' ? 'noticeLocationMatched' : 'noticeItemSoldOut' })
       }
+      if (path !== '/batches' && path !== '/pickups/redeem') hapticLight()
       void stock.refetch()
       void billing.refetch()
       void analytics.refetch()
@@ -995,6 +999,9 @@ export function Shopkeeper() {
       for (const key of ['deals', 'saved-deals', 'deal', 'related-deals', 'nearby-shops', 'shop-summary', 'followed-shops', 'reservations', 'customer-stats', 'pickup-notifications']) {
         void client.invalidateQueries({ queryKey: [key] })
       }
+    },
+    onError: () => {
+      hapticWarning()
     },
   })
   const exit = useMutation({
@@ -1306,7 +1313,10 @@ export function Shopkeeper() {
     const dateAt = parseIstInput(listingForm.dateAt)
 
     /** @param {any} errMsg */
-    const failSubmit = errMsg => setListingSubmitError(errMsg)
+    const failSubmit = errMsg => {
+      hapticWarning()
+      setListingSubmitError(errMsg)
+    }
 
     if (nameTrim.length < 2) return failSubmit({ key: 'errMissingProductName' })
     if (listingKind === 'surprise_bag' && bagItems.length === 0) return failSubmit({ key: 'bagRequiresItemError' })
@@ -1325,6 +1335,7 @@ export function Shopkeeper() {
     if (happyHourEnabled && !happyHourLeadValid) return failSubmit({ key: 'happyHourTimeRangeError' })
     if (!listingTerms) return failSubmit({ key: 'errAcceptTermsSubmit' })
 
+    hapticMedium()
     try {
       const body = listingPayload(listingForm, category, dateType, showContact, listingKind, dietary, bagItems, happyHourEnabled, happyHourExtraPct, happyHourLeadMins)
       const serverOpen = shop?.address?.openTime ?? savedShopAddresses?.[shopId]?.openTime ?? ''
@@ -2146,7 +2157,7 @@ export function Shopkeeper() {
                 />}
               </View>
               <Label bold size={12} tone={color.muted}>{t('upcomingPickups')} ({upcomingCount})</Label>
-              {pickups.isPending && <Label size={12} tone={color.muted}>{t('loadingPickups')}</Label>}
+              {pickups.isPending && <StockListSkeleton count={2} compact />}
               {pickups.isError && <Button onPress={() => pickups.refetch()}>{t('retryNow')}</Button>}
               {pickups.data?.items?.length === 0 && <Label size={12} tone={color.muted}>{t('noUpcomingPickups')}</Label>}
               {pickups.data?.items?.map(p => {
@@ -2199,7 +2210,7 @@ export function Shopkeeper() {
                     </Button>
                   </View>
                 )}
-                {stock.isPending && <Label>{t('loadingInventory')}</Label>}
+                {stock.isPending && <StockListSkeleton count={3} />}
                 {stock.isError && <Button onPress={() => stock.refetch()}>{t('retryInventory')}</Button>}
                 {!stock.isPending && allItems.length === 0 && (
                   <View style={styles.shopSectionCard}>
@@ -2550,7 +2561,7 @@ export function Shopkeeper() {
           {shopTab === 'stats' && (
             <View style={styles.form}>
               <Label display size={34}>{t('analyticsSummaryTitle')}</Label>
-              {analytics.isPending && <Label tone={color.muted}>{t('loadingAnalytics')}</Label>}
+              {analytics.isPending && <StatsGridSkeleton />}
               {analytics.isError && <Button onPress={() => analytics.refetch()}>{t('retryNow')}</Button>}
               {analytics.data && (
                 <View style={styles.statsGrid}>

@@ -1,17 +1,18 @@
-import { Bell, Heart, MapPin, MessageSquare, Package, Phone, Share2, Store, X, Zap } from './icons'
+import { Bell, MapPin, MessageSquare, Package, Phone, Share2, Store, X, Zap } from './icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { Alert, Image, Keyboard, KeyboardAvoidingView, Linking, Modal, Platform, Pressable, ScrollView, Share, StyleSheet, Text, View } from 'react-native'
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import Animated, {
-  FadeInUp, ReduceMotion, useAnimatedStyle, useReducedMotion, useSharedValue, withSequence, withSpring, withTiming,
+  Easing, FadeInUp, ReduceMotion, useAnimatedProps, useAnimatedStyle, useReducedMotion, useSharedValue, withRepeat, withSequence, withSpring, withTiming,
 } from 'react-native-reanimated'
 import { scheduleOnRN } from 'react-native-worklets'
-import { SvgXml } from 'react-native-svg'
+import Svg, { ClipPath, Defs, G, Path, SvgXml } from 'react-native-svg'
 import { savingsPercent, shopOpenState } from '@lastcart/shared'
 import { connected, followedShops, followShop, imageUrl, unfollowShop } from './api'
 import { money } from './demo'
+import { hapticLight, hapticSelect } from './haptics'
 import { intlLocale, tDietary, tLocality, translate, useT } from './i18n'
 import { productIllustration } from './illustrations'
 import { useShop } from './state'
@@ -175,7 +176,10 @@ export function Button({ children, onPress, primary = false, selected = false, d
       disabled={disabled}
       disabledOpacity={0.45}
       pressScale={0.955}
-      onPress={onPress}
+      onPress={event => {
+        hapticSelect()
+        onPress?.(event)
+      }}
       android_ripple={{ color: '#80808025' }}
       style={[styles.button, (primary || selected) && { backgroundColor: activeBg }]}
     >
@@ -407,7 +411,10 @@ export function FollowShopPill({ shopId, variant = 'pill' }) {
         accessibilityRole="button"
         accessibilityState={{ selected: isFollowing }}
         disabled={toggle.isPending}
-        onPress={() => toggle.mutate()}
+        onPress={() => {
+          hapticLight()
+          toggle.mutate()
+        }}
         style={[styles.followBox, isFollowing && styles.followChipActive, toggle.isPending && { opacity: 0.6 }]}
       >
         <Label bold size={13} tone={isFollowing ? color.purple : color.text}>
@@ -422,7 +429,10 @@ export function FollowShopPill({ shopId, variant = 'pill' }) {
       accessibilityRole="button"
       accessibilityState={{ selected: isFollowing }}
       disabled={toggle.isPending}
-      onPress={() => toggle.mutate()}
+      onPress={() => {
+        hapticLight()
+        toggle.mutate()
+      }}
       style={[styles.followChip, isFollowing && styles.followChipActive, toggle.isPending && { opacity: 0.6 }]}
     >
       <Bell
@@ -437,6 +447,277 @@ export function FollowShopPill({ shopId, variant = 'pill' }) {
   )
 }
 
+const AnimatedSvgPath = Animated.createAnimatedComponent(Path)
+const HEART_PATH = 'M20.8 8.6c0 3.9-8.8 9.4-8.8 9.4s-8.8-5.5-8.8-9.4c0-4.5 5.2-6.1 8.8-2.4 3.6-3.7 8.8-2.1 8.8 2.4Z'
+const LIQUID_RED = '#FF3B30'
+const LIQUID_RED_SOFT = '#FF7A66'
+
+export function LiquidHeart({ size = 18, filled = false, strokeColor = '#F2F1E8' }) {
+  const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '_')
+  const clipId = `lc-heart-${uid}`
+  const reduced = useReducedMotion()
+  const fill = useSharedValue(filled ? 1 : 0)
+  const slosh = useSharedValue(0)
+  const pop = useSharedValue(1)
+  const prevFilled = useRef(filled)
+
+  useEffect(() => {
+    if (prevFilled.current === filled) return
+    prevFilled.current = filled
+    if (reduced) {
+      fill.value = filled ? 1 : 0
+      slosh.value = 0
+      pop.value = 1
+      return
+    }
+    if (filled) {
+      fill.value = 0
+      fill.value = withTiming(1, { duration: 480, easing: Easing.out(Easing.cubic) })
+      slosh.value = withSequence(
+        withTiming(1, { duration: 130, easing: Easing.out(Easing.quad) }),
+        withTiming(-0.9, { duration: 150, easing: Easing.inOut(Easing.quad) }),
+        withTiming(0.55, { duration: 140, easing: Easing.inOut(Easing.quad) }),
+        withTiming(-0.25, { duration: 120, easing: Easing.inOut(Easing.quad) }),
+        withTiming(0, { duration: 120, easing: Easing.out(Easing.quad) }),
+      )
+      pop.value = withSequence(
+        withSpring(1.32, { damping: 9, stiffness: 420 }),
+        withSpring(0.94, { damping: 12, stiffness: 320 }),
+        withSpring(1, { damping: 14, stiffness: 260 }),
+      )
+    } else {
+      slosh.value = withSequence(
+        withTiming(-0.5, { duration: 90 }),
+        withTiming(0, { duration: 150 }),
+      )
+      fill.value = withTiming(0, { duration: 220, easing: Easing.in(Easing.quad) })
+      pop.value = withSequence(
+        withTiming(0.86, { duration: 90 }),
+        withSpring(1, { damping: 14, stiffness: 280 }),
+      )
+    }
+  }, [filled, reduced, fill, slosh, pop])
+
+  const frontWaveProps = useAnimatedProps(() => {
+    'worklet'
+    const progress = fill.value
+    const y = 19.2 - progress * 17.4
+    const amp = (1 - Math.abs(progress * 2 - 1)) * 2.8 + slosh.value * 3.0
+    const shift = slosh.value * 2.4
+    const d = `M -4 ${y.toFixed(2)} Q ${(4 + shift).toFixed(2)} ${(y - amp).toFixed(2)} ${(12 + shift * 0.4).toFixed(2)} ${y.toFixed(2)} T 28 ${y.toFixed(2)} L 28 24 L -4 24 Z`
+    return { d }
+  })
+
+  const backWaveProps = useAnimatedProps(() => {
+    'worklet'
+    const progress = fill.value
+    const y = 19.4 - progress * 17.4
+    const amp = -((1 - Math.abs(progress * 2 - 1)) * 2.4 + slosh.value * 2.8)
+    const shift = -slosh.value * 2.2
+    const d = `M -4 ${y.toFixed(2)} Q ${(4 + shift).toFixed(2)} ${(y - amp).toFixed(2)} ${(12 + shift * 0.4).toFixed(2)} ${y.toFixed(2)} T 28 ${y.toFixed(2)} L 28 24 L -4 24 Z`
+    return { d }
+  })
+
+  const scaleStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: pop.value }],
+  }))
+
+  const initialWaveD = filled
+    ? 'M -4 1.80 Q 4 1.80 12 1.80 T 28 1.80 L 28 24 L -4 24 Z'
+    : 'M -4 19.20 Q 4 19.20 12 19.20 T 28 19.20 L 28 24 L -4 24 Z'
+
+  return (
+    <Animated.View style={scaleStyle}>
+      <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" accessible={false}>
+        <Defs>
+          <ClipPath id={clipId}>
+            <Path d={HEART_PATH} />
+          </ClipPath>
+        </Defs>
+        <G clipPath={`url(#${clipId})`}>
+          <AnimatedSvgPath d={initialWaveD} fill={LIQUID_RED_SOFT} fillOpacity={0.65} animatedProps={/** @type {any} */ (backWaveProps)} />
+          <AnimatedSvgPath d={initialWaveD} fill={LIQUID_RED} animatedProps={/** @type {any} */ (frontWaveProps)} />
+        </G>
+        <Path
+          d={HEART_PATH}
+          fill="none"
+          stroke={filled ? LIQUID_RED : strokeColor}
+          strokeWidth={2}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </Svg>
+    </Animated.View>
+  )
+}
+
+function useShimmerOpacity() {
+  const reduced = useReducedMotion()
+  const opacity = useSharedValue(reduced ? 0.72 : 0.46)
+  useEffect(() => {
+    if (reduced) {
+      opacity.value = 0.72
+      return undefined
+    }
+    opacity.value = withRepeat(
+      withSequence(
+        withTiming(1, { duration: 720, easing: Easing.inOut(Easing.quad) }),
+        withTiming(0.46, { duration: 720, easing: Easing.inOut(Easing.quad) }),
+      ),
+      -1,
+      false,
+    )
+    return undefined
+  }, [reduced, opacity])
+  return useAnimatedStyle(() => ({ opacity: opacity.value }))
+}
+
+export function DealCardSkeleton() {
+  const color = useTheme()
+  const styles = getStyles(color)
+  const shimmer = useShimmerOpacity()
+  return (
+    <View style={styles.skelCard} accessible accessibilityLabel="Loading product card">
+      <Animated.View style={[styles.skelPhoto, shimmer]}>
+        <View style={styles.skelTopRow}>
+          <View style={[styles.skelChip, { width: 64, height: 22, backgroundColor: color.buttonFill }]} />
+          <View style={{ flexDirection: 'row', gap: 6 }}>
+            <View style={[styles.skelCircle, { backgroundColor: color.buttonFill }]} />
+            <View style={[styles.skelCircle, { backgroundColor: color.buttonFill }]} />
+          </View>
+        </View>
+        <View style={styles.skelBottomRow}>
+          <View style={[styles.skelChip, { width: 82, height: 22, backgroundColor: color.buttonFill }]} />
+          <View style={[styles.skelChip, { width: 68, height: 24, backgroundColor: color.buttonFill }]} />
+        </View>
+      </Animated.View>
+      <View style={styles.info}>
+        <Animated.View style={[styles.shopBar, shimmer]}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
+            <View style={[styles.skelBar, { width: 16, height: 16, borderRadius: 5, backgroundColor: color.buttonFill }]} />
+            <View style={[styles.skelBar, { width: '54%', height: 15, backgroundColor: color.surface }]} />
+          </View>
+          <View style={[styles.skelChip, { width: 72, height: 26, borderRadius: 999, backgroundColor: color.surface }]} />
+        </Animated.View>
+        <Animated.View style={[styles.skelBar, { width: '82%', height: 18, backgroundColor: color.buttonFill }, shimmer]} />
+        <Animated.View style={[styles.metaPillsRow, shimmer]}>
+          <View style={[styles.skelChip, { width: 84, height: 22, backgroundColor: color.surface }]} />
+          <View style={[styles.skelBar, { width: 68, height: 12, backgroundColor: color.surface }]} />
+          <View style={[styles.skelChip, { width: 78, height: 22, backgroundColor: color.surface }]} />
+        </Animated.View>
+        <Animated.View style={[styles.priceFooterRow, shimmer]}>
+          <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8 }}>
+            <View style={[styles.skelBar, { width: 58, height: 26, borderRadius: 8, backgroundColor: color.buttonFill }]} />
+            <View style={[styles.skelBar, { width: 34, height: 13, backgroundColor: color.surface }]} />
+          </View>
+          <View style={[styles.skelChip, { width: 74, height: 26, borderRadius: 9, backgroundColor: color.surface }]} />
+        </Animated.View>
+      </View>
+    </View>
+  )
+}
+
+export function ExploreFeedSkeleton({ count = 3 }) {
+  return (
+    <View style={{ gap: 12 }}>
+      {Array.from({ length: count }, (_, idx) => (
+        <DealCardSkeleton key={idx} />
+      ))}
+    </View>
+  )
+}
+
+export function RelatedDealSkeletonRow({ count = 3 }) {
+  const color = useTheme()
+  const styles = getStyles(color)
+  const shimmer = useShimmerOpacity()
+  return (
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 12, paddingTop: 12 }}>
+      {Array.from({ length: count }, (_, idx) => (
+        <View key={idx} style={styles.skelRelatedTile}>
+          <Animated.View style={[styles.skelRelatedArt, shimmer]} />
+          <Animated.View style={[{ padding: 12, gap: 8 }, shimmer]}>
+            <View style={[styles.skelBar, { width: '78%', height: 15, backgroundColor: color.buttonFill }]} />
+            <View style={[styles.skelBar, { width: '58%', height: 12, backgroundColor: color.surface }]} />
+            <View style={[styles.skelBar, { width: '44%', height: 20, backgroundColor: color.buttonFill }]} />
+          </Animated.View>
+        </View>
+      ))}
+    </ScrollView>
+  )
+}
+
+export function ShopSectionSkeleton({ count = 3 }) {
+  const color = useTheme()
+  const styles = getStyles(color)
+  const shimmer = useShimmerOpacity()
+  return (
+    <View style={{ gap: 12 }}>
+      {Array.from({ length: count }, (_, idx) => (
+        <View key={idx} style={styles.skelSectionCard}>
+          <Animated.View style={[{ flexDirection: 'row', alignItems: 'center', gap: 10 }, shimmer]}>
+            <View style={[styles.skelBar, { width: 42, height: 42, borderRadius: 12, backgroundColor: color.buttonFill }]} />
+            <View style={{ flex: 1, gap: 6 }}>
+              <View style={[styles.skelBar, { width: '62%', height: 16, backgroundColor: color.buttonFill }]} />
+              <View style={[styles.skelBar, { width: '45%', height: 12, backgroundColor: color.surface }]} />
+            </View>
+            <View style={[styles.skelChip, { width: 72, height: 32, borderRadius: 10, backgroundColor: color.surface }]} />
+          </Animated.View>
+        </View>
+      ))}
+    </View>
+  )
+}
+
+export function StockListSkeleton({ count = 3, compact = false }) {
+  const color = useTheme()
+  const styles = getStyles(color)
+  const shimmer = useShimmerOpacity()
+  return (
+    <View style={{ gap: 12 }}>
+      {Array.from({ length: count }, (_, idx) => (
+        <View key={idx} style={styles.skelSectionCard}>
+          <Animated.View style={[{ flexDirection: 'row', gap: 12, alignItems: 'center' }, shimmer]}>
+            {!compact && <View style={[styles.skelBar, { width: 62, height: 62, borderRadius: 14, backgroundColor: color.surface }]} />}
+            <View style={{ flex: 1, gap: 7 }}>
+              <View style={[styles.skelBar, { width: '68%', height: 16, backgroundColor: color.buttonFill }]} />
+              <View style={[styles.skelBar, { width: '48%', height: 13, backgroundColor: color.surface }]} />
+              <View style={{ flexDirection: 'row', gap: 6 }}>
+                <View style={[styles.skelChip, { width: 58, height: 22, backgroundColor: color.surface }]} />
+                <View style={[styles.skelChip, { width: 76, height: 22, backgroundColor: color.surface }]} />
+              </View>
+            </View>
+          </Animated.View>
+          {!compact && (
+            <Animated.View style={[{ flexDirection: 'row', gap: 8, marginTop: 2 }, shimmer]}>
+              <View style={[styles.skelChip, { flex: 1, height: 36, borderRadius: 11, backgroundColor: color.surface }]} />
+              <View style={[styles.skelChip, { flex: 1, height: 36, borderRadius: 11, backgroundColor: color.buttonFill }]} />
+              <View style={[styles.skelChip, { width: 74, height: 36, borderRadius: 11, backgroundColor: color.surface }]} />
+            </Animated.View>
+          )}
+        </View>
+      ))}
+    </View>
+  )
+}
+
+export function StatsGridSkeleton() {
+  const color = useTheme()
+  const styles = getStyles(color)
+  const shimmer = useShimmerOpacity()
+  return (
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
+      {[0, 1, 2, 3].map(idx => (
+        <Animated.View key={idx} style={[styles.skelStatTile, shimmer]}>
+          <View style={[styles.skelBar, { width: '64%', height: 11, backgroundColor: color.surface }]} />
+          <View style={[styles.skelBar, { width: '46%', height: 30, borderRadius: 8, backgroundColor: color.buttonFill }]} />
+          <View style={[styles.skelBar, { width: '54%', height: 11, backgroundColor: color.surface }]} />
+        </Animated.View>
+      ))}
+    </View>
+  )
+}
+
 export function ProductCard({ deal, onOpen, index, onOpenShop = undefined, onReport = undefined }) {
   const color = useTheme()
   const styles = getStyles(color)
@@ -444,18 +725,6 @@ export function ProductCard({ deal, onOpen, index, onOpenShop = undefined, onRep
   const saved = useShop(state => state.saved.includes(deal.id))
   const toggle = useShop(state => state.toggleSaved)
   const reduced = useReducedMotion()
-  const heartScale = useSharedValue(1)
-  const prevSaved = useRef(saved)
-  useEffect(() => {
-    if (!reduced && saved && !prevSaved.current) {
-      heartScale.value = withSequence(
-        withSpring(1.32, { damping: 10, stiffness: 420 }),
-        withSpring(1, { damping: 14, stiffness: 260 }),
-      )
-    }
-    prevSaved.current = saved
-  }, [saved, reduced, heartScale])
-  const heartMotion = useAnimatedStyle(() => ({ transform: [{ scale: heartScale.value }] }))
 
   const discountPct = savingsPercent(deal)
   const hasCoords = Number.isFinite(deal.latitude) && Number.isFinite(deal.longitude) && (deal.latitude !== 0 || deal.longitude !== 0)
@@ -487,10 +756,11 @@ export function ProductCard({ deal, onOpen, index, onOpenShop = undefined, onRep
               <Share2 size={15} color="#F2F1E8" />
             </AnimatedPress>
             <AnimatedPress accessibilityRole="button" accessibilityLabel={saved ? `Unsave ${deal.name}` : `Save ${deal.name}`}
-              pressScale={0.84} onPress={() => toggle(deal)} style={styles.circleBtn}>
-              <Animated.View style={heartMotion}>
-                <Heart size={16} color={saved ? coralFill : '#F2F1E8'} fill={saved ? coralFill : 'none'} />
-              </Animated.View>
+              pressScale={0.84} onPress={() => {
+                hapticLight()
+                toggle(deal)
+              }} style={styles.circleBtn}>
+              <LiquidHeart size={17} filled={saved} strokeColor="#F2F1E8" />
             </AnimatedPress>
           </View>
         </View>
@@ -787,4 +1057,23 @@ const getStyles = themedStyles(color => StyleSheet.create({
   contactPrivateBox: { padding: 12, borderRadius: 14, backgroundColor: color.surface },
   contactActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   contactActionBtn: { flex: 1, minWidth: 96, minHeight: 40, paddingHorizontal: 10, borderRadius: 11, backgroundColor: color.buttonFill, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
+  skelCard: {
+    width: '100%', borderRadius: 18, backgroundColor: color.panel, overflow: 'hidden',
+    ...(color.mode === 'light' ? { shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.06, shadowRadius: 8, elevation: 2 } : {}),
+  },
+  skelPhoto: { height: 118, backgroundColor: color.surface, padding: 8, justifyContent: 'space-between' },
+  skelTopRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' },
+  skelBottomRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end' },
+  skelCircle: { width: 34, height: 34, borderRadius: 17 },
+  skelChip: { borderRadius: 8 },
+  skelBar: { borderRadius: 6 },
+  skelRelatedTile: { width: 224, borderRadius: 18, overflow: 'hidden', backgroundColor: color.panel },
+  skelRelatedArt: { height: 148, backgroundColor: color.surface },
+  skelSectionCard: {
+    borderRadius: 18, backgroundColor: color.panel, padding: 14, gap: 10,
+    ...(color.mode === 'light' ? { shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.05, shadowRadius: 6, elevation: 1 } : {}),
+  },
+  skelStatTile: {
+    flex: 1, minWidth: '45%', borderRadius: 18, backgroundColor: color.panel, padding: 14, gap: 8,
+  },
 }))

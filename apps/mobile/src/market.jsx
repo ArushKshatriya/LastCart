@@ -4,7 +4,7 @@ import * as Crypto from 'expo-crypto'
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router'
 import { Bell, Clock, Compass, Flag, Heart, List, Map, MapPin, Package, ScanLine, Search, Share2, ShoppingBag, SlidersHorizontal, Store, X, Zap } from './icons'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ActivityIndicator, Alert, FlatList, KeyboardAvoidingView, Linking, Modal, RefreshControl, ScrollView, Share, StyleSheet, TextInput, View } from 'react-native'
+import { Alert, FlatList, KeyboardAvoidingView, Linking, Modal, RefreshControl, ScrollView, Share, StyleSheet, TextInput, View } from 'react-native'
 import { useReducedMotion } from 'react-native-reanimated'
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { AccountPanel, ProfileCard, ProfileRow, ProfileSectionLabel } from './account'
@@ -13,12 +13,13 @@ import { capabilities, connected, customerStats, deleteCravingAlert, followedSho
 import { termsUrl } from './config'
 import { OrderSheet, PickupHistory, PickupUpdates, RecentOrdersPreview, ReportListing } from './pickup'
 import { dateLabel, deals, money } from './demo'
+import { hapticLight, hapticMedium, hapticSelect, hapticSuccess, hapticWarning } from './haptics'
 import { Hero } from './hero'
 import { intlLocale, languages, tCategory, tDietary, tLocality, tRatingTag, useT } from './i18n'
 import { useShop } from './state'
 import { PlaceSearch, useLocateMe } from './place-search'
 import { accentFill, coralFill, onAccent, purpleFill, useTheme, themedStyles, fonts } from './theme'
-import { AnimatedPress, BrandLockup, Button, Collapsible, ContactShop, DietaryChips, DirectionsButton, ExpiryCountdown, FollowShopPill, Label, OfflineBanner, ProductCard, ProductImage, Sheet, ShopScoreBadge, ShopStatusLine, useKeyboardHeight } from './ui'
+import { AnimatedPress, BrandLockup, Button, Collapsible, ContactShop, DealCardSkeleton, DietaryChips, DirectionsButton, ExpiryCountdown, ExploreFeedSkeleton, FollowShopPill, Label, LiquidHeart, OfflineBanner, ProductCard, ProductImage, RelatedDealSkeletonRow, Sheet, ShopScoreBadge, ShopSectionSkeleton, ShopStatusLine, useKeyboardHeight } from './ui'
 
 const defaultFilters = { maxDistance: Infinity, minDiscount: 0, sort: 'nearby', listingKind: undefined, dietary: [] }
 const sortOptions = [
@@ -135,7 +136,7 @@ function StorefrontSheet({ shopId, close, onOpenDeal }) {
       headerRight={<FollowShopPill shopId={shop?.id ?? shopId} />}
       close={close}
     >
-      {summary.isPending && <ActivityIndicator color={color.acid} />}
+      {summary.isPending && <ExploreFeedSkeleton count={2} />}
       {summary.isError && <Button onPress={() => summary.refetch()}>{t('retryNow')}</Button>}
       {shop && <>
         <Label bold size={13} tone={color.muted}>
@@ -212,10 +213,14 @@ function MarketSheet({ sheet, close, open }) {
   const reserve = useMutation({
     mutationFn: () => reserveOrder(deal.shopId, [{ batchId: deal.id, quantity: qty }], Crypto.randomUUID()),
     onSuccess: order => {
+      hapticSuccess()
       for (const key of ['deals', 'saved-deals', 'deal', 'related-deals', 'nearby-shops', 'shop-summary', 'followed-shops', 'reservations', 'customer-stats', 'merchant-stock', 'merchant-pickups', 'merchant-analytics']) {
         void client.invalidateQueries({ queryKey: [key] })
       }
       open({ reservedOrder: order })
+    },
+    onError: () => {
+      hapticWarning()
     },
   })
   if (!sheet) return null
@@ -287,12 +292,18 @@ function MarketSheet({ sheet, close, open }) {
       <View style={styles.stickyFooterRow}>
         <View style={styles.stickyQtyStepper}>
           <AnimatedPress pressScale={0.9} disabled={qty <= 1 || reserve.isPending} accessibilityRole="button"
-            onPress={() => setQty(q => Math.max(1, q - 1))} style={[styles.qtyStepBtn, qty <= 1 && { opacity: 0.35 }]}>
+            onPress={() => {
+              hapticSelect()
+              setQty(q => Math.max(1, q - 1))
+            }} style={[styles.qtyStepBtn, qty <= 1 && { opacity: 0.35 }]}>
             <Label bold size={17}>−</Label>
           </AnimatedPress>
           <Label bold size={15} style={{ minWidth: 20, textAlign: 'center' }}>{qty}</Label>
           <AnimatedPress pressScale={0.9} disabled={qty >= maxQty || reserve.isPending} accessibilityRole="button"
-            onPress={() => setQty(q => Math.min(maxQty, q + 1))} style={[styles.qtyStepBtn, qty >= maxQty && { opacity: 0.35 }]}>
+            onPress={() => {
+              hapticSelect()
+              setQty(q => Math.min(maxQty, q + 1))
+            }} style={[styles.qtyStepBtn, qty >= maxQty && { opacity: 0.35 }]}>
             <Label bold size={17}>+</Label>
           </AnimatedPress>
         </View>
@@ -303,7 +314,10 @@ function MarketSheet({ sheet, close, open }) {
           )}
         </View>
         <AnimatedPress pressScale={0.96} accessibilityRole="button" disabled={reserve.isPending}
-          onPress={() => reserve.mutate()} style={[styles.stickyCtaBtn, reserve.isPending && { opacity: 0.65 }]}>
+          onPress={() => {
+            hapticMedium()
+            reserve.mutate()
+          }} style={[styles.stickyCtaBtn, reserve.isPending && { opacity: 0.65 }]}>
           <ScanLine size={17} color={onAccent} />
           <Label bold size={13} tone={onAccent}>
             {reserve.isPending ? t('reserving') : t('getQrCodeShort')}
@@ -326,8 +340,11 @@ function MarketSheet({ sheet, close, open }) {
               <Share2 size={20} color={color.text} />
             </AnimatedPress>
             <AnimatedPress pressScale={0.86} accessibilityRole="button" accessibilityLabel={isSaved ? t('removeSaved') : t('saveDeal')}
-              onPress={() => toggle(deal)} style={styles.topIconBtn}>
-              <Heart size={20} color={isSaved ? color.coral : color.text} fill={isSaved ? color.coral : 'none'} />
+              onPress={() => {
+                hapticLight()
+                toggle(deal)
+              }} style={styles.topIconBtn}>
+              <LiquidHeart size={20} filled={isSaved} strokeColor={color.text} />
             </AnimatedPress>
           </View>
         </View>
@@ -561,7 +578,7 @@ function MarketSheet({ sheet, close, open }) {
               )}
             </View>
             {related.isPending ? (
-              <ActivityIndicator size="small" color={color.acid} />
+              <RelatedDealSkeletonRow count={3} />
             ) : related.data?.moreFromStore?.length ? (
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.relatedStrip}>
                 {related.data.moreFromStore.map(item => (
@@ -580,10 +597,7 @@ function MarketSheet({ sheet, close, open }) {
               <Label size={12} tone={color.muted} style={{ marginTop: 2 }}>{t('similarItemsSub')}</Label>
             </View>
             {related.isPending ? (
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingTop: 10 }}>
-                <ActivityIndicator size="small" color={color.acid} />
-                <Label size={12} tone={color.muted}>{t('loadingRelatedItems')}</Label>
-              </View>
+              <RelatedDealSkeletonRow count={3} />
             ) : related.data?.similarItems?.length ? (
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.relatedStrip}>
                 {related.data.similarItems.map(item => (
@@ -770,9 +784,9 @@ export function Explore() {
         onEndReached={() => {
           if (feed.hasNextPage && !feed.isFetching) void feed.fetchNextPage()
         }}
-        ListFooterComponent={feed.isFetchingNextPage ? <ActivityIndicator color={color.acid} /> :
+        ListFooterComponent={feed.isFetchingNextPage ? <View style={styles.cardRowWrap}><DealCardSkeleton /></View> :
           feed.isFetchNextPageError ? <Button onPress={() => feed.fetchNextPage()}>{t('retryMoreDeals')}</Button> : null}
-        ListEmptyComponent={feed.isPending ? <ActivityIndicator color={color.acid} /> :
+        ListEmptyComponent={feed.isPending ? <ExploreFeedSkeleton count={3} /> :
           feed.isError ? <Button onPress={() => feed.refetch()}>{t('retryDeals')}</Button> :
           hasDealFilters
             ? <View style={{ gap: 10 }}>
@@ -891,7 +905,7 @@ function FollowedShopSection({ shop, onOpen, onOpenShop, onReport, onUnfollow, u
         </View>
       </View>
 
-      {feed.isPending && <ActivityIndicator color={color.acid} />}
+      {feed.isPending && <ExploreFeedSkeleton count={2} />}
       {feed.isError && <Button onPress={() => feed.refetch()}>{t('retryShopDeals')}</Button>}
       {feed.isSuccess && items.length === 0 && (
         <View style={styles.followedEmptyItemsBox}>
@@ -1101,7 +1115,7 @@ export function Following() {
           <Label tone={color.muted}>{t('connectFollowing')}</Label>
         </View>
       ) : follows.isPending ? (
-        <ActivityIndicator color={color.acid} />
+        <ShopSectionSkeleton count={3} />
       ) : follows.isError ? (
         <Button onPress={() => follows.refetch()}>{t('retryNow')}</Button>
       ) : followedList.length === 0 ? (
@@ -1203,7 +1217,7 @@ export function Saved() {
           <Button onPress={() => router.navigate('/following')}>{t('viewAllFollowedBtn', { count: followedList.length })}</Button>
         </View>
       )}
-      {connected && saved.some(id => !id.startsWith('demo-')) && query.isPending ? <ActivityIndicator color={color.acid} /> :
+      {connected && saved.some(id => !id.startsWith('demo-')) && query.isPending ? <ExploreFeedSkeleton count={2} /> :
         connected && query.isError ? <Button onPress={() => query.refetch()}>{t('retryNow')}</Button> :
         items.length === 0 ? <View style={{ gap: 10 }}>
           <Empty title={saved.length ? t('nothingSavedActiveTitle') : t('nothingSavedTitle')}
@@ -1236,12 +1250,15 @@ function RadarShop({ shop, onOpen, onReport = undefined, showFollow = true }) {
     <View style={styles.chips}>
       <View style={{ flex: 1 }}><DirectionsButton latitude={shop.latitude} longitude={shop.longitude} address={shop.address} label={t('directions')} /></View>
       {showFollow && follow.ready && <View style={{ flex: 1 }}>
-        <Button selected={follow.isFollowing} disabled={follow.toggle.isPending} onPress={() => follow.toggle.mutate()}>
+        <Button selected={follow.isFollowing} disabled={follow.toggle.isPending} onPress={() => {
+          hapticLight()
+          follow.toggle.mutate()
+        }}>
           {follow.isFollowing ? t('followingShort') : t('followShort')}
         </Button>
       </View>}
     </View>
-    {feed.isPending && <ActivityIndicator color={color.acid} />}
+    {feed.isPending && <ExploreFeedSkeleton count={2} />}
     {feed.isError && <Button onPress={() => feed.refetch()}>{t('retryShopDeals')}</Button>}
     {feed.isSuccess && !items.length && <Label tone={color.muted}>{t('noShopDeals')}</Label>}
     <View style={styles.savedGrid}>{items.map((item, index) =>
@@ -1357,7 +1374,7 @@ export function Radar() {
           </View>
         )}
         {!connected && <ProfileCard><Label tone={color.muted} style={styles.radarMessage}>{t('connectRadar')}</Label></ProfileCard>}
-        {connected && nearby.isPending && <ProfileCard><ActivityIndicator style={styles.radarMessage} color={color.acid} accessibilityLabel="Loading nearby shops" /></ProfileCard>}
+        {connected && nearby.isPending && <ShopSectionSkeleton count={3} />}
         {nearby.isError && <ProfileCard><ProfileRow Icon={Search} onPress={() => nearby.refetch()}>{t('radarLoadError')}</ProfileRow></ProfileCard>}
         {nearby.isSuccess && !shops.length && <ProfileCard>
           <View style={styles.radarEmpty}>

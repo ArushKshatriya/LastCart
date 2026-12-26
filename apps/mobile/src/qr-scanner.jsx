@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Linking, Platform, StyleSheet, View } from 'react-native'
 import { useT } from './i18n'
+import { hapticLight } from './haptics'
 import { Button, Label } from './ui'
 import { purpleFill, themedStyles, useTheme } from './theme'
 
@@ -82,6 +83,7 @@ export function QrScanner({ onScan, onClose }) {
             const raw = String(data ?? '').trim()
             if (!validPickupCode.test(raw)) return
             locked.current = true
+            hapticLight()
             onScan(raw.length === 6 ? raw.toUpperCase() : raw.toLowerCase())
           }}
         />
