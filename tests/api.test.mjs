@@ -2457,10 +2457,12 @@ test('web billing portal binds checkout to verified profile+shop, verifies HMAC+
     headers: { Authorization: `Bearer ${bob.token}`, 'X-LastCart-Shop': bob.shopId },
   }, env)).json()
   assert.equal(aliceBilling1.pro, true)
+  assert.equal(aliceBilling1.activePlan, 'monthly')
   assert.equal(aliceBilling1.checkoutAvailable, true)
   const daysLeft1 = (aliceBilling1.activeUntil - Date.now()) / 86_400_000
   assert.ok(daysLeft1 > 29.9 && daysLeft1 < 30.1, `expected ~30 days, got ${daysLeft1}`)
   assert.equal(bobBilling1.pro, false)
+  assert.equal(bobBilling1.activePlan, null)
 
   // Replaying verification returns alreadyPaid=true without adding extra days
   const replay = await (await app.request('https://lastcart.example.test/billing/verify', {
@@ -2499,6 +2501,7 @@ test('web billing portal binds checkout to verified profile+shop, verifies HMAC+
   const aliceBilling2 = await (await app.request('https://lastcart.example.test/v1/merchant/billing', {
     headers: { Authorization: `Bearer ${alice.token}`, 'X-LastCart-Shop': alice.shopId },
   }, env)).json()
+  assert.equal(aliceBilling2.activePlan, 'yearly')
   const daysLeft2 = (aliceBilling2.activeUntil - Date.now()) / 86_400_000
   assert.ok(daysLeft2 > 394.9 && daysLeft2 < 395.1, `expected stacked ~395 days, got ${daysLeft2}`)
 })

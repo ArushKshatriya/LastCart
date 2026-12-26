@@ -55,6 +55,9 @@ export async function billingOverview(db, shopId, now = Date.now(), env = undefi
           (SELECT user_id FROM merchant_applications WHERE shop_id=?1 ORDER BY created_at,id LIMIT 1),
           ?1)) AS freeUsed,
         (SELECT max(expires_at) FROM merchant_entitlements WHERE shop_id=?1 AND expires_at>?2) AS activeUntil,
+        (SELECT plan FROM merchant_entitlements
+          WHERE shop_id=?1 AND expires_at>?2 AND plan IN ('monthly','yearly')
+          ORDER BY CASE WHEN plan='yearly' THEN 0 ELSE 1 END, expires_at DESC, created_at DESC LIMIT 1) AS activePlan,
         (SELECT count(*) FROM merchant_entitlements WHERE shop_id=?1 AND plan='item'
           AND reference NOT IN (SELECT entitlement_ref FROM merchant_listing_usage WHERE entitlement_ref IS NOT NULL)) AS credits
     `).bind(shopId, now).first(),
@@ -71,6 +74,7 @@ export async function billingOverview(db, shopId, now = Date.now(), env = undefi
     activeUntil: info.activeUntil,
     credits: info.credits,
     pro: info.activeUntil != null,
+    activePlan: info.activePlan ?? null,
     checkoutAvailable: razorpayConfigured(env),
     autopayAvailable: Boolean(razorpayConfigured(env) && (razorpayAutopayPlanId(env, 'monthly') || razorpayAutopayPlanId(env, 'yearly'))),
     autopay: autopay ?? null,

@@ -456,6 +456,22 @@ export function ShopPinPickerSheet({ initialLat, initialLng, close, onConfirm })
 
 const faqIds = ['faq1', 'faq2', 'faq3', 'faq4', 'faq5', 'faq6']
 
+/** @param {{ pro?: boolean, activePlan?: string | null, activeUntil?: number | null } | null | undefined} data */
+export function resolveActiveProPlan(data) {
+  if (!data?.pro) return null
+  if (data.activePlan === 'yearly' || data.activePlan === 'monthly') return data.activePlan
+  if (data.activeUntil && data.activeUntil - Date.now() > 45 * 86_400_000) return 'yearly'
+  return 'monthly'
+}
+
+/** @param {{ pro?: boolean, activePlan?: string | null, activeUntil?: number | null } | null | undefined} data */
+export function proPlanSummaryKey(data) {
+  const plan = resolveActiveProPlan(data)
+  if (plan === 'yearly') return 'proYearlySummary'
+  if (plan === 'monthly') return 'proMonthlySummary'
+  return 'proPlanSummary'
+}
+
 /** @param {{ billing: any, money: (p: number) => string, lang: string, onStartCheckout?: (plan: string) => void, checkoutPlan?: string | null }} props */
 export function BillingSection({ billing, money, lang, onStartCheckout = undefined, checkoutPlan = null }) {
   const color = useTheme()
@@ -464,6 +480,9 @@ export function BillingSection({ billing, money, lang, onStartCheckout = undefin
   const reduced = useReducedMotion()
   const [openFaq, setOpenFaq] = useState('faq1')
   const data = billing.data
+  const activeProPlan = resolveActiveProPlan(data)
+  const isMonthlyActive = activeProPlan === 'monthly'
+  const isYearlyActive = activeProPlan === 'yearly'
 
   let activeUntilText = ''
   if (data?.activeUntil) {
@@ -491,16 +510,16 @@ export function BillingSection({ billing, money, lang, onStartCheckout = undefin
         title: t('billingPackMonthlyTitle'),
         price: t('billingPackMonthlyPrice', { price: money(data.plans.monthly.pricePaise) }),
         desc: t('billingPackMonthlyDesc'),
-        badge: data.pro ? t('billingPackActiveBadge') : null,
-        active: Boolean(data.pro),
+        badge: isMonthlyActive ? t('billingPackActiveBadge') : null,
+        active: isMonthlyActive,
       },
       {
         id: 'yearly',
         title: t('billingPackYearlyTitle'),
         price: t('billingPackYearlyPrice', { price: money(data.plans.yearly.pricePaise) }),
         desc: t('billingPackYearlyDesc'),
-        badge: t('billingPackBestValue'),
-        active: false,
+        badge: isYearlyActive ? t('billingPackActiveBadge') : t('billingPackBestValue'),
+        active: isYearlyActive,
       },
       {
         id: 'item',
@@ -522,7 +541,7 @@ export function BillingSection({ billing, money, lang, onStartCheckout = undefin
         {billing.isError && <Button onPress={() => billing.refetch()}>{t('retryBilling')}</Button>}
         {data && <>
           <Label bold size={16} tone={data.pro ? color.acid : color.text}>
-            {data.pro ? t('proPlanSummary') : t('billingFreeRemaining', { freeRemaining: data.freeRemaining, credits: data.credits })}
+            {data.pro ? t(proPlanSummaryKey(data)) : t('billingFreeRemaining', { freeRemaining: data.freeRemaining, credits: data.credits })}
           </Label>
           {activeUntilText ? <Label size={12} tone={color.muted}>{t('billingActiveUntil', { date: activeUntilText })}</Label> : null}
           {data.autopay?.status ? (
@@ -557,7 +576,7 @@ export function BillingSection({ billing, money, lang, onStartCheckout = undefin
           {pack.id !== 'free' && (
             canCheckout ? (
               <View style={{ paddingTop: 4 }}>
-                <Button primary={pack.id === 'monthly'} accent={usePurple ? 'purple' : 'lime'}
+                <Button primary={pack.id === 'monthly' && !isYearlyActive} accent={usePurple ? 'purple' : 'lime'}
                   disabled={Boolean(checkoutPlan)}
                   onPress={() => onStartCheckout(pack.id)}>
                   {buttonLabel}

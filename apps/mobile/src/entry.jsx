@@ -20,7 +20,7 @@ import { detectCurrentLocation } from './location'
 import { hapticLight, hapticMedium, hapticSuccess, hapticWarning } from './haptics'
 import { QrScanner } from './qr-scanner'
 import { playCollectedChime, playErrorBuzz, playScanBeep } from './sounds'
-import { BillingSection, ExpiryCalendarSheet, formatClockTime, formatIstDateDisplay, formatIstInput, parseIstInput, ShopPinPickerSheet, ShopTimePickerSheet } from './shop-pickers'
+import { BillingSection, ExpiryCalendarSheet, formatClockTime, formatIstDateDisplay, formatIstInput, parseIstInput, proPlanSummaryKey, ShopPinPickerSheet, ShopTimePickerSheet } from './shop-pickers'
 import { useEntryRole, useShop } from './state'
 import { StoryPosterModal } from './story-poster'
 import { showToast } from './toast'
@@ -2044,7 +2044,7 @@ export function Shopkeeper() {
               {billing.data && (
                 <View style={styles.shopSectionCard}>
                   <View style={styles.shopSectionHeader}>
-                    <Label bold style={{ flex: 1 }}>{billing.data.pro ? t('proPlanSummary') : t('freePaidSummary', { freeRemaining: billing.data.freeRemaining, credits: billing.data.credits })}</Label>
+                    <Label bold style={{ flex: 1 }}>{billing.data.pro ? t(proPlanSummaryKey(billing.data)) : t('freePaidSummary', { freeRemaining: billing.data.freeRemaining, credits: billing.data.credits })}</Label>
                     <AnimatedPress pressScale={0.92} accessibilityRole="button" onPress={() => selectNavTab('billing')}>
                       <Label size={12} bold tone={color.acid}>{t('shopNavBilling').toUpperCase()}</Label>
                     </AnimatedPress>
@@ -3157,7 +3157,7 @@ export function Shopkeeper() {
                   {billing.isPending && <Label tone={color.muted}>{t('loadingShops')}</Label>}
                   {billing.isError && <Button onPress={() => billing.refetch()}>{t('retryBilling')}</Button>}
                   {billing.data && <>
-                    <Label bold>{billing.data.pro ? t('proPlanSummary') : t('freePaidSummary', { freeRemaining: billing.data.freeRemaining, credits: billing.data.credits })}</Label>
+                    <Label bold>{billing.data.pro ? t(proPlanSummaryKey(billing.data)) : t('freePaidSummary', { freeRemaining: billing.data.freeRemaining, credits: billing.data.credits })}</Label>
                     <Label tone={color.muted}>{t('billingRatesSummary', {
                       monthly: money(billing.data.plans.monthly.pricePaise),
                       yearly: money(billing.data.plans.yearly.pricePaise),
