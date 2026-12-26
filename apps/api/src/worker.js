@@ -21,7 +21,7 @@ import { z } from 'zod'
 import { getShopSummary, listDeals, listNearbyShops, localities } from './catalog.js'
 import { recommendRelatedDeals } from './recommendations.js'
 import { digest, equalSecrets, sessionToken, shortCodeHash } from './crypto.js'
-import { createBatch, listingSchema, merchantPickups, shopAnalytics, suspendBatch, updateBatch } from './merchant.js'
+import { bulkCloseOutBatches, createBatch, listingSchema, merchantPickups, shopAnalytics, suspendBatch, updateBatch } from './merchant.js'
 import { operatorPage } from './operator-page.js'
 import { locateShopAddress, lookupIndiaPin, resolveShopLocation } from './shop-address.js'
 import { expireOrders, getOrder, placeOrder } from './orders.js'
@@ -1196,6 +1196,13 @@ app.post('/v1/merchant/batches', async c => {
     if (String(error).includes('listing_plan_required')) return fail(c, 402, 'listing_plan_required')
     throw error
   }
+})
+
+app.post('/v1/merchant/batches/bulk-close-out', async c => {
+  const input = await json(c, z.object({ action: z.enum(['sold_out_all', 'clear_expired', 'extend_expiring']) }))
+  if (!input.success) return fail(c, 400, 'invalid_stock_change')
+  const result = await bulkCloseOutBatches(db(c), c.get('shop'), input.data.action, Date.now())
+  return result ? c.json(result) : fail(c, 400, 'invalid_stock_change')
 })
 
 app.post('/v1/merchant/batches/:id/suspend', async c => {

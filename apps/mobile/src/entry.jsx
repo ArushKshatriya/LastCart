@@ -703,6 +703,23 @@ function confirmAction(title, message, confirmLabel, cancelLabel, onConfirm) {
   ])
 }
 
+function hasDraftContent(draft) {
+  if (!draft) return false
+  const f = draft.listingForm || {}
+  const bd = draft.bagDraft || {}
+  if (String(f.name || '').trim() || String(f.brand || '').trim() || String(f.price || '').trim()
+    || String(f.original || '').trim() || String(f.dateAt || '').trim()
+    || String(f.description || '').trim() || String(f.notes || '').trim()) return true
+  if (String(f.stock || '1').trim() !== '1') return true
+  if (Array.isArray(draft.bagItems) && draft.bagItems.length > 0) return true
+  if (String(bd.name || '').trim() || String(bd.mrp || '').trim() || String(bd.qty || '1').trim() !== '1') return true
+  if (String(draft.photoUri || '').trim()) return true
+  if (draft.listingKind === 'surprise_bag') return true
+  if (Array.isArray(draft.dietary) && draft.dietary.length > 0) return true
+  if (Boolean(draft.happyHourEnabled)) return true
+  return false
+}
+
 const shopAppearanceKeys = { dark: 'appearanceDark', light: 'appearanceLight', system: 'appearanceSystem' }
 
 /** @type {Array<[string, string, (props: { color?: any, size?: number, strokeWidth?: number }) => any]>} */
@@ -755,6 +772,12 @@ export function Shopkeeper() {
   const editedShopFieldsRef = useRef(/** @type {Set<string>} */ (new Set()))
   const savedShopAddresses = useShop(state => state.savedShopAddresses)
   const saveShopAddress = useShop(state => state.saveShopAddress)
+  const listingDrafts = useShop(state => state.listingDrafts)
+  const saveListingDraft = useShop(state => state.saveListingDraft)
+  const clearListingDraft = useShop(state => state.clearListingDraft)
+  const [draftBanner, setDraftBanner] = useState(false)
+  const restoredDraftShopRef = useRef('')
+  const latestDraftRef = useRef(/** @type {{ shopId: string, snapshot: any } | null} */ (null))
   const [pickupCode, setPickupCode] = useState('')
   const [scanningQr, setScanningQr] = useState(false)
   const [verifyPreview, setVerifyPreview] = useState(/** @type {any} */ (null))
@@ -838,10 +861,82 @@ export function Shopkeeper() {
       if (nextState === 'active' && focusSyncRef.current.shopId) {
         void focusSyncRef.current.billing()
         void focusSyncRef.current.stock()
+      } else if ((nextState === 'background' || nextState === 'inactive') && latestDraftRef.current?.shopId) {
+        const { shopId: targetId, snapshot } = latestDraftRef.current
+        if (hasDraftContent(snapshot)) saveListingDraft(targetId, snapshot)
       }
     })
     return () => sub.remove()
-  }, [])
+  }, [saveListingDraft])
+
+  function resetListingDraftFields() {
+    setListingForm({ stock: '1' })
+    setListingSubmitError(null)
+    setBagItems([])
+    setBagDraft({ name: '', qty: '1', mrp: '' })
+    setBagError('')
+    setListingTerms(false)
+    setShowContact(true)
+    setListingKind('item')
+    setCategory('Bakery')
+    setDateType('Use by')
+    setDietary([])
+    setHappyHourEnabled(false)
+    setHappyHourPctText('15')
+    setHappyHourHoursText('1')
+    setPhotoUri('')
+    setDraftBanner(false)
+    if (shopId) clearListingDraft(shopId)
+  }
+
+  useEffect(() => {
+    if (!ready || !shopId || restoredDraftShopRef.current === shopId) return
+    restoredDraftShopRef.current = shopId
+    const saved = listingDrafts?.[shopId]
+    if (!hasDraftContent(saved)) return
+    if (saved.listingForm && typeof saved.listingForm === 'object') setListingForm({ stock: '1', ...saved.listingForm })
+    if (Array.isArray(saved.bagItems)) setBagItems(saved.bagItems)
+    if (saved.bagDraft && typeof saved.bagDraft === 'object') setBagDraft({ name: '', qty: '1', mrp: '', ...saved.bagDraft })
+    if (categories.includes(saved.category)) setCategory(saved.category)
+    if (saved.dateType === 'Best before' || saved.dateType === 'Use by') setDateType(saved.dateType)
+    if (saved.listingKind === 'surprise_bag' || saved.listingKind === 'item') setListingKind(saved.listingKind)
+    if (Array.isArray(saved.dietary)) setDietary(saved.dietary)
+    if (typeof saved.showContact === 'boolean') setShowContact(saved.showContact)
+    if (typeof saved.happyHourEnabled === 'boolean') setHappyHourEnabled(saved.happyHourEnabled)
+    if (typeof saved.happyHourPctText === 'string') setHappyHourPctText(saved.happyHourPctText)
+    if (typeof saved.happyHourHoursText === 'string') setHappyHourHoursText(saved.happyHourHoursText)
+    if (typeof saved.photoUri === 'string') setPhotoUri(saved.photoUri)
+    setDraftBanner(true)
+  }, [ready, shopId, listingDrafts])
+
+  useEffect(() => {
+    if (!ready || !shopId || restoredDraftShopRef.current !== shopId) return undefined
+    const snapshot = {
+      listingForm,
+      bagItems,
+      bagDraft,
+      category,
+      dateType,
+      listingKind,
+      dietary,
+      showContact,
+      happyHourEnabled,
+      happyHourPctText,
+      happyHourHoursText,
+      photoUri,
+      savedAt: Date.now(),
+    }
+    latestDraftRef.current = { shopId, snapshot }
+    const timer = setTimeout(() => {
+      if (hasDraftContent(snapshot)) saveListingDraft(shopId, snapshot)
+      else clearListingDraft(shopId)
+    }, 260)
+    return () => clearTimeout(timer)
+  }, [
+    ready, shopId, listingForm, bagItems, bagDraft, category, dateType, listingKind,
+    dietary, showContact, happyHourEnabled, happyHourPctText, happyHourHoursText, photoUri,
+    saveListingDraft, clearListingDraft,
+  ])
   useEffect(() => {
     const bParam = Array.isArray(billingParam) ? billingParam[0] : billingParam
     const tParam = Array.isArray(tabParam) ? tabParam[0] : tabParam
@@ -927,6 +1022,8 @@ export function Shopkeeper() {
         setHappyHourEnabled(false)
         setHappyHourPctText('15')
         setHappyHourHoursText('1')
+        setDraftBanner(false)
+        if (shopId) clearListingDraft(shopId)
         if (data?.id) setLastCreatedDeal(data)
         hapticSuccess()
         setNotice({ key: 'noticeListingSubmitted' })
@@ -988,6 +1085,20 @@ export function Shopkeeper() {
           })
         }
         setNotice({ key: nextRadar ? 'noticeRadarShown' : 'noticeRadarHidden' })
+      } else if (path === '/batches/bulk-close-out') {
+        hapticSuccess()
+        const count = Number(data?.updatedCount ?? 0)
+        if (count <= 0) {
+          setNotice({ key: 'noticeBulkNoneAffected' })
+        } else if (data?.action === 'sold_out_all') {
+          setNotice({ key: 'noticeBulkSoldOutDone', vars: { count } })
+        } else if (data?.action === 'clear_expired') {
+          setNotice({ key: 'noticeBulkClearExpiredDone', vars: { count } })
+        } else if (data?.action === 'extend_expiring') {
+          setNotice({ key: 'noticeBulkExtendedDone', vars: { count } })
+        } else {
+          setNotice({ key: 'noticeListingUpdated' })
+        }
       } else if (path.endsWith('/withdraw')) {
         setNotice({ key: 'noticeListingWithdrawn' })
       } else if (path.endsWith('/suspend')) {
@@ -1844,6 +1955,28 @@ export function Shopkeeper() {
                 onParseAudio={uri => parseVoiceListing(shopId, { audioUri: uri }).then(res => { applyVoiceParsed(res); return res })}
                 onParseText={text => parseVoiceListing(shopId, { transcript: text }).then(res => { applyVoiceParsed(res); return res })}
               />
+              {(draftBanner || hasDraftContent({ listingForm, bagItems, bagDraft, listingKind, dietary, happyHourEnabled, photoUri })) && (
+                <View style={[styles.shopSectionCard, { backgroundColor: color.purpleSurface }]}>
+                  <View style={styles.shopSectionHeader}>
+                    <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                      <Label bold size={12} tone={color.purple}>
+                        {draftBanner ? t('draftRestoredTitle') : t('draftSavedPill')}
+                      </Label>
+                    </View>
+                    <AnimatedPress
+                      pressScale={0.93}
+                      accessibilityRole="button"
+                      onPress={() => {
+                        hapticLight()
+                        resetListingDraftFields()
+                      }}
+                      style={{ paddingHorizontal: 10, paddingVertical: 6, borderRadius: 10, backgroundColor: color.panel }}
+                    >
+                      <Label bold size={11} tone={color.coral}>{t('draftDiscardBtn')}</Label>
+                    </AnimatedPress>
+                  </View>
+                </View>
+              )}
 
               <View style={styles.shopSectionCard} onLayout={event => { listingOffset.current = event.nativeEvent.layout.y }}>
                 <Label size={12} bold tone={color.acid}>{t('listSec1Title')}</Label>
@@ -2289,6 +2422,9 @@ export function Shopkeeper() {
             const isLiveItem = item => !item.suspended && item.moderationStatus === 'approved' && item.stock > 0 && item.pickupUntil > nowMs
             const liveCount = allItems.filter(isLiveItem).length
             const offCount = allItems.length - liveCount
+            const expiringSoonCount = allItems.filter(item => isLiveItem(item) && item.pickupUntil <= nowMs + 12 * 3_600_000).length
+            const expiredOrEmptyOpenCount = allItems.filter(item => !item.suspended && (item.pickupUntil <= nowMs || item.stock <= 0)).length
+            const remainingOpenCount = allItems.filter(item => !item.suspended && item.moderationStatus !== 'rejected').length
             const visibleItems = stockFilter === 'live'
               ? allItems.filter(isLiveItem)
               : stockFilter === 'off'
@@ -2311,6 +2447,63 @@ export function Shopkeeper() {
                     <Button selected={stockFilter === 'off'} accent="coral" onPress={() => setStockFilter('off')}>
                       {t('stockFilterOff', { count: offCount })}
                     </Button>
+                  </View>
+                )}
+                {allItems.length > 0 && (remainingOpenCount > 0 || expiringSoonCount > 0) && (
+                  <View style={styles.shopSectionCard}>
+                    <Label bold size={11} tone={color.coral}>{t('closingTimeTitle')}</Label>
+                    <Label size={12} tone={color.muted}>
+                      {t('closingTimeSub', { live: liveCount, expiring: expiringSoonCount, expired: expiredOrEmptyOpenCount })}
+                    </Label>
+                    <View style={styles.recovery}>
+                      {remainingOpenCount > 0 && (
+                        <Button
+                          accent="coral"
+                          selected
+                          disabled={busy}
+                          onPress={() => confirmAction(
+                            t('confirmBulkSoldOutTitle'),
+                            t('confirmBulkSoldOutMsg', { count: remainingOpenCount }),
+                            t('confirmBulkProceed'),
+                            t('cancelTitleCase'),
+                            () => change.mutate({ path: '/batches/bulk-close-out', body: { action: 'sold_out_all' } }),
+                          )}
+                        >
+                          {t('bulkSoldOutBtn', { count: remainingOpenCount })}
+                        </Button>
+                      )}
+                      {expiredOrEmptyOpenCount > 0 && (
+                        <Button
+                          accent="purple"
+                          disabled={busy}
+                          onPress={() => confirmAction(
+                            t('confirmBulkClearExpiredTitle'),
+                            t('confirmBulkClearExpiredMsg', { count: expiredOrEmptyOpenCount }),
+                            t('confirmBulkProceed'),
+                            t('cancelTitleCase'),
+                            () => change.mutate({ path: '/batches/bulk-close-out', body: { action: 'clear_expired' } }),
+                          )}
+                        >
+                          {t('bulkClearExpiredBtn', { count: expiredOrEmptyOpenCount })}
+                        </Button>
+                      )}
+                      {expiringSoonCount > 0 && (
+                        <Button
+                          accent="lime"
+                          selected
+                          disabled={busy}
+                          onPress={() => confirmAction(
+                            t('confirmBulkExtendTitle'),
+                            t('confirmBulkExtendMsg', { count: expiringSoonCount }),
+                            t('confirmBulkProceed'),
+                            t('cancelTitleCase'),
+                            () => change.mutate({ path: '/batches/bulk-close-out', body: { action: 'extend_expiring' } }),
+                          )}
+                        >
+                          {t('bulkExtendExpiringBtn', { count: expiringSoonCount })}
+                        </Button>
+                      )}
+                    </View>
                   </View>
                 )}
                 {stock.isPending && <StockListSkeleton count={3} />}

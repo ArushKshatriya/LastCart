@@ -2981,3 +2981,90 @@ test('merchant pickup preview inspects order items, photo, quantity, and remaini
   assert.equal(afterCollect.status, 409)
   assert.equal(afterCollect.body.error, 'pickup_unavailable')
 })
+
+test('bulk close-out extends expiring stock, clears expired items, and marks remaining stock sold out', async t => {
+  const { DB, request, guest, reserve, stock } = await fixture(t)
+  const now = Date.now()
+  const expiring = await request('/v1/merchant/batches', {
+    method: 'POST',
+    token: merchantKey,
+    payload: {
+      name: 'Night Buns',
+      brand: '',
+      category: 'Bakery',
+      dietary: ['pure_veg'],
+      pricePaise: 4000,
+      originalPaise: 8000,
+      stock: 5,
+      dateType: 'Use by',
+      pickupUntil: now + 2 * 3_600_000,
+      dateAt: now + 4 * 3_600_000,
+      termsVersion: '2026-12-09',
+    },
+  })
+  assert.equal(expiring.status, 201)
+  const expiringId = expiring.body.id
+
+  const second = await request('/v1/merchant/batches', {
+    method: 'POST',
+    token: merchantKey,
+    payload: {
+      name: 'Tomorrow Cheese',
+      brand: '',
+      category: 'Dairy',
+      dietary: ['pure_veg'],
+      pricePaise: 9000,
+      originalPaise: 12000,
+      stock: 3,
+      dateType: 'Use by',
+      pickupUntil: now + 48 * 3_600_000,
+      dateAt: now + 48 * 3_600_000,
+      termsVersion: '2026-12-09',
+    },
+  })
+  assert.equal(second.status, 201)
+  const secondId = second.body.id
+
+  // Reserve 1 of secondId so we confirm active holds cancel cleanly during sold_out_all
+  const buyer = await guest()
+  const hold = await reserve(buyer, 'bulk-close-hold', [{ batchId: secondId, quantity: 1 }])
+  assert.equal(hold.status, 201)
+
+  // 1. Extend expiring +24h only bumps batches within 12h horizon
+  const extRes = await request('/v1/merchant/batches/bulk-close-out', {
+    method: 'POST',
+    token: merchantKey,
+    payload: { action: 'extend_expiring' },
+  })
+  assert.equal(extRes.status, 200)
+  assert.equal(extRes.body.updatedCount, 1)
+  const extRow = await DB.prepare('SELECT pickup_until AS pickupUntil, date_at AS dateAt FROM batches WHERE id=?').bind(expiringId).first()
+  assert.ok(extRow.pickupUntil > now + 24 * 3_600_000)
+  assert.ok(extRow.dateAt >= extRow.pickupUntil)
+
+  // 2. Force an item expired and verify clear_expired suspends & zeros it without closing Tomorrow Cheese
+  await DB.prepare('UPDATE batches SET pickup_until=? WHERE id=?').bind(now - 60_000, expiringId).run()
+  const clearRes = await request('/v1/merchant/batches/bulk-close-out', {
+    method: 'POST',
+    token: merchantKey,
+    payload: { action: 'clear_expired' },
+  })
+  assert.equal(clearRes.status, 200)
+  assert.ok(clearRes.body.updatedCount >= 1)
+  const clearedRow = await DB.prepare('SELECT suspended, stock FROM batches WHERE id=?').bind(expiringId).first()
+  assert.equal(clearedRow.suspended, 1)
+  assert.equal(clearedRow.stock, 0)
+  assert.equal(await stock(secondId), 2)
+
+  // 3. Mark all remaining sold out suspends remaining open stock & cancels active holds
+  const closeRes = await request('/v1/merchant/batches/bulk-close-out', {
+    method: 'POST',
+    token: merchantKey,
+    payload: { action: 'sold_out_all' },
+  })
+  assert.equal(closeRes.status, 200)
+  assert.ok(closeRes.body.updatedCount >= 1)
+  assert.equal(await stock(secondId), 0)
+  const closedHold = await DB.prepare('SELECT status FROM orders WHERE id=?').bind(hold.body.id).first()
+  assert.equal(closedHold.status, 'cancelled')
+})

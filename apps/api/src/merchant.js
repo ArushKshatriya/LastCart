@@ -118,6 +118,66 @@ export async function suspendBatch(db, batchId, shopId, now, soldOut = false) {
 const istOffsetMs = 19_800_000
 const dayMs = 86_400_000
 
+export async function bulkCloseOutBatches(db, shopId, action, now = Date.now()) {
+  if (action === 'clear_expired') {
+    const [updated] = await db.batch([
+      db.prepare(`
+        UPDATE batches
+        SET suspended=1
+        WHERE shop_id=? AND suspended=0 AND (pickup_until<=? OR stock=0)
+        RETURNING id
+      `).bind(shopId, now),
+      db.prepare(`
+        UPDATE orders
+        SET status=CASE WHEN expires_at<=? THEN 'expired' ELSE 'cancelled' END
+        WHERE shop_id=? AND status='reserved' AND id IN (
+          SELECT i.order_id FROM order_items i JOIN batches b ON b.id=i.batch_id
+          WHERE b.shop_id=? AND (b.pickup_until<=? OR b.stock=0)
+        )
+      `).bind(now, shopId, shopId, now),
+      db.prepare(`
+        UPDATE batches
+        SET stock=0
+        WHERE shop_id=? AND suspended=1 AND (pickup_until<=? OR stock=0)
+      `).bind(shopId, now),
+    ])
+    return { action, updatedCount: updated.results.length }
+  }
+  if (action === 'sold_out_all') {
+    const [updated] = await db.batch([
+      db.prepare(`
+        UPDATE batches
+        SET suspended=1
+        WHERE shop_id=? AND suspended=0 AND moderation_status<>'rejected'
+        RETURNING id
+      `).bind(shopId),
+      db.prepare(`
+        UPDATE orders
+        SET status=CASE WHEN expires_at<=? THEN 'expired' ELSE 'cancelled' END
+        WHERE shop_id=? AND status='reserved'
+      `).bind(now, shopId),
+      db.prepare(`
+        UPDATE batches
+        SET stock=0
+        WHERE shop_id=? AND suspended=1 AND moderation_status<>'rejected'
+      `).bind(shopId),
+    ])
+    return { action, updatedCount: updated.results.length }
+  }
+  if (action === 'extend_expiring') {
+    const horizon = now + 12 * 3_600_000
+    const updated = await db.prepare(`
+      UPDATE batches
+      SET pickup_until=pickup_until + ?, date_at=date_at + ?
+      WHERE shop_id=? AND suspended=0 AND stock>0 AND moderation_status='approved'
+        AND pickup_until>? AND pickup_until<=?
+      RETURNING id
+    `).bind(dayMs, dayMs, shopId, now, horizon).all()
+    return { action, updatedCount: updated.results.length }
+  }
+  return null
+}
+
 function formatHourSlot(hour24) {
   const format = h => {
     const norm = ((h % 24) + 24) % 24
