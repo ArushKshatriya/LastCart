@@ -44,7 +44,7 @@ jobs:
           RESEND_API_KEY=ci-verifies-startup-only
           AUTH_EMAIL_FROM=ci@example.test
           VARS
-          npm run start -w @lastcart/api -- --ip 127.0.0.1 --port 8787 > /tmp/lastcart-worker.log 2>&1 &
+          npm run start -w @lastcart/api -- --local --ip 127.0.0.1 --port 8787 > /tmp/lastcart-worker.log 2>&1 &
           worker=$!
           trap 'kill "$worker" 2>/dev/null || true' EXIT
           node tests/worker-smoke.mjs || { cat /tmp/lastcart-worker.log; exit 1; }
