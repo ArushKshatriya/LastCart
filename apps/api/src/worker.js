@@ -73,14 +73,16 @@ const db = c => c.env.DB
 
 const smallBody = bodyLimit({ maxSize: 8192, onError: c => fail(c, 413, 'request_too_large') })
 const webhookBody = bodyLimit({ maxSize: 65536, onError: c => fail(c, 413, 'request_too_large') })
+const imageBody = bodyLimit({ maxSize: 2_000_000, onError: c => fail(c, 413, 'request_too_large') })
 const mediaBody = bodyLimit({ maxSize: 4_194_304, onError: c => fail(c, 413, 'request_too_large') })
-app.use('*', async (c, next) => (
-  c.req.path === '/v1/webhooks/razorpay'
-    ? webhookBody(c, next)
-    : c.req.path === '/v1/merchant/voice-parse'
-      ? mediaBody(c, next)
-      : smallBody(c, next)
-))
+app.use('*', async (c, next) => {
+  if (c.req.path === '/v1/webhooks/razorpay') return webhookBody(c, next)
+  if (c.req.path === '/v1/merchant/voice-parse') return mediaBody(c, next)
+  if (c.req.method === 'PUT' && c.req.path.endsWith('/image') && (c.req.header('Authorization') || c.req.header('Cookie'))) {
+    return next()
+  }
+  return smallBody(c, next)
+})
 app.use('*', async (c, next) => {
   c.header('Cache-Control', 'no-store')
   c.header('X-Content-Type-Options', 'nosniff')
@@ -1275,7 +1277,7 @@ app.post('/v1/merchant/voice-parse', async c => {
   return c.json(result)
 })
 
-app.put('/v1/merchant/batches/:id/image', async c => {
+app.put('/v1/merchant/batches/:id/image', imageBody, async c => {
   const batchId = id.safeParse(c.req.param('id'))
   if (!batchId.success) return fail(c, 404, 'batch_not_found')
   const now = Date.now()

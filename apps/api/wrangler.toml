@@ -19,6 +19,11 @@ database_name = "lastcart-staging"
 database_id = "b05c817e-7324-48c0-9d4c-1e10cd988707"
 migrations_dir = "migrations"
 
+# Optional R2 bucket for offloading product photos from D1 once R2 is enabled in Cloudflare Dashboard:
+# [[r2_buckets]]
+# binding = "IMAGES"
+# bucket_name = "lastcart-images"
+
 [triggers]
 crons = ["*/5 * * * *"]
 

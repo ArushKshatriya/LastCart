@@ -277,9 +277,24 @@ export async function uploadBatchImage(shopId, batchId, uri) {
   if (!origin) throw new Error('api_not_configured')
   const account = await loadAccount()
   if (!account) throw Object.assign(new Error('sign_in_required'), { status: 401 })
-  const fileResponse = await fetch(uri)
-  const blob = await fileResponse.blob()
-  if (blob.size > 2_000_000) throw new Error('image_too_large')
+  let uploadBody = null
+  let contentType = uri.toLowerCase().endsWith('.png') ? 'image/png' : 'image/jpeg'
+  if (fsMod?.File) {
+    try {
+      const bytes = await new fsMod.File(uri).bytes()
+      if (bytes.byteLength > 2_000_000) throw new Error('image_too_large')
+      uploadBody = bytes.buffer
+    } catch (err) {
+      if (err instanceof Error && err.message === 'image_too_large') throw err
+    }
+  }
+  if (!uploadBody) {
+    const fileResponse = await fetch(uri)
+    const blob = await fileResponse.blob()
+    if (blob.size > 2_000_000) throw new Error('image_too_large')
+    contentType = blob.type || contentType
+    uploadBody = blob
+  }
   const auth = accountHeaders(account)
   const response = await fetch(`${origin}/v1/merchant/batches/${encodeURIComponent(batchId)}/image`, {
     method: 'PUT',
@@ -288,9 +303,9 @@ export async function uploadBatchImage(shopId, batchId, uri) {
       ...(auth.token && { Authorization: `Bearer ${auth.token}` }),
       ...(auth.cookie && { Cookie: auth.cookie, 'X-LastCart-Session': '1' }),
       'X-LastCart-Shop': shopId,
-      'Content-Type': blob.type || 'application/octet-stream',
+      'Content-Type': contentType,
     },
-    body: blob,
+    body: uploadBody,
   })
   const data = await response.json().catch(() => null)
   if (!response.ok) {

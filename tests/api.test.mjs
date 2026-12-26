@@ -2811,3 +2811,40 @@ test('merchant voice-parse handles English, Hindi, and Marathi transcripts and a
   assert.equal(audioRes.body.price, '60')
   assert.equal(audioRes.body.engine, 'cloudflare-workers-ai-whisper')
 })
+
+test('authenticated merchant image upload accepts > 8 KB PNGs up to 2 MB while enforcing > 2 MB limit', async t => {
+  const { DB } = await fixture(t)
+  const pngHeader = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])
+  const largePng = new Uint8Array(100_000)
+  largePng.set(pngHeader, 0)
+
+  const env = { DB, MERCHANT_KEY: merchantKey, MERCHANT_SHOP_ID: shopId }
+  const unauthBig = await app.request('https://lastcart.example.test/v1/merchant/batches/local-1/image', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'image/png' },
+    body: largePng,
+  }, env)
+  assert.equal(unauthBig.status, 413)
+
+  const uploaded = await app.request('https://lastcart.example.test/v1/merchant/batches/local-1/image', {
+    method: 'PUT',
+    headers: { Authorization: `Bearer ${merchantKey}`, 'Content-Type': 'image/png' },
+    body: largePng,
+  }, env)
+  assert.equal(uploaded.status, 200)
+  const uploadedJson = await uploaded.json()
+  assert.match(uploadedJson.imageKey, /^batch\/local-1\/.*\.png$/)
+
+  const fetched = await app.request(`https://lastcart.example.test/v1/images/${uploadedJson.imageKey.slice(6)}`, {}, env)
+  assert.equal(fetched.status, 200)
+  assert.equal((await fetched.arrayBuffer()).byteLength, 100_000)
+
+  const tooBig = new Uint8Array(2_100_000)
+  tooBig.set(pngHeader, 0)
+  const rejected = await app.request('https://lastcart.example.test/v1/merchant/batches/local-1/image', {
+    method: 'PUT',
+    headers: { Authorization: `Bearer ${merchantKey}`, 'Content-Type': 'image/png' },
+    body: tooBig,
+  }, env)
+  assert.equal(rejected.status, 413)
+})
