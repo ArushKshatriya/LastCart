@@ -2637,6 +2637,17 @@ test('Spotify-style web billing hub authenticates via portal token, compares pla
   assert.match(hubAfter, /PRO ANNUAL ACTIVE/)
   assert.match(hubAfter, /Pro Yearly Plan/)
   assert.match(hubAfter, /rzp_pay_hub_yearly_1/)
+
+  // Legal compliance endpoints (/privacy + /terms) return 200 with account deletion disclosure & CSP
+  const privRes = await app.request('https://lastcart.example.test/privacy', {}, env)
+  assert.equal(privRes.status, 200)
+  assert.match(privRes.headers.get('content-security-policy') || '', /default-src 'none'/)
+  const privHtml = await privRes.text()
+  assert.match(privHtml, /id="delete-account"/)
+  assert.match(privHtml, /com\.lastcart\.mobile/)
+  const termsRes = await app.request('https://lastcart.example.test/terms', {}, env)
+  assert.equal(termsRes.status, 200)
+  assert.match(await termsRes.text(), /href="\/privacy"/)
 })
 
 test('razorpay UPI Autopay subscriptions verify mandate, charge renewals cleanly, and default to hold before KYC', async t => {

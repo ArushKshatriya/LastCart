@@ -2,7 +2,7 @@ import { categories, dietaryOptions, savingsPercent, shopOpenState } from '@last
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import * as Crypto from 'expo-crypto'
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router'
-import { Bell, ChevronLeft, Clock, Compass, Flag, Heart, List, Map, MapPin, Package, ScanLine, Search, Share2, ShoppingBag, SlidersHorizontal, Store, X, Zap } from './icons'
+import { Bell, ChevronLeft, Clock, Compass, Flag, Heart, List, Map, MapPin, Package, ScanLine, Search, Share2, ShieldCheck, ShoppingBag, SlidersHorizontal, Store, X, Zap } from './icons'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Alert, FlatList, KeyboardAvoidingView, Linking, Modal, RefreshControl, ScrollView, Share, StyleSheet, TextInput, View } from 'react-native'
 import { useReducedMotion } from 'react-native-reanimated'
@@ -10,7 +10,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { AccountPanel, ProfileCard, ProfileRow, ProfileSectionLabel } from './account'
 import { RadarMap } from './radar-map'
 import { capabilities, connected, customerStats, deleteCravingAlert, pickupPreferences, reservation, reservations, reserveOrder, saveCravingAlert, unfollowShop, useCravingAlerts, useDeal, useDeals, useFollowedShops, useNearbyShops, useRelatedDeals, useSavedDeals, useShopSummary } from './api'
-import { termsUrl } from './config'
+import { privacyUrl, termsUrl } from './config'
 import { OrderSheet, PickupHistory, PickupUpdates, RecentOrdersPreview, ReportListing } from './pickup'
 import { dateLabel, deals, money } from './demo'
 import { hapticLight, hapticMedium, hapticSelect, hapticSuccess, hapticWarning } from './haptics'
@@ -1514,6 +1514,9 @@ export function Profile() {
             <ProfileRow Icon={List} divided onPress={() => {
               void Linking.openURL(termsUrl).catch(() => Alert.alert(t('couldNotOpenTermsTitle'), t('couldNotOpenTermsBody', { url: termsUrl })))
             }}>{t('marketTermsTitle')}</ProfileRow>
+            <ProfileRow Icon={ShieldCheck} divided subtitle={t('privacyPolicySub')} onPress={() => {
+              void Linking.openURL(privacyUrl).catch(() => Alert.alert(t('couldNotOpenPrivacyTitle'), t('couldNotOpenTermsBody', { url: privacyUrl })))
+            }}>{t('privacyPolicyTitle')}</ProfileRow>
           </ProfileCard>
         </AccountPanel>
       </ScrollView>

@@ -3,7 +3,7 @@ import { sendModerationAlerts } from './report-alerts.js'
 import { billingOverview, createBillingPortalHubSession, createCheckoutSession, getBillingPortalHubSession, getCheckoutPortalSession, grantPlan, handleRazorpayWebhook, listingPlans, selectPlanFromPortalHub, verifyRazorpayPayment } from './billing.js'
 import { renderBillingAccountHubPage, renderBillingPortalPage, renderPublicBillingLandingPage } from './billing-portal.js'
 import { inspectListingSafety } from './listing-safety.js'
-import { termsPage, termsVersion } from './terms.js'
+import { privacyPage, termsPage, termsVersion } from './terms.js'
 import { accountRequestHeaders, authSettings } from './auth-settings.js'
 import {
   firebaseDeleteAccount, firebaseResendVerification, firebaseResetPassword,
@@ -217,8 +217,14 @@ app.get('/v1/capabilities', c => {
 })
 
 app.get('/terms', c => {
-  c.header('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'")
+  c.header('Referrer-Policy', 'no-referrer')
+  c.header('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'")
   return c.html(termsPage)
+})
+app.get('/privacy', c => {
+  c.header('Referrer-Policy', 'no-referrer')
+  c.header('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'")
+  return c.html(privacyPage)
 })
 app.get('/deal/:id', async c => {
   const batchId = id.safeParse(c.req.param('id'))

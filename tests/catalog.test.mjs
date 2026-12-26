@@ -115,6 +115,8 @@ test('mobile config enforces HTTPS-only in release builds and never ships in dem
   assert.equal(resolveApiConfig({ rawUrl: 'demo', devMode: true }).apiOrigin, null)
   assert.equal(resolveApiConfig({ rawUrl: 'http://192.168.0.10:8787', devMode: true }).apiOrigin, 'http://192.168.0.10:8787')
   assert.equal(resolveApiConfig({ rawUrl: undefined, devMode: true }).apiOrigin, DEFAULT_API_ORIGIN)
+  assert.equal(resolveApiConfig({ rawUrl: undefined, devMode: false }).privacyUrl, `${DEFAULT_API_ORIGIN}/privacy`)
+  assert.equal(resolveApiConfig({ rawUrl: undefined, devMode: false }).termsUrl, `${DEFAULT_API_ORIGIN}/terms`)
 })
 
 test('parseVoiceListingTranscript parses English, Hindi, and Marathi voice descriptions', () => {

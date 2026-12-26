@@ -12,7 +12,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import Svg, { Path } from 'react-native-svg'
 import { capabilities, completeProfile, connected, createBillingPortal, currentAccount, deleteAccount, lookupPin, merchantApplications, parseVoiceListing, registerShop, resendVerification, resetAccountQueries, sendReset, shopRequest, signIn, signInWithGoogle, signOut, signUp, uploadBatchImage } from './api'
 import { DeleteAccountSheet, EditOwnerProfileSheet, ProfileCard, ProfileRow, ProfileSectionLabel } from './account'
-import { apiOrigin, publicBaseOrigin, termsUrl } from './config'
+import { apiOrigin, privacyUrl, publicBaseOrigin, termsUrl } from './config'
 import { supportsNativeGoogle } from './google-auth'
 import { ArrowUpRight, BarChart, Clock, CreditCard, Edit, Key, LogOut, MapPin, Package, PlusSquare, ScanLine, ShoppingBag, Trash, User, Zap } from './icons'
 import { languages, tAuthError, tCategory, tDateType, tDietary, tLocality, tMerchantError, tModeration, useT } from './i18n'
@@ -368,6 +368,7 @@ export function Welcome() {
         <EntryField label={t('fieldFullName')} value={name} onChangeText={setName} autoComplete="name" maxLength={80} />
         <EntryField label={t('fieldPhoneWithHint')} value={phone} onChangeText={setPhone} keyboardType="phone-pad" autoComplete="tel" maxLength={20} />
         <Button onPress={() => Linking.openURL(termsUrl).catch(() => Alert.alert(t('couldNotOpenTermsTitle'), t('couldNotOpenTermsBody', { url: termsUrl })))}>{t('readLastCartTermsUpper')}</Button>
+        <Button onPress={() => Linking.openURL(privacyUrl).catch(() => Alert.alert(t('couldNotOpenPrivacyTitle'), t('couldNotOpenTermsBody', { url: privacyUrl })))}>{t('privacyPolicyReadBtn')}</Button>
         <Button selected={profileTerms} onPress={() => setProfileTerms(value => !value)}>
           {profileTerms ? t('termsAcceptedCheck') : t('termsAcceptCheck')}
         </Button>
@@ -1499,6 +1500,9 @@ export function Shopkeeper() {
   }
   const openTerms = () => {
     Linking.openURL(termsUrl).catch(() => Alert.alert(t('couldNotOpenTermsTitle'), t('couldNotOpenTermsBody', { url: termsUrl })))
+  }
+  const openPrivacy = () => {
+    Linking.openURL(privacyUrl).catch(() => Alert.alert(t('couldNotOpenPrivacyTitle'), t('couldNotOpenTermsBody', { url: privacyUrl })))
   }
   async function pickPhoto(onPicked) {
     const grant = await ImagePicker.requestMediaLibraryPermissionsAsync()
@@ -3159,11 +3163,13 @@ export function Shopkeeper() {
                   {billing.isError && <Button onPress={() => billing.refetch()}>{t('retryBilling')}</Button>}
                   {billing.data && <>
                     <Label bold>{billing.data.pro ? t(proPlanSummaryKey(billing.data)) : t('freePaidSummary', { freeRemaining: billing.data.freeRemaining, credits: billing.data.credits })}</Label>
-                    <Label tone={color.muted}>{t('billingRatesSummary', {
-                      monthly: money(billing.data.plans.monthly.pricePaise),
-                      yearly: money(billing.data.plans.yearly.pricePaise),
-                      item: money(billing.data.plans.item.pricePaise),
-                    })}</Label>
+                    {Platform.OS !== 'ios' && (
+                      <Label tone={color.muted}>{t('billingRatesSummary', {
+                        monthly: money(billing.data.plans.monthly.pricePaise),
+                        yearly: money(billing.data.plans.yearly.pricePaise),
+                        item: money(billing.data.plans.item.pricePaise),
+                      })}</Label>
+                    )}
                     <Button primary onPress={() => selectNavTab('billing')}>{t('openBillingTabBtn')}</Button>
                   </>}
                 </View>
@@ -3183,6 +3189,7 @@ export function Shopkeeper() {
                     ))}
                   </View>
                   <Button onPress={openTerms}>{t('readShopkeeperTerms')}</Button>
+                  <Button onPress={openPrivacy}>{t('privacyPolicyReadBtn')}</Button>
                 </View>
 
                 <ProfileSectionLabel>{t('accountSecurityTitle')}</ProfileSectionLabel>

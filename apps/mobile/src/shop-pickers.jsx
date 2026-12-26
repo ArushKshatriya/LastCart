@@ -1,6 +1,6 @@
 import { inIndiaBounds } from '@lastcart/shared'
 import { useEffect, useRef, useState } from 'react'
-import { ScrollView, StyleSheet, View } from 'react-native'
+import { Platform, ScrollView, StyleSheet, View } from 'react-native'
 import Animated, { FadeInUp, useReducedMotion } from 'react-native-reanimated'
 import { ArrowUpRight, ChevronRight } from './icons'
 import { intlLocale, useT } from './i18n'
@@ -531,6 +531,7 @@ export function BillingSection({ billing, money, lang, onOpenWebPortal = undefin
       },
     ] : []),
   ]
+  const isIos = Platform.OS === 'ios'
 
   return (
     <View style={styles.container}>
@@ -552,55 +553,64 @@ export function BillingSection({ billing, money, lang, onOpenWebPortal = undefin
         </>}
       </View>
 
-      <View style={[styles.card, styles.portalCard]}>
-        <View style={[styles.badge, { backgroundColor: color.mode === 'light' ? '#FFFFFF' : '#2C254B', alignSelf: 'flex-start' }]}>
-          <Label size={10} bold tone={color.purple}>{t('billingPortalCardBadge')}</Label>
+      {isIos ? (
+        <View style={styles.card}>
+          <Label size={11} bold tone={color.purple}>{t('billingIosNoteTitle')}</Label>
+          <Label size={13} tone={color.muted}>{t('billingIosNoteBody')}</Label>
         </View>
-        <Label display size={22}>{t('billingPortalCardTitle')}</Label>
-        <Label size={13} tone={color.muted}>{t('billingPortalCardBody')}</Label>
-        {onOpenWebPortal ? (
-          <AnimatedPress
-            accessibilityRole="button"
-            accessibilityState={{ disabled: openingPortal }}
-            disabled={openingPortal}
-            pressScale={0.96}
-            onPress={() => onOpenWebPortal()}
-            style={styles.portalBtn}
-          >
-            <Label bold style={{ textAlign: 'center' }} tone={onAccent}>
-              {openingPortal ? t('openingWebPortal') : t('openWebBillingBtn')}
-            </Label>
-            <ArrowUpRight size={17} color={onAccent} />
-          </AnimatedPress>
-        ) : null}
-      </View>
-
-      <Label size={11} bold tone={color.muted}>{t('billingPacksTitle')}</Label>
-      <Label size={12} tone={color.muted}>{t('billingReadOnlyHint')}</Label>
-      {packs.map((pack, idx) => {
-        const usePurple = pack.id === 'yearly' && !pack.active
-        return (
-        <Animated.View key={pack.id}
-          entering={reduced ? undefined : FadeInUp.delay(idx * 45).duration(220)}
-          style={[styles.card, pack.active && styles.cardActive]}>
-          <View style={styles.packHead}>
-            <Label bold size={15} style={{ flex: 1 }}>{pack.title}</Label>
-            {pack.badge ? (
-              <View style={[styles.badge, usePurple && { backgroundColor: color.purpleSurface }, pack.active && styles.badgeActive]}>
-                <Label size={10} bold tone={pack.active ? '#080908' : (usePurple ? color.purple : color.acid)}>{pack.badge}</Label>
-              </View>
+      ) : (
+        <>
+          <View style={[styles.card, styles.portalCard]}>
+            <View style={[styles.badge, { backgroundColor: color.mode === 'light' ? '#FFFFFF' : '#2C254B', alignSelf: 'flex-start' }]}>
+              <Label size={10} bold tone={color.purple}>{t('billingPortalCardBadge')}</Label>
+            </View>
+            <Label display size={22}>{t('billingPortalCardTitle')}</Label>
+            <Label size={13} tone={color.muted}>{t('billingPortalCardBody')}</Label>
+            {onOpenWebPortal ? (
+              <AnimatedPress
+                accessibilityRole="button"
+                accessibilityState={{ disabled: openingPortal }}
+                disabled={openingPortal}
+                pressScale={0.96}
+                onPress={() => onOpenWebPortal()}
+                style={styles.portalBtn}
+              >
+                <Label bold style={{ textAlign: 'center' }} tone={onAccent}>
+                  {openingPortal ? t('openingWebPortal') : t('openWebBillingBtn')}
+                </Label>
+                <ArrowUpRight size={17} color={onAccent} />
+              </AnimatedPress>
             ) : null}
           </View>
-          <Label display size={26} tone={usePurple ? color.purple : color.acid}>{pack.price}</Label>
-          <Label size={12} tone={color.muted}>{pack.desc}</Label>
-        </Animated.View>
-        )
-      })}
 
-      <Label size={11} bold tone={color.muted}>{t('billingCheckoutNoteTitle')}</Label>
-      <View style={styles.card}>
-        <Label size={12} tone={color.muted}>{t('billingCheckoutNote')}</Label>
-      </View>
+          <Label size={11} bold tone={color.muted}>{t('billingPacksTitle')}</Label>
+          <Label size={12} tone={color.muted}>{t('billingReadOnlyHint')}</Label>
+          {packs.map((pack, idx) => {
+            const usePurple = pack.id === 'yearly' && !pack.active
+            return (
+            <Animated.View key={pack.id}
+              entering={reduced ? undefined : FadeInUp.delay(idx * 45).duration(220)}
+              style={[styles.card, pack.active && styles.cardActive]}>
+              <View style={styles.packHead}>
+                <Label bold size={15} style={{ flex: 1 }}>{pack.title}</Label>
+                {pack.badge ? (
+                  <View style={[styles.badge, usePurple && { backgroundColor: color.purpleSurface }, pack.active && styles.badgeActive]}>
+                    <Label size={10} bold tone={pack.active ? '#080908' : (usePurple ? color.purple : color.acid)}>{pack.badge}</Label>
+                  </View>
+                ) : null}
+              </View>
+              <Label display size={26} tone={usePurple ? color.purple : color.acid}>{pack.price}</Label>
+              <Label size={12} tone={color.muted}>{pack.desc}</Label>
+            </Animated.View>
+            )
+          })}
+
+          <Label size={11} bold tone={color.muted}>{t('billingCheckoutNoteTitle')}</Label>
+          <View style={styles.card}>
+            <Label size={12} tone={color.muted}>{t('billingCheckoutNote')}</Label>
+          </View>
+        </>
+      )}
 
       <Label size={11} bold tone={color.muted}>{t('billingFaqsTitle')}</Label>
       {faqIds.map(id => {
