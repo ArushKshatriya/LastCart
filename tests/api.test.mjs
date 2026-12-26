@@ -2638,7 +2638,12 @@ test('Spotify-style web billing hub authenticates via portal token, compares pla
   assert.match(hubAfter, /Pro Yearly Plan/)
   assert.match(hubAfter, /rzp_pay_hub_yearly_1/)
 
-  // Legal compliance endpoints (/privacy + /terms) return 200 with account deletion disclosure & CSP
+  // Legal compliance endpoints (/ + /privacy + /terms) return 200 cleanly
+  const homeRes = await app.request('https://lastcart.example.test/', {}, env)
+  assert.equal(homeRes.status, 200)
+  const homeHtml = await homeRes.text()
+  assert.match(homeHtml, /href="\/billing"/)
+  assert.match(homeHtml, /href="\/privacy"/)
   const privRes = await app.request('https://lastcart.example.test/privacy', {}, env)
   assert.equal(privRes.status, 200)
   assert.match(privRes.headers.get('content-security-policy') || '', /default-src 'none'/)

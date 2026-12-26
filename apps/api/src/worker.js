@@ -3,7 +3,7 @@ import { sendModerationAlerts } from './report-alerts.js'
 import { billingOverview, createBillingPortalHubSession, createCheckoutSession, getBillingPortalHubSession, getCheckoutPortalSession, grantPlan, handleRazorpayWebhook, listingPlans, selectPlanFromPortalHub, verifyRazorpayPayment } from './billing.js'
 import { renderBillingAccountHubPage, renderBillingPortalPage, renderBillingShopPickerPage, renderPublicBillingLandingPage } from './billing-portal.js'
 import { inspectListingSafety } from './listing-safety.js'
-import { privacyPage, termsPage, termsVersion } from './terms.js'
+import { homePage, privacyPage, termsPage, termsVersion } from './terms.js'
 import { accountRequestHeaders, authSettings } from './auth-settings.js'
 import {
   firebaseDeleteAccount, firebaseResendVerification, firebaseResetPassword,
@@ -216,6 +216,11 @@ app.get('/v1/capabilities', c => {
   })
 })
 
+app.get('/', c => {
+  c.header('Referrer-Policy', 'no-referrer')
+  c.header('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'")
+  return c.html(homePage)
+})
 app.get('/terms', c => {
   c.header('Referrer-Policy', 'no-referrer')
   c.header('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'")
@@ -961,6 +966,25 @@ app.post('/v1/customer/merchant-application', async c => {
     db(c).prepare('INSERT INTO merchant_billing_owners(shop_id,owner_id,created_at) VALUES(?,?,?)').bind(shop, account.id, now),
     db(c).prepare('INSERT INTO merchant_memberships(user_id,shop_id) VALUES(?,?)').bind(account.id, shop),
   ])
+  if (c.env.RESEND_API_KEY && c.env.AUTH_EMAIL_FROM && account.email) {
+    const portalOrigin = (c.env.BETTER_AUTH_URL || new URL(c.req.url).origin).replace(/\/$/, '')
+    const mailTask = fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${c.env.RESEND_API_KEY}`,
+        'Content-Type': 'application/json',
+        'Idempotency-Key': `shop-welcome-${shop}`,
+      },
+      body: JSON.stringify({
+        from: c.env.AUTH_EMAIL_FROM,
+        to: [account.email],
+        subject: `Your shop "${name}" is verified on LastCart`,
+        text: `Welcome to LastCart!\n\nYour shop "${name}" is now verified and ready to list surplus stock with 3 complimentary listing credits and 0% commission on store pickups.\n\nManage your shop plan and web billing anytime here:\n${portalOrigin}/billing\n\nTerms: ${portalOrigin}/terms\nPrivacy Policy: ${portalOrigin}/privacy`,
+      }),
+      signal: AbortSignal.timeout(6000),
+    }).catch(() => {})
+    try { c.executionCtx.waitUntil(mailTask) } catch {}
+  }
   return c.json({ id, shopId: shop, status: 'approved', locationMatched: Boolean(point), address: storedAddress }, 201)
 })
 app.get('/v1/customer/merchant-application', async c => {

@@ -2,6 +2,43 @@ import { TERMS_VERSION } from '@lastcart/shared'
 
 export const termsVersion = TERMS_VERSION
 
+export const homePage = `<!doctype html><html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LastCart — Hyper-Local Surplus Deals</title>
+<style>
+:root{color-scheme:dark;--bg:#080908;--panel:#141711;--surface:#1b1f16;--text:#f2f1e8;--muted:#aaae9f;--lime:#c8e337;--purple:#bcabff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.6 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;-webkit-font-smoothing:antialiased}
+main{max-width:48rem;margin:0 auto;padding:2.25rem 1.25rem 3.5rem;display:grid;gap:1.15rem}
+.hero{background:linear-gradient(145deg,#181d12 0%,#141711 60%,#1c172b 100%);border-radius:22px;padding:1.5rem;display:grid;gap:.85rem}
+.pill{display:inline-block;padding:.32rem .78rem;border-radius:999px;background:rgba(188,171,255,.16);color:var(--purple);font-size:.76rem;font-weight:800;letter-spacing:.06em;width:fit-content}
+h1{margin:0;font-size:2rem;line-height:1.12;color:var(--text)}
+p{margin:0;color:var(--muted)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:.85rem}
+.card{background:var(--panel);border-radius:18px;padding:1.2rem;display:grid;gap:.6rem;text-decoration:none;color:var(--text)}
+.card h2{margin:0;font-size:1.08rem;color:var(--lime)}
+.cta{display:inline-block;width:fit-content;padding:.82rem 1.2rem;border-radius:12px;background:var(--lime);color:#080908;font-weight:800;text-decoration:none}
+.links{display:flex;gap:.75rem;flex-wrap:wrap}
+.sec{display:inline-block;padding:.82rem 1.1rem;border-radius:12px;background:var(--surface);color:var(--text);font-weight:700;text-decoration:none}
+</style>
+<main>
+  <section class="hero">
+    <span class="pill">LASTCART WEB HUB</span>
+    <h1>Rescue daily local surplus. 0% store commission.</h1>
+    <p>LastCart connects nearby shoppers with verified neighborhood bakeries, grocers, and kitchens offering fresh discounts before closing time.</p>
+    <div class="links">
+      <a class="cta" href="/billing">Shopkeeper Web Billing</a>
+      <a class="sec" href="/privacy">Privacy Policy</a>
+      <a class="sec" href="/terms">Terms</a>
+    </div>
+  </section>
+  <section class="grid">
+    <a class="card" href="/billing"><h2>Manage Shop Plans</h2><p>Sign in with your LastCart shopkeeper email or Google account to view plans, extend Pro passes, or check billing history.</p></a>
+    <a class="card" href="/privacy#delete-account"><h2>Privacy &amp; Data Deletion</h2><p>Review what data LastCart collects, how safety checks work, and how to delete your account at any time.</p></a>
+    <a class="card" href="/terms"><h2>Marketplace Rules</h2><p>Read guidelines for shoppers and shopkeepers, lawful food requirements, and zero-commission store pickups.</p></a>
+  </section>
+</main></html>`
+
 const legalStyle = `
 :root{color-scheme:dark;--bg:#080908;--panel:#141711;--surface:#1b1f16;--text:#f2f1e8;--muted:#aaae9f;--lime:#c8e337;--purple:#bcabff}
 *{box-sizing:border-box}
