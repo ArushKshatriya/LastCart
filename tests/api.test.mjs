@@ -2517,16 +2517,24 @@ test('Spotify-style web billing hub authenticates via portal token, compares pla
   const mockOrders = {}
   /** @type {Record<string, any>} */
   const mockPayments = {}
+  /** @type {Array<{ url: string, headers: any, body: any }>} */
+  const sentEmails = []
 
   const env = {
     DB, ALLOW_TEST_RESERVATIONS: '1', PICKUP_SECRET: pickupSecret,
     FIREBASE_WEB_API_KEY: firebaseApiKey,
     BETTER_AUTH_URL: 'https://lastcart.example.test',
     RAZORPAY_KEY_ID: rzpKeyId, RAZORPAY_KEY_SECRET: rzpSecret,
+    RESEND_API_KEY: 're_test_hub_receipts',
+    AUTH_EMAIL_FROM: 'LastCart <billing@lastcart.example.test>',
   }
 
   t.mock.method(globalThis, 'fetch', async (url, init = {}) => {
     const u = String(url)
+    if (u === 'https://api.resend.com/emails') {
+      sentEmails.push({ url: u, headers: init.headers, body: JSON.parse(String(init.body || '{}')) })
+      return Response.json({ id: `email_${sentEmails.length}` }, { status: 200 })
+    }
     if (u.includes('identitytoolkit.googleapis.com')) {
       const payload = JSON.parse(String(init.body || '{}'))
       if (u.includes(':signUp')) return Response.json({ localId: `uid-${payload.email}`, email: payload.email, idToken: `id-${payload.email}` })
@@ -2632,6 +2640,16 @@ test('Spotify-style web billing hub authenticates via portal token, compares pla
     }),
   }, env)
   assert.equal(verRes.status, 200)
+
+  // Purchase confirmation email was dispatched with shop, plan, amount, payment ID, reference, and expiry
+  const receiptMail = sentEmails.find(m => m.body?.subject?.includes('LastCart Plan Active'))
+  assert.ok(receiptMail, 'expected purchase confirmation email')
+  assert.deepEqual(receiptMail.body.to, ['hub@example.test'])
+  assert.match(receiptMail.body.text, /Hub Grocers/)
+  assert.match(receiptMail.body.text, /19,999/)
+  assert.match(receiptMail.body.text, /pay_hub_yearly_1/)
+  assert.match(receiptMail.body.text, /rzp_pay_hub_yearly_1/)
+  assert.match(receiptMail.body.text, /https:\/\/lastcart\.example\.test\/billing/)
 
   const hubAfter = await (await app.request(portalSession.portalUrl, {}, env)).text()
   assert.match(hubAfter, /PRO ANNUAL ACTIVE/)

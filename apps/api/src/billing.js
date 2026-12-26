@@ -11,6 +11,115 @@ const portalTtlMs = 15 * 60_000
 const billingHubTtlMs = 30 * 60_000
 const encoder = new TextEncoder()
 
+const planLabelMap = {
+  monthly: 'Pro Monthly Plan (30 Days Unlimited)',
+  yearly: 'Pro Yearly Plan (365 Days Unlimited)',
+  item: 'Single Listing Credit (Never Expires)',
+}
+
+const escHtml = raw => String(raw ?? '')
+  .replace(/&/g, '&amp;')
+  .replace(/</g, '&lt;')
+  .replace(/>/g, '&gt;')
+  .replace(/"/g, '&quot;')
+  .replace(/'/g, '&#39;')
+
+function formatReceiptInr(paise) {
+  return '₹' + (Number(paise || 0) / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 })
+}
+
+function formatReceiptIst(ms) {
+  if (!ms) return 'Never expires (1 paid listing credit)'
+  try {
+    return new Intl.DateTimeFormat('en-IN', {
+      timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short',
+    }).format(new Date(ms)) + ' IST'
+  } catch {
+    return new Date(ms).toISOString()
+  }
+}
+
+export async function sendPlanReceiptEmail(db, env, {
+  shopId, ownerEmail = '', ownerUserId = '', plan, amountPaise = null, expiresAt = null,
+  paymentId = '', reference = '', purchasedAt = Date.now(), autopay = false, kindLabel = 'Web Payment',
+}) {
+  if (!env?.RESEND_API_KEY || !env?.AUTH_EMAIL_FROM) return false
+  const profile = (!ownerEmail || !shopId) ? await resolveBillingProfile(db, shopId).catch(() => null) : null
+  const shopRow = await db.prepare('SELECT name, locality FROM shops WHERE id=?').bind(shopId).first().catch(() => null)
+  const recipient = (ownerEmail || profile?.ownerEmail || '').trim()
+  if (!recipient) return false
+
+  const shopName = shopRow?.name || profile?.shopName || shopId
+  const shopLocality = shopRow?.locality || profile?.shopLocality || ''
+  const shopDisplay = shopLocality ? `${shopName} · ${shopLocality}` : shopName
+  const planTitle = planLabelMap[plan] || plan
+  const finalAmountPaise = amountPaise ?? listingPlans[plan]?.pricePaise ?? 0
+  const amountText = formatReceiptInr(finalAmountPaise)
+  const activatedText = formatReceiptIst(purchasedAt)
+  const validUntilText = formatReceiptIst(expiresAt)
+  const portalOrigin = (env.BETTER_AUTH_URL || 'https://lastcart.arush-kshatriya.workers.dev').replace(/\/$/, '')
+  const receiptRef = reference || (paymentId ? `rzp_${paymentId}` : `grant_${purchasedAt}`)
+  const modeText = autopay ? 'UPI Autopay Subscription' : kindLabel
+
+  const subject = `LastCart Plan Active — ${planTitle} (${shopName})`
+  const text = [
+    `Your LastCart plan is now active!`,
+    ``,
+    `Account: ${recipient}${ownerUserId ? ` (${ownerUserId})` : ''}`,
+    `Shop: ${shopDisplay}`,
+    `Shop ID: ${shopId}`,
+    `Plan: ${planTitle}`,
+    `Amount: ${amountText} (${modeText})`,
+    ...(paymentId ? [`Payment ID: ${paymentId}`] : []),
+    `Reference: ${receiptRef}`,
+    `Activated: ${activatedText}`,
+    `Valid Until: ${validUntilText}`,
+    ``,
+    `Manage billing & view history anytime: ${portalOrigin}/billing`,
+    `Terms: ${portalOrigin}/terms · Privacy Policy: ${portalOrigin}/privacy`,
+  ].join('\n')
+
+  const html = `<!doctype html><div style="background:#080908;color:#f2f1e8;font:15px/1.55 system-ui,-apple-system,sans-serif;max-width:520px;margin:20px auto;padding:22px;border-radius:18px">
+    <div style="display:inline-block;padding:4px 10px;border-radius:999px;background:#c8e337;color:#080908;font-size:11px;font-weight:800;letter-spacing:.06em">PLAN ACTIVATED</div>
+    <h1 style="margin:12px 0 6px;font-size:22px;color:#c8e337">${escHtml(planTitle)}</h1>
+    <p style="margin:0 0 16px;color:#aaae9f">Your subscription or listing credit is unlocked on LastCart.</p>
+    <div style="background:#141711;border-radius:14px;padding:14px;display:grid;gap:8px">
+      <div><span style="color:#aaae9f;font-size:12px">Account:</span> <strong>${escHtml(recipient)}</strong></div>
+      <div><span style="color:#aaae9f;font-size:12px">Shop:</span> <strong>${escHtml(shopDisplay)}</strong></div>
+      <div><span style="color:#aaae9f;font-size:12px">Shop ID:</span> <code>${escHtml(shopId)}</code></div>
+      <div><span style="color:#aaae9f;font-size:12px">Amount:</span> <strong>${escHtml(amountText)}</strong> (${escHtml(modeText)})</div>
+      ${paymentId ? `<div><span style="color:#aaae9f;font-size:12px">Payment ID:</span> <code>${escHtml(paymentId)}</code></div>` : ''}
+      <div><span style="color:#aaae9f;font-size:12px">Reference:</span> <code>${escHtml(receiptRef)}</code></div>
+      <div><span style="color:#aaae9f;font-size:12px">Activated:</span> <strong>${escHtml(activatedText)}</strong></div>
+      <div><span style="color:#aaae9f;font-size:12px">Valid Until:</span> <strong style="color:#c8e337">${escHtml(validUntilText)}</strong></div>
+    </div>
+    <p style="margin:16px 0 0"><a href="${escHtml(portalOrigin)}/billing" style="display:inline-block;padding:11px 16px;border-radius:12px;background:#c8e337;color:#080908;font-weight:800;text-decoration:none">View Billing Hub</a></p>
+    <p style="margin:14px 0 0;font-size:12px;color:#aaae9f"><a href="${escHtml(portalOrigin)}/terms" style="color:#bcabff">Terms</a> · <a href="${escHtml(portalOrigin)}/privacy" style="color:#bcabff">Privacy Policy</a></p>
+  </div>`
+
+  try {
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${env.RESEND_API_KEY}`,
+        'Content-Type': 'application/json',
+        'Idempotency-Key': `billing-receipt-${receiptRef}`,
+      },
+      body: JSON.stringify({
+        from: env.AUTH_EMAIL_FROM,
+        to: [recipient],
+        subject,
+        text,
+        html,
+      }),
+      signal: AbortSignal.timeout(6000),
+    })
+    return res.ok
+  } catch {
+    return false
+  }
+}
+
 const toHex = bytes => Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, '0')).join('')
 
 async function hmacSha256Hex(secret, payload) {
@@ -350,7 +459,7 @@ export async function selectPlanFromPortalHub(db, env, {
   return { ...checkout, sessionToken }
 }
 
-async function completeCheckoutGrant(db, session, paymentId, now = Date.now()) {
+async function completeCheckoutGrant(db, session, paymentId, now = Date.now(), env = undefined) {
   if (session.status === 'paid') {
     return {
       alreadyPaid: true,
@@ -417,6 +526,18 @@ async function completeCheckoutGrant(db, session, paymentId, now = Date.now()) {
           now,
         ),
     ])
+    await sendPlanReceiptEmail(db, env, {
+      shopId: session.shopId,
+      ownerEmail: session.ownerEmail,
+      ownerUserId: session.ownerUserId,
+      plan: session.plan,
+      amountPaise: session.amountPaise,
+      expiresAt: granted.expiresAt ?? null,
+      paymentId,
+      reference,
+      purchasedAt: now,
+      autopay: Boolean(session.gatewaySubscriptionId),
+    })
     return {
       alreadyPaid: false,
       shopId: session.shopId,
@@ -548,7 +669,7 @@ export async function verifyRazorpayPayment(db, env, {
     return { error: 'payment_not_captured', status: 402 }
   }
 
-  const grantResult = await completeCheckoutGrant(db, session, String(capturedPayment.id), now)
+  const grantResult = await completeCheckoutGrant(db, session, String(capturedPayment.id), now, env)
   if (!grantResult) return { error: 'checkout_grant_failed', status: 409 }
   return { status: 200, ...grantResult, returnUrl: session.returnUrl }
 }
@@ -583,7 +704,7 @@ export async function handleRazorpayWebhook(db, env, rawBody, signatureHeader, n
     const checkoutRow = await db.prepare(`
       SELECT id, shop_id AS shopId, owner_user_id AS ownerUserId, owner_email AS ownerEmail,
         plan, amount_paise AS amountPaise, duration_days AS durationDays, status, gateway_payment_id AS gatewayPaymentId,
-        granted_expires_at AS grantedExpiresAt
+        gateway_subscription_id AS gatewaySubscriptionId, granted_expires_at AS grantedExpiresAt
       FROM merchant_checkout_sessions WHERE gateway_subscription_id=?
     `).bind(subId).first()
     const shopId = subRow?.shopId || checkoutRow?.shopId || (typeof subEntity.notes?.shopId === 'string' ? subEntity.notes.shopId : null)
@@ -609,7 +730,7 @@ export async function handleRazorpayWebhook(db, env, rawBody, signatureHeader, n
     }
     const payId = String(payment.id)
     if (checkoutRow && checkoutRow.status === 'pending') {
-      const granted = await completeCheckoutGrant(db, checkoutRow, payId, now)
+      const granted = await completeCheckoutGrant(db, checkoutRow, payId, now, env)
       return granted ? { status: 200, ...granted } : { error: 'checkout_grant_failed', status: 409 }
     }
     // Recurring monthly/yearly Autopay renewal charge (subsequent cycles)
@@ -617,6 +738,19 @@ export async function handleRazorpayWebhook(db, env, rawBody, signatureHeader, n
     if (renewalGrant) {
       await db.prepare('INSERT INTO audit_logs(shop_id,entity_id,event,detail,created_at) VALUES(?,?,?,?,?)')
         .bind(shopId, subId, 'billing_autopay_charged', `${plan}:${ownerUserId}:${payId}:${listingPlans[plan].days}`, now).run()
+      await sendPlanReceiptEmail(db, env, {
+        shopId,
+        ownerEmail: checkoutRow?.ownerEmail || '',
+        ownerUserId,
+        plan,
+        amountPaise: expectedAmount,
+        expiresAt: renewalGrant.expiresAt ?? null,
+        paymentId: payId,
+        reference: `rzp_${payId}`,
+        purchasedAt: now,
+        autopay: true,
+        kindLabel: 'UPI Autopay Renewal',
+      })
     }
     return {
       status: 200,
@@ -647,6 +781,6 @@ export async function handleRazorpayWebhook(db, env, rawBody, signatureHeader, n
   if (payment.currency !== 'INR' || payment.amount !== session.amountPaise || payment.status !== 'captured') {
     return { error: 'payment_amount_mismatch', status: 422 }
   }
-  const result = await completeCheckoutGrant(db, session, String(payment.id), now)
+  const result = await completeCheckoutGrant(db, session, String(payment.id), now, env)
   return result ? { status: 200, ...result } : { error: 'checkout_grant_failed', status: 409 }
 }

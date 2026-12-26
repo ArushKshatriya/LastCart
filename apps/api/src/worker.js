@@ -1,6 +1,6 @@
 import { allDietaryIds, formatShopAddress, indiaDistrictsByState, indiaStatesAndTerritories, parseShopTimings, ratingTagIds } from '@lastcart/shared'
 import { sendModerationAlerts } from './report-alerts.js'
-import { billingOverview, createBillingPortalHubSession, createCheckoutSession, getBillingPortalHubSession, getCheckoutPortalSession, grantPlan, handleRazorpayWebhook, listingPlans, selectPlanFromPortalHub, verifyRazorpayPayment } from './billing.js'
+import { billingOverview, createBillingPortalHubSession, createCheckoutSession, getBillingPortalHubSession, getCheckoutPortalSession, grantPlan, handleRazorpayWebhook, listingPlans, selectPlanFromPortalHub, sendPlanReceiptEmail, verifyRazorpayPayment } from './billing.js'
 import { renderBillingAccountHubPage, renderBillingPortalPage, renderBillingShopPickerPage, renderPublicBillingLandingPage } from './billing-portal.js'
 import { inspectListingSafety } from './listing-safety.js'
 import { homePage, privacyPage, termsPage, termsVersion } from './terms.js'
@@ -1111,6 +1111,16 @@ app.post('/v1/operator/merchant-billing/grant', async c => {
   if (!input.success) return fail(c, 400, 'invalid_billing_grant')
   const { shopId, plan, reference } = input.data
   const result = await grantPlan(db(c), shopId, plan, reference)
+  if (result) {
+    const mailTask = sendPlanReceiptEmail(db(c), c.env, {
+      shopId,
+      plan,
+      expiresAt: result.expiresAt ?? null,
+      reference,
+      kindLabel: 'Admin Plan Grant',
+    })
+    try { c.executionCtx.waitUntil(mailTask) } catch { await mailTask }
+  }
   return result ? c.json(result, 201) : fail(c, 409, 'grant_conflict')
 })
 
