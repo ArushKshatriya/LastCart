@@ -715,7 +715,6 @@ function hasDraftContent(draft) {
   if (Array.isArray(draft.bagItems) && draft.bagItems.length > 0) return true
   if (String(bd.name || '').trim() || String(bd.mrp || '').trim() || String(bd.qty || '1').trim() !== '1') return true
   if (String(draft.photoUri || '').trim()) return true
-  if (draft.listingKind === 'surprise_bag') return true
   if (Array.isArray(draft.dietary) && draft.dietary.length > 0) return true
   if (Boolean(draft.happyHourEnabled)) return true
   return false
@@ -871,7 +870,7 @@ export function Shopkeeper() {
     return () => sub.remove()
   }, [saveListingDraft])
 
-  function resetListingDraftFields() {
+  function resetListingDraftFields({ keepKind = false } = {}) {
     setListingForm({ stock: '1' })
     setListingSubmitError(null)
     setBagItems([])
@@ -879,7 +878,7 @@ export function Shopkeeper() {
     setBagError('')
     setListingTerms(false)
     setShowContact(true)
-    setListingKind('item')
+    if (!keepKind) setListingKind('item')
     setCategory('Bakery')
     setDateType('Use by')
     setDietary([])
@@ -2008,7 +2007,7 @@ export function Shopkeeper() {
                 onParseAudio={uri => parseVoiceListing(shopId, { audioUri: uri }).then(res => { applyVoiceParsed(res); return res })}
                 onParseText={text => parseVoiceListing(shopId, { transcript: text }).then(res => { applyVoiceParsed(res); return res })}
               />
-              {(draftBanner || hasDraftContent({ listingForm, bagItems, bagDraft, listingKind, dietary, happyHourEnabled, photoUri })) && (
+              {(draftBanner || hasDraftContent({ listingForm, bagItems, bagDraft, dietary, happyHourEnabled, photoUri })) && (
                 <View style={[styles.shopSectionCard, { backgroundColor: color.purpleSurface }]}>
                   <View style={styles.shopSectionHeader}>
                     <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
@@ -2021,7 +2020,7 @@ export function Shopkeeper() {
                       accessibilityRole="button"
                       onPress={() => {
                         hapticLight()
-                        resetListingDraftFields()
+                        resetListingDraftFields({ keepKind: true })
                       }}
                       style={{ paddingHorizontal: 10, paddingVertical: 6, borderRadius: 10, backgroundColor: color.panel }}
                     >
