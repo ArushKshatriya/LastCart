@@ -116,7 +116,7 @@ function AudioMicButton({ disabled, busy, onAudioRecorded, onError }) {
       style={[styles.micBtn, recording && styles.micBtnActive]}
     >
       <Mic size={18} color={recording ? onAccent : color.purple} />
-      <Label bold size={14} tone={recording ? onAccent : color.text}>
+      <Label bold size={14} tone={recording ? onAccent : color.text} style={{ flexShrink: 1, textAlign: 'center' }}>
         {recording ? t('voiceListeningLabel', { seconds }) : busy ? t('voiceParsingBtn') : t('voiceHoldMicBtn')}
       </Label>
     </AnimatedPress>
@@ -211,8 +211,10 @@ export function VoiceListCard({ disabled = false, onParseAudio, onParseText }) {
             }}
             style={styles.examplePill}
           >
-            <Label size={12} tone={color.text}>"{sample}"</Label>
-            <Label bold size={10} tone={color.purple}>{t('voiceTryExample')}</Label>
+            <Label size={12} tone={color.text} style={styles.exampleText}>"{sample}"</Label>
+            <View style={styles.exampleTryBadge}>
+              <Label bold size={10} tone={color.purple}>{t('voiceTryExample')}</Label>
+            </View>
           </AnimatedPress>
         ))}
       </View>
@@ -263,10 +265,14 @@ const getStyles = themedStyles(color => StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, paddingHorizontal: 14,
   },
   micBtnActive: { backgroundColor: purpleFill },
-  exampleBox: { backgroundColor: color.surface, borderRadius: 14, padding: 12, gap: 6 },
+  exampleBox: { backgroundColor: color.surface, borderRadius: 14, padding: 12, gap: 8 },
   examplePill: {
-    backgroundColor: color.buttonFill, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8,
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8,
+    backgroundColor: color.buttonFill, borderRadius: 12, paddingHorizontal: 11, paddingVertical: 9,
+    minHeight: 42, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10,
+  },
+  exampleText: { flex: 1, flexShrink: 1, minWidth: 0, lineHeight: 17 },
+  exampleTryBadge: {
+    flexShrink: 0, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 7, backgroundColor: color.purpleSurface,
   },
   inputRow: { backgroundColor: color.input.fill, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 8 },
   input: {
