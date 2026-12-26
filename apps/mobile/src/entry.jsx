@@ -784,6 +784,7 @@ export function Shopkeeper() {
   const [verifyCelebration, setVerifyCelebration] = useState(/** @type {{ id: string, summary: string, at: number } | null} */ (null))
   const [verifyStreak, setVerifyStreak] = useState(0)
   const [verifyErrorMsg, setVerifyErrorMsg] = useState('')
+  const [pendingStockMap, setPendingStockMap] = useState(/** @type {Record<string, number>} */ ({}))
   const scanNextAfterRedeemRef = useRef(false)
   const verifyShake = useSharedValue(0)
   const verifyShakeStyle = useAnimatedStyle(() => ({ transform: [{ translateX: verifyShake.value }] }))
@@ -1008,6 +1009,33 @@ export function Shopkeeper() {
   })
   const change = useMutation({
     mutationFn: /** @param {{ path: string, method?: string, body?: unknown }} req */ ({ path, method = 'POST', body }) => shopRequest(shopId, path, { method, body }),
+    onMutate: async ({ path, method = 'POST', body }) => {
+      if (method === 'PATCH' && path.startsWith('/batches/') && shopId && body && typeof body === 'object') {
+        const targetBatchId = decodeURIComponent(path.slice('/batches/'.length))
+        const patchBody = /** @type {{ delta?: number, stock?: number, pricePaise?: number }} */ (body)
+        setPendingStockMap(current => ({ ...current, [targetBatchId]: (current[targetBatchId] ?? 0) + 1 }))
+        await client.cancelQueries({ queryKey: ['merchant-stock', shopId] })
+        const prevStock = client.getQueryData(['merchant-stock', shopId])
+        client.setQueryData(['merchant-stock', shopId], /** @param {{ items?: any[] } | undefined} current */ current => {
+          if (!current || !Array.isArray(current.items)) return current
+          return {
+            ...current,
+            items: current.items.map(item => {
+              if (item.id !== targetBatchId) return item
+              const nextStock = typeof patchBody.stock === 'number'
+                ? Math.max(0, Math.min(9999, patchBody.stock))
+                : typeof patchBody.delta === 'number'
+                  ? Math.max(0, Math.min(9999, Number(item.stock ?? 0) + patchBody.delta))
+                  : item.stock
+              const nextPrice = typeof patchBody.pricePaise === 'number' ? patchBody.pricePaise : item.pricePaise
+              return { ...item, stock: nextStock, pricePaise: nextPrice }
+            }),
+          }
+        })
+        return { targetBatchId, prevStock }
+      }
+      return undefined
+    },
     onSuccess: (data, { path, method }) => {
       if (path === '/batches') {
         setListingForm({ stock: '1' })
@@ -1140,12 +1168,29 @@ export function Shopkeeper() {
         void client.invalidateQueries({ queryKey: [key] })
       }
     },
-    onError: (_, vars) => {
+    onError: (_, vars, ctx) => {
       hapticWarning()
+      if (ctx?.targetBatchId && shopId && 'prevStock' in ctx && ctx.prevStock) {
+        client.setQueryData(['merchant-stock', shopId], ctx.prevStock)
+        setNotice({ key: 'stockSyncFailed' })
+      }
       if (vars?.path === '/pickups/redeem') {
         scanNextAfterRedeemRef.current = false
         playErrorBuzz()
         triggerVerifyShake()
+      }
+    },
+    onSettled: (_data, _err, _vars, ctx) => {
+      if (ctx?.targetBatchId) {
+        setPendingStockMap(current => {
+          const prev = current[ctx.targetBatchId] ?? 0
+          if (prev <= 1) {
+            const next = { ...current }
+            delete next[ctx.targetBatchId]
+            return next
+          }
+          return { ...current, [ctx.targetBatchId]: prev - 1 }
+        })
       }
     },
   })
@@ -2581,8 +2626,15 @@ export function Shopkeeper() {
                             </Label>
                           )}
                         </View>
-                        <View style={[styles.stockStatusPill, { backgroundColor: statusBg }]}>
-                          <Label bold size={10} tone={statusTone}>{statusLabel}</Label>
+                        <View style={{ alignItems: 'flex-end', gap: 4 }}>
+                          <View style={[styles.stockStatusPill, { backgroundColor: statusBg }]}>
+                            <Label bold size={10} tone={statusTone}>{statusLabel}</Label>
+                          </View>
+                          {(pendingStockMap[item.id] ?? 0) > 0 && (
+                            <View style={[styles.stockStatusPill, { backgroundColor: color.purpleSurface }]}>
+                              <Label bold size={9} tone={color.purple}>{t('optimisticSavingBadge')}</Label>
+                            </View>
+                          )}
                         </View>
                       </View>
 
@@ -2590,14 +2642,20 @@ export function Shopkeeper() {
                         <View style={styles.stockControlBox}>
                           <Label size={11} bold tone={color.muted}>{t('stockControlLabel')}</Label>
                           <View style={styles.stockStepRow}>
-                            <AnimatedPress pressScale={0.94} disabled={busy || item.stock <= 0} disabledOpacity={0.4}
+                            <AnimatedPress pressScale={0.94} disabled={item.stock <= 0} disabledOpacity={0.4}
                               style={styles.stockMiniBtn} accessibilityRole="button" accessibilityLabel="-5"
-                              onPress={() => change.mutate({ path: '/batches/' + encodeURIComponent(item.id), method: 'PATCH', body: { stock: Math.max(0, item.stock - 5) } })}>
+                              onPress={() => {
+                                hapticLight()
+                                change.mutate({ path: '/batches/' + encodeURIComponent(item.id), method: 'PATCH', body: { stock: Math.max(0, item.stock - 5) } })
+                              }}>
                               <Label bold size={13}>−5</Label>
                             </AnimatedPress>
-                            <AnimatedPress pressScale={0.94} disabled={busy || item.stock <= 0} disabledOpacity={0.4}
+                            <AnimatedPress pressScale={0.94} disabled={item.stock <= 0} disabledOpacity={0.4}
                               style={styles.stockMiniBtn} accessibilityRole="button" accessibilityLabel="-1"
-                              onPress={() => change.mutate({ path: '/batches/' + encodeURIComponent(item.id), method: 'PATCH', body: { delta: -1 } })}>
+                              onPress={() => {
+                                hapticLight()
+                                change.mutate({ path: '/batches/' + encodeURIComponent(item.id), method: 'PATCH', body: { delta: -1 } })
+                              }}>
                               <Label bold size={14}>−1</Label>
                             </AnimatedPress>
                             <TextInput
@@ -2608,14 +2666,20 @@ export function Shopkeeper() {
                               accessibilityLabel={`${item.name} ${t('stockLabelShort')}`}
                               style={styles.stockInput}
                             />
-                            <AnimatedPress pressScale={0.94} disabled={busy || item.stock >= 9999} disabledOpacity={0.4}
+                            <AnimatedPress pressScale={0.94} disabled={item.stock >= 9999} disabledOpacity={0.4}
                               style={styles.stockMiniBtn} accessibilityRole="button" accessibilityLabel="+1"
-                              onPress={() => change.mutate({ path: '/batches/' + encodeURIComponent(item.id), method: 'PATCH', body: { delta: 1 } })}>
+                              onPress={() => {
+                                hapticLight()
+                                change.mutate({ path: '/batches/' + encodeURIComponent(item.id), method: 'PATCH', body: { delta: 1 } })
+                              }}>
                               <Label bold size={14}>+1</Label>
                             </AnimatedPress>
-                            <AnimatedPress pressScale={0.94} disabled={busy || item.stock >= 9999} disabledOpacity={0.4}
+                            <AnimatedPress pressScale={0.94} disabled={item.stock >= 9999} disabledOpacity={0.4}
                               style={styles.stockMiniBtn} accessibilityRole="button" accessibilityLabel="+5"
-                              onPress={() => change.mutate({ path: '/batches/' + encodeURIComponent(item.id), method: 'PATCH', body: { stock: Math.min(9999, item.stock + 5) } })}>
+                              onPress={() => {
+                                hapticLight()
+                                change.mutate({ path: '/batches/' + encodeURIComponent(item.id), method: 'PATCH', body: { stock: Math.min(9999, item.stock + 5) } })
+                              }}>
                               <Label bold size={13}>+5</Label>
                             </AnimatedPress>
                             <AnimatedPress pressScale={0.94} disabled={busy || !canSaveExact} disabledOpacity={0.4}

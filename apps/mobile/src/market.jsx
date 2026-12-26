@@ -9,7 +9,7 @@ import { useReducedMotion } from 'react-native-reanimated'
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { AccountPanel, ProfileCard, ProfileRow, ProfileSectionLabel } from './account'
 import { RadarMap } from './radar-map'
-import { capabilities, connected, customerStats, deleteCravingAlert, followedShops, followShop, pickupPreferences, reservations, reserveOrder, saveCravingAlert, unfollowShop, useCravingAlerts, useDeal, useDeals, useFollowedShops, useNearbyShops, useRelatedDeals, useSavedDeals, useShopSummary } from './api'
+import { capabilities, connected, customerStats, deleteCravingAlert, pickupPreferences, reservation, reservations, reserveOrder, saveCravingAlert, unfollowShop, useCravingAlerts, useDeal, useDeals, useFollowedShops, useNearbyShops, useRelatedDeals, useSavedDeals, useShopSummary } from './api'
 import { termsUrl } from './config'
 import { OrderSheet, PickupHistory, PickupUpdates, RecentOrdersPreview, ReportListing } from './pickup'
 import { dateLabel, deals, money } from './demo'
@@ -19,7 +19,7 @@ import { intlLocale, languages, tCategory, tDietary, tLocality, tRatingTag, useT
 import { useShop } from './state'
 import { PlaceSearch, useLocateMe } from './place-search'
 import { accentFill, coralFill, onAccent, purpleFill, useTheme, themedStyles, fonts } from './theme'
-import { AnimatedPress, BrandLockup, Button, Collapsible, ContactShop, DealCardSkeleton, DietaryChips, DirectionsButton, ExpiryCountdown, ExploreFeedSkeleton, FollowShopPill, Label, LiquidHeart, OfflineBanner, ProductCard, ProductImage, RelatedDealSkeletonRow, Sheet, ShopScoreBadge, ShopSectionSkeleton, ShopStatusLine, useKeyboardHeight } from './ui'
+import { AnimatedPress, BrandLockup, Button, Collapsible, ContactShop, DealCardSkeleton, DietaryChips, DirectionsButton, ExpiryCountdown, ExploreFeedSkeleton, FollowShopPill, Label, LiquidHeart, OfflineBanner, ProductCard, ProductImage, RelatedDealSkeletonRow, Sheet, ShopScoreBadge, ShopSectionSkeleton, ShopStatusLine, useFollowShop, useKeyboardHeight } from './ui'
 
 const defaultFilters = { maxDistance: Infinity, minDiscount: 0, sort: 'nearby', listingKind: undefined, dietary: [] }
 const sortOptions = [
@@ -29,25 +29,6 @@ const sortOptions = [
   ['price', 'sortPrice'],
   ['discount', 'sortDiscount'],
 ]
-
-function useFollowShop(shopId) {
-  const client = useQueryClient()
-  const place = useShop(state => state.place)
-  const radius = useShop(state => state.radius)
-  const follows = useQuery({ queryKey: ['followed-shops'], queryFn: followedShops, enabled: connected })
-  const isFollowing = Boolean(shopId && follows.data?.items.some(item => item.shopId === shopId))
-  const toggle = useMutation({
-    mutationFn: () => {
-      if (isFollowing) return unfollowShop(shopId)
-      const coords = place?.coordinates
-      return followShop(shopId, coords ? { latitude: coords[1], longitude: coords[0], radiusKm: radius } : {})
-    },
-    onSuccess: () => {
-      void client.invalidateQueries({ queryKey: ['followed-shops'] })
-    },
-  })
-  return { isFollowing, toggle, ready: connected && Boolean(shopId) }
-}
 
 function Header() {
   const styles = getStyles(useTheme())
@@ -1250,11 +1231,13 @@ function RadarShop({ shop, onOpen, onReport = undefined, showFollow = true }) {
     <View style={styles.chips}>
       <View style={{ flex: 1 }}><DirectionsButton latitude={shop.latitude} longitude={shop.longitude} address={shop.address} label={t('directions')} /></View>
       {showFollow && follow.ready && <View style={{ flex: 1 }}>
-        <Button selected={follow.isFollowing} disabled={follow.toggle.isPending} onPress={() => {
+        <Button selected={follow.isFollowing} onPress={() => {
           hapticLight()
-          follow.toggle.mutate()
+          follow.toggle.mutate(!follow.isFollowing)
         }}>
-          {follow.isFollowing ? t('followingShort') : t('followShort')}
+          {follow.toggle.isPending
+            ? `${follow.isFollowing ? t('followingShort') : t('followShort')} · ${t('optimisticSyncingPill')}`
+            : (follow.isFollowing ? t('followingShort') : t('followShort'))}
         </Button>
       </View>}
     </View>
@@ -1443,8 +1426,17 @@ export function Profile() {
     if (match) {
       openedOrderParam.current = linkedOrderId
       setOrder(match)
+      return undefined
     }
-  }, [linkedOrderId, ordersQuery.data])
+    if (!connected || ordersQuery.isPending) return undefined
+    let active = true
+    reservation(linkedOrderId).then(fetched => {
+      if (!active || !fetched) return
+      openedOrderParam.current = linkedOrderId
+      setOrder(fetched)
+    }).catch(() => {})
+    return () => { active = false }
+  }, [linkedOrderId, ordersQuery.data, ordersQuery.isPending])
   async function refreshProfile() {
     setRefreshingProfile(true)
     try {

@@ -12,7 +12,7 @@ import Svg, { ClipPath, Defs, G, Path, SvgXml } from 'react-native-svg'
 import { savingsPercent, shopOpenState } from '@lastcart/shared'
 import { connected, followedShops, followShop, imageUrl, unfollowShop } from './api'
 import { money } from './demo'
-import { hapticLight, hapticSelect } from './haptics'
+import { hapticLight, hapticSelect, hapticWarning } from './haptics'
 import { intlLocale, tDietary, tLocality, translate, useT } from './i18n'
 import { productIllustration } from './illustrations'
 import { useShop } from './state'
@@ -384,42 +384,69 @@ export function ContactShop({ phone }) {
   )
 }
 
-export function FollowShopPill({ shopId, variant = 'pill' }) {
-  const color = useTheme()
-  const styles = getStyles(color)
-  const { t } = useT()
+export function useFollowShop(shopId) {
   const client = useQueryClient()
   const place = useShop(state => state.place)
   const radius = useShop(state => state.radius)
   const follows = useQuery({ queryKey: ['followed-shops'], queryFn: followedShops, enabled: connected })
   const isFollowing = Boolean(shopId && follows.data?.items?.some(item => item.shopId === shopId))
   const toggle = useMutation({
-    mutationFn: () => {
-      if (isFollowing) return unfollowShop(shopId)
+    mutationFn: /** @param {boolean} [nextFollow] */ nextFollow => {
+      const target = typeof nextFollow === 'boolean' ? nextFollow : !isFollowing
+      if (!target) return unfollowShop(shopId)
       const coords = place?.coordinates
       return followShop(shopId, coords ? { latitude: coords[1], longitude: coords[0], radiusKm: radius } : {})
     },
-    onSuccess: () => {
+    onMutate: async nextFollow => {
+      const target = typeof nextFollow === 'boolean' ? nextFollow : !isFollowing
+      await client.cancelQueries({ queryKey: ['followed-shops'] })
+      const prevFollows = client.getQueryData(['followed-shops'])
+      client.setQueryData(['followed-shops'], /** @param {{ items?: any[] } | undefined} current */ current => {
+        const list = Array.isArray(current?.items) ? current.items : []
+        const filtered = list.filter(item => item.shopId !== shopId)
+        if (!target) return { ...(current ?? {}), items: filtered }
+        if (list.some(item => item.shopId === shopId)) return current
+        return { ...(current ?? {}), items: [{ shopId, name: '', locality: '' }, ...filtered] }
+      })
+      return { prevFollows }
+    },
+    onError: (_err, _vars, ctx) => {
+      if (ctx && 'prevFollows' in ctx) client.setQueryData(['followed-shops'], ctx.prevFollows)
+      hapticWarning()
+    },
+    onSettled: () => {
       void client.invalidateQueries({ queryKey: ['followed-shops'] })
     },
   })
-  if (!connected || !shopId) return null
+  return { isFollowing, toggle, ready: connected && Boolean(shopId) }
+}
+
+export function FollowShopPill({ shopId, variant = 'pill' }) {
+  const color = useTheme()
+  const styles = getStyles(color)
+  const { t } = useT()
+  const { isFollowing, toggle, ready } = useFollowShop(shopId)
+  if (!ready) return null
   if (variant === 'box') {
     return (
       <AnimatedPress
         pressScale={0.95}
         accessibilityRole="button"
         accessibilityState={{ selected: isFollowing }}
-        disabled={toggle.isPending}
         onPress={() => {
           hapticLight()
-          toggle.mutate()
+          toggle.mutate(!isFollowing)
         }}
-        style={[styles.followBox, isFollowing && styles.followChipActive, toggle.isPending && { opacity: 0.6 }]}
+        style={[styles.followBox, isFollowing && styles.followChipActive, toggle.isPending && styles.followBoxSyncing]}
       >
         <Label bold size={13} tone={isFollowing ? color.purple : color.text}>
           {isFollowing ? t('followingShort') : t('followPillLabel')}
         </Label>
+        {toggle.isPending && (
+          <View style={styles.syncDot}>
+            <Label bold size={9} tone={color.purple}>{t('optimisticSyncingPill')}</Label>
+          </View>
+        )}
       </AnimatedPress>
     )
   }
@@ -428,12 +455,11 @@ export function FollowShopPill({ shopId, variant = 'pill' }) {
       pressScale={0.93}
       accessibilityRole="button"
       accessibilityState={{ selected: isFollowing }}
-      disabled={toggle.isPending}
       onPress={() => {
         hapticLight()
-        toggle.mutate()
+        toggle.mutate(!isFollowing)
       }}
-      style={[styles.followChip, isFollowing && styles.followChipActive, toggle.isPending && { opacity: 0.6 }]}
+      style={[styles.followChip, isFollowing && styles.followChipActive, toggle.isPending && styles.followBoxSyncing]}
     >
       <Bell
         size={12}
@@ -441,7 +467,7 @@ export function FollowShopPill({ shopId, variant = 'pill' }) {
         fill={isFollowing ? color.purple : 'none'}
       />
       <Label bold size={11} tone={isFollowing ? color.purple : color.text}>
-        {isFollowing ? t('followingPillLabel') : t('followPillLabel')}
+        {toggle.isPending ? t('optimisticSyncingPill') : (isFollowing ? t('followingPillLabel') : t('followPillLabel'))}
       </Label>
     </AnimatedPress>
   )
@@ -997,9 +1023,11 @@ const getStyles = themedStyles(color => StyleSheet.create({
   },
   followChipActive: { backgroundColor: color.purpleSurface },
   followBox: {
-    minHeight: 38, paddingHorizontal: 16, borderRadius: 11,
-    backgroundColor: color.surface, alignItems: 'center', justifyContent: 'center', flexShrink: 0,
+    minHeight: 38, paddingHorizontal: 14, borderRadius: 11,
+    backgroundColor: color.surface, alignItems: 'center', justifyContent: 'center', flexShrink: 0, gap: 2,
   },
+  followBoxSyncing: { opacity: 0.88, backgroundColor: color.purpleSurface },
+  syncDot: { paddingHorizontal: 5, paddingVertical: 1, borderRadius: 999 },
   cardBodyTap: { gap: 5 },
   metaPillsRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6 },
   statusPill: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8 },

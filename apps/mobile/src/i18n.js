@@ -839,6 +839,9 @@ const strings = {
     noticeBulkClearExpiredDone: 'Cleared {count} expired or empty items.',
     noticeBulkExtendedDone: 'Extended expiry +24 hours on {count} expiring items.',
     noticeBulkNoneAffected: 'No matching items needed changes.',
+    optimisticSavingBadge: 'SAVING…',
+    optimisticSyncingPill: 'SYNCING…',
+    stockSyncFailed: 'Could not update stock — reverted.',
   },
   hi: {
     tabExplore: 'खोजें', tabRadar: 'रडार', tabSaved: 'सहेजे गए', tabProfile: 'प्रोफ़ाइल',
@@ -1565,6 +1568,9 @@ const strings = {
     noticeBulkClearExpiredDone: '{count} एक्सपायर्ड या खाली आइटम साफ़ हो गए।',
     noticeBulkExtendedDone: '{count} आइटम की एक्सपायरी +24 घंटे बढ़ गई।',
     noticeBulkNoneAffected: 'बदलाव के लिए कोई उपयुक्त आइटम नहीं मिला।',
+    optimisticSavingBadge: 'सेव हो रहा है…',
+    optimisticSyncingPill: 'सिंक…',
+    stockSyncFailed: 'स्टॉक अपडेट नहीं हुआ — पुराना मान वापस किया गया।',
   },
   mr: {
     tabExplore: 'शोध', tabRadar: 'रडार', tabSaved: 'जतन केलेले', tabProfile: 'प्रोफाइल',
@@ -2291,6 +2297,9 @@ const strings = {
     noticeBulkClearExpiredDone: '{count} एक्सपायर्ड किंवा रिकाम्या वस्तू साफ केल्या.',
     noticeBulkExtendedDone: '{count} वस्तूंची मुदत +24 तास वाढवली.',
     noticeBulkNoneAffected: 'बदलासाठी कोणतीही योग्य वस्तू सापडली नाही.',
+    optimisticSavingBadge: 'सेव्ह होत आहे…',
+    optimisticSyncingPill: 'सिंक…',
+    stockSyncFailed: 'स्टॉक अपडेट झाले नाही — जुने मूल्य परत केले.',
   },
 }
 

@@ -104,7 +104,12 @@ export async function sendPendingPush(env, now = Date.now()) {
   for (const event of events) {
     let title = 'LastCart'
     let body = copy[event.event] ?? 'Your pickup status has updated.'
-    let data = { orderId: event.order_id, event: event.event, type: event.event }
+    let data = {
+      orderId: event.order_id,
+      event: event.event,
+      type: event.event,
+      url: `lastcart://(market)/profile?order=${encodeURIComponent(event.order_id)}`,
+    }
     if (event.event === 'expiring_soon') {
       const info = await env.DB.prepare(`
         SELECT o.status, o.expires_at AS expiresAt,
@@ -213,7 +218,12 @@ export async function sendPendingDropAlerts(env, now = Date.now()) {
     const retryable = devices.length ? await dispatchDevices(env, {
       deliveryTable: 'shop_drop_deliveries', fkColumn: 'alert_id', recordId: alert.id,
       userId: alert.user_id, title: `${info.shopName} just dropped on LastCart`, body,
-      data: { batchId: alert.batch_id, shopId: alert.shop_id }, devices,
+      data: {
+        batchId: alert.batch_id,
+        shopId: alert.shop_id,
+        kind: 'shop_drop',
+        url: `lastcart://deal/${encodeURIComponent(alert.batch_id)}`,
+      }, devices,
     }) : false
     const remaining = await env.DB.prepare(
       "SELECT count(*) AS count FROM shop_drop_deliveries WHERE alert_id=? AND state='pending'"
@@ -442,7 +452,12 @@ export async function sendPendingPromoAlerts(env, now = Date.now()) {
 
     const retryable = devices.length ? await dispatchDevices(env, {
       deliveryTable: 'promo_alert_deliveries', fkColumn: 'alert_id', recordId: alert.id,
-      userId: alert.userId, title, body, data: { batchId: alert.batchId, shopId: alert.shopId, kind: alert.kind }, devices,
+      userId: alert.userId, title, body, data: {
+        batchId: alert.batchId,
+        shopId: alert.shopId,
+        kind: alert.kind,
+        url: `lastcart://deal/${encodeURIComponent(alert.batchId)}`,
+      }, devices,
     }) : false
 
     const remaining = await env.DB.prepare(
