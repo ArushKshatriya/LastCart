@@ -2736,6 +2736,31 @@ test('Spotify-style web billing hub authenticates via portal token, compares pla
   assert.equal(appVerRes.status, 200)
   assert.equal((await appVerRes.json()).latestVersion, '1.2.0')
 
+  // Technical SEO: canonical tags, Google Search verification, sitemap, robots, OG assets, and workers.dev noindex
+  const seoHome = await app.request('https://lastcart.pages.dev/', {}, {
+    ...env, BETTER_AUTH_URL: 'https://lastcart.pages.dev', GOOGLE_SITE_VERIFICATION: 'test-gsc-token',
+  })
+  assert.equal(seoHome.status, 200)
+  assert.match(seoHome.headers.get('x-robots-tag') || '', /index, follow/)
+  const seoHomeHtml = await seoHome.text()
+  assert.match(seoHomeHtml, /<link rel="canonical" href="https:\/\/lastcart\.pages\.dev\/">/)
+  assert.match(seoHomeHtml, /google-site-verification" content="test-gsc-token"/)
+  assert.match(seoHomeHtml, /application\/ld\+json/)
+  const workerCopyHome = await app.request('https://lastcart.arush-kshatriya.workers.dev/', {}, {
+    ...env, BETTER_AUTH_URL: 'https://lastcart.pages.dev',
+  })
+  assert.equal(workerCopyHome.headers.get('x-robots-tag'), 'noindex, nofollow')
+  const robotsOk = await app.request('https://lastcart.pages.dev/robots.txt', {}, { ...env, BETTER_AUTH_URL: 'https://lastcart.pages.dev' })
+  assert.equal(robotsOk.status, 200)
+  assert.match(await robotsOk.text(), /Sitemap: https:\/\/lastcart\.pages\.dev\/sitemap\.xml/)
+  const robotsBlock = await app.request('https://lastcart.arush-kshatriya.workers.dev/robots.txt', {}, env)
+  assert.match(await robotsBlock.text(), /Disallow: \//)
+  const sitemapRes = await app.request('https://lastcart.pages.dev/sitemap.xml', {}, { ...env, BETTER_AUTH_URL: 'https://lastcart.pages.dev' })
+  assert.equal(sitemapRes.status, 200)
+  assert.match(await sitemapRes.text(), /https:\/\/lastcart\.pages\.dev\/download/)
+  assert.equal((await app.request('https://lastcart.pages.dev/brand-icon.png', {}, env)).status, 200)
+  assert.equal((await app.request('https://lastcart.pages.dev/og-banner.svg', {}, env)).status, 200)
+
   // Direct web billing sign-in for iOS / desktop users via POST /billing/auth/sign-in opens verified portal without exposing bearer token
   const webAuth = await app.request('https://lastcart.example.test/billing/auth/sign-in', {
     method: 'POST',

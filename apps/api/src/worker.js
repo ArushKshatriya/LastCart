@@ -4,7 +4,8 @@ import { billingOverview, createBillingPortalHubSession, createCheckoutSession, 
 import { renderBillingAccountHubPage, renderBillingPortalPage, renderBillingReceiptPage, renderBillingShopPickerPage, renderPublicBillingLandingPage } from './billing-portal.js'
 import { sendTransactionalEmail } from './mail.js'
 import { inspectListingSafety } from './listing-safety.js'
-import { homePage, privacyPage, renderDownloadPage, safeExternalHttpsUrl, termsPage, termsVersion } from './terms.js'
+import { ogBannerSvg, renderDownloadPage, renderHomePage, renderPrivacyPage, renderTermsPage, robotsTxt, safeExternalHttpsUrl, sitemapXml, termsVersion } from './terms.js'
+import { logoUrl } from './brand.js'
 import { accountRequestHeaders, authSettings } from './auth-settings.js'
 import {
   firebaseDeleteAccount, firebaseResendVerification, firebaseResetPassword,
@@ -217,40 +218,83 @@ app.get('/v1/capabilities', c => {
   })
 })
 
+const canonicalOrigin = c => (c.env.BETTER_AUTH_URL || 'https://lastcart.pages.dev').replace(/\/$/, '')
+const isWorkersHost = c => {
+  try { return new URL(c.req.url).hostname.endsWith('.workers.dev') } catch { return false }
+}
+function applySeoHeaders(c, allowIndex = true, cachePublic = false) {
+  const indexable = allowIndex && !isWorkersHost(c)
+  c.header('X-Robots-Tag', indexable ? 'index, follow, max-image-preview:large' : 'noindex, nofollow')
+  if (cachePublic && indexable) c.header('Cache-Control', 'public, max-age=300')
+}
+const brandIconBytes = (() => {
+  const b64 = String(logoUrl || '').split(',')[1] || ''
+  return Uint8Array.from(atob(b64), ch => ch.charCodeAt(0))
+})()
+
+app.get('/robots.txt', c => {
+  c.header('Content-Type', 'text/plain; charset=utf-8')
+  c.header('Cache-Control', 'public, max-age=3600')
+  return c.text(robotsTxt({ origin: canonicalOrigin(c), disallowAll: isWorkersHost(c) }))
+})
+app.get('/sitemap.xml', c => {
+  applySeoHeaders(c, true, true)
+  c.header('Content-Type', 'application/xml; charset=utf-8')
+  return c.body(sitemapXml(canonicalOrigin(c)))
+})
+app.get('/brand-icon.png', c => {
+  c.header('Content-Type', 'image/png')
+  c.header('Cache-Control', 'public, max-age=86400')
+  c.header('Cross-Origin-Resource-Policy', 'cross-origin')
+  return c.body(brandIconBytes)
+})
+app.get('/og-banner.svg', c => {
+  c.header('Content-Type', 'image/svg+xml; charset=utf-8')
+  c.header('Cache-Control', 'public, max-age=86400')
+  c.header('Cross-Origin-Resource-Policy', 'cross-origin')
+  return c.body(ogBannerSvg)
+})
+
 app.get('/', c => {
+  applySeoHeaders(c, true, true)
   c.header('Referrer-Policy', 'no-referrer')
-  c.header('Content-Security-Policy', "default-src 'none'; img-src data:; font-src https://fonts.gstatic.com; script-src 'unsafe-inline'; style-src 'unsafe-inline' https://fonts.googleapis.com; base-uri 'none'; frame-ancestors 'none'")
-  return c.html(homePage)
+  c.header('Content-Security-Policy', "default-src 'none'; img-src 'self' data:; font-src https://fonts.gstatic.com; script-src 'unsafe-inline'; style-src 'unsafe-inline' https://fonts.googleapis.com; base-uri 'none'; frame-ancestors 'none'")
+  return c.html(renderHomePage({ origin: canonicalOrigin(c), env: c.env }))
 })
 app.get('/terms', c => {
+  applySeoHeaders(c, true, true)
   c.header('Referrer-Policy', 'no-referrer')
-  c.header('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'")
-  return c.html(termsPage)
+  c.header('Content-Security-Policy', "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'")
+  return c.html(renderTermsPage({ origin: canonicalOrigin(c), env: c.env }))
 })
 app.get('/privacy', c => {
+  applySeoHeaders(c, true, true)
   c.header('Referrer-Policy', 'no-referrer')
-  c.header('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'")
-  return c.html(privacyPage)
+  c.header('Content-Security-Policy', "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'")
+  return c.html(renderPrivacyPage({ origin: canonicalOrigin(c), env: c.env }))
 })
 app.get('/download', c => {
+  applySeoHeaders(c, true, true)
   c.header('Referrer-Policy', 'no-referrer')
-  c.header('Content-Security-Policy', "default-src 'none'; img-src data:; font-src https://fonts.gstatic.com; style-src 'unsafe-inline' https://fonts.googleapis.com; base-uri 'none'; frame-ancestors 'none'")
-  return c.html(renderDownloadPage({ platform: c.req.query('platform') || '', env: c.env }))
+  c.header('Content-Security-Policy', "default-src 'none'; img-src 'self' data:; font-src https://fonts.gstatic.com; script-src 'unsafe-inline'; style-src 'unsafe-inline' https://fonts.googleapis.com; base-uri 'none'; frame-ancestors 'none'")
+  return c.html(renderDownloadPage({ platform: c.req.query('platform') || '', origin: canonicalOrigin(c), env: c.env }))
 })
 app.get('/install', c => c.redirect('/download', 302))
 app.get('/download/android', c => {
   const target = safeExternalHttpsUrl(c.env.ANDROID_STORE_URL) || safeExternalHttpsUrl(c.env.ANDROID_APK_URL)
   if (target) return c.redirect(target, 302)
+  applySeoHeaders(c, true, false)
   c.header('Referrer-Policy', 'no-referrer')
-  c.header('Content-Security-Policy', "default-src 'none'; img-src data:; font-src https://fonts.gstatic.com; style-src 'unsafe-inline' https://fonts.googleapis.com; base-uri 'none'; frame-ancestors 'none'")
-  return c.html(renderDownloadPage({ platform: 'android', env: c.env }))
+  c.header('Content-Security-Policy', "default-src 'none'; img-src 'self' data:; font-src https://fonts.gstatic.com; style-src 'unsafe-inline' https://fonts.googleapis.com; base-uri 'none'; frame-ancestors 'none'")
+  return c.html(renderDownloadPage({ platform: 'android', origin: canonicalOrigin(c), env: c.env }))
 })
 app.get('/download/ios', c => {
   const target = safeExternalHttpsUrl(c.env.IOS_STORE_URL)
   if (target) return c.redirect(target, 302)
+  applySeoHeaders(c, true, false)
   c.header('Referrer-Policy', 'no-referrer')
-  c.header('Content-Security-Policy', "default-src 'none'; img-src data:; font-src https://fonts.gstatic.com; style-src 'unsafe-inline' https://fonts.googleapis.com; base-uri 'none'; frame-ancestors 'none'")
-  return c.html(renderDownloadPage({ platform: 'ios', env: c.env }))
+  c.header('Content-Security-Policy', "default-src 'none'; img-src 'self' data:; font-src https://fonts.gstatic.com; style-src 'unsafe-inline' https://fonts.googleapis.com; base-uri 'none'; frame-ancestors 'none'")
+  return c.html(renderDownloadPage({ platform: 'ios', origin: canonicalOrigin(c), env: c.env }))
 })
 app.get('/v1/app/version', c => {
   const origin = (c.env.BETTER_AUTH_URL || new URL(c.req.url).origin).replace(/\/$/, '')

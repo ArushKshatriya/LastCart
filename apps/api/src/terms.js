@@ -3,11 +3,76 @@ import { logoUrl } from './brand.js'
 
 export const termsVersion = TERMS_VERSION
 
-export const homePage = `<!doctype html><html lang="en"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>LastCart — Hyper-Local Surplus Food Marketplace</title>
-<meta name="description" content="LastCart connects local shoppers with verified neighborhood food shops offering daily surplus at 15%+ off MRP with 0% order commission.">
+function escHtml(v) {
+  return String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+}
+
+/** @param {{ origin?: string, path?: string, title: string, description: string, verificationToken?: string, jsonLd?: Record<string, any> | null }} opts */
+function seoHeadTags({ origin = 'https://lastcart.pages.dev', path = '/', title, description, verificationToken = '', jsonLd = null }) {
+  const base = String(origin || 'https://lastcart.pages.dev').replace(/\/$/, '')
+  const canonical = `${base}${path.startsWith('/') ? path : `/${path}`}`
+  const token = String(verificationToken || '').trim()
+  return `
+<meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1">
+<link rel="canonical" href="${escHtml(canonical)}">
+${token ? `<meta name="google-site-verification" content="${escHtml(token)}">` : ''}
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="LastCart">
+<meta property="og:title" content="${escHtml(title)}">
+<meta property="og:description" content="${escHtml(description)}">
+<meta property="og:url" content="${escHtml(canonical)}">
+<meta property="og:image" content="${escHtml(base)}/og-banner.svg">
+<meta property="og:image:type" content="image/svg+xml">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="${escHtml(title)}">
+<meta name="twitter:description" content="${escHtml(description)}">
+<meta name="twitter:image" content="${escHtml(base)}/og-banner.svg">
 <link rel="icon" type="image/png" href="${logoUrl}">
+<link rel="apple-touch-icon" href="${escHtml(base)}/brand-icon.png">
+${jsonLd ? `<script type="application/ld+json">${JSON.stringify(jsonLd)}</script>` : ''}`
+}
+
+/** @param {{ origin?: string, env?: Record<string, any> }} [opts] */
+export function renderHomePage({ origin = 'https://lastcart.pages.dev', env = {} } = {}) {
+  const base = String(origin || 'https://lastcart.pages.dev').replace(/\/$/, '')
+  const title = 'LastCart — Hyper-Local Surplus Food Marketplace'
+  const description = 'LastCart connects nearby shoppers with verified neighborhood bakeries, produce shops, dairies, and kitchens offering fresh daily surplus food at 15%+ off MRP with 0% commission.'
+  const jsonLd = {
+    '@context': 'https://schema.org',
+    '@graph': [
+      {
+        '@type': 'Organization',
+        '@id': `${base}/#organization`,
+        name: 'LastCart',
+        url: `${base}/`,
+        logo: `${base}/brand-icon.png`,
+        description,
+      },
+      {
+        '@type': 'WebSite',
+        '@id': `${base}/#website`,
+        url: `${base}/`,
+        name: 'LastCart',
+        alternateName: ['LastCart App', 'LastCart Surplus Food'],
+        publisher: { '@id': `${base}/#organization` },
+      },
+      {
+        '@type': 'MobileApplication',
+        name: 'LastCart',
+        operatingSystem: 'Android, iOS',
+        applicationCategory: 'ShoppingApplication',
+        url: `${base}/download`,
+        offers: { '@type': 'Offer', price: '0', priceCurrency: 'INR' },
+      },
+    ],
+  }
+  return `<!doctype html><html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${title}</title>
+<meta name="description" content="${description}">
+${seoHeadTags({ origin: base, path: '/', title, description, verificationToken: env.GOOGLE_SITE_VERIFICATION, jsonLd })}
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;600;700&family=Space+Grotesk:wght@400;500;700&family=Syne:wght@700;800&display=swap">
@@ -733,6 +798,9 @@ window.addEventListener('scroll', () => {
 frame();
 </script>
 </html>`
+}
+
+export const homePage = renderHomePage()
 
 const legalStyle = `
 :root{color-scheme:dark;--bg:#080908;--panel:#141711;--surface:#1b1f16;--text:#f2f1e8;--muted:#aaae9f;--lime:#c8e337;--purple:#bcabff}
@@ -751,13 +819,20 @@ ul{margin:.2rem 0 0;padding-left:1.2rem;display:grid;gap:.45rem}
 a{color:var(--lime)}
 `
 
-export const termsPage = `<!doctype html><html lang="en"><meta charset="utf-8">
+/** @param {{ origin?: string, env?: Record<string, any> }} [opts] */
+export function renderTermsPage({ origin = 'https://lastcart.pages.dev', env = {} } = {}) {
+  const title = 'LastCart Terms & Marketplace Rules'
+  const description = 'Marketplace terms, automated safety moderation policy, 0% counter commission rules, and shopkeeper responsibilities on LastCart.'
+  return `<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>LastCart Terms &amp; Marketplace Rules</title>
+<title>${title}</title>
+<meta name="description" content="${description}">
+${seoHeadTags({ origin, path: '/terms', title, description, verificationToken: env.GOOGLE_SITE_VERIFICATION })}
 <style>${legalStyle}</style>
 <main>
   <nav class="nav">
     <a class="pill" href="/">Home</a>
+    <a class="pill" href="/download">Install App</a>
     <a class="pill" href="/billing">Web Billing</a>
     <a class="pill pillActive" href="/terms">Terms of Service</a>
     <a class="pill" href="/privacy">Privacy Policy</a>
@@ -769,14 +844,24 @@ export const termsPage = `<!doctype html><html lang="en"><meta charset="utf-8">
   <section class="card"><h2>Listing plans</h2><p>Each verified shop receives three free listing slots. Listings undergo automated safety review before appearing to shoppers. When paid shopkeeper plans or credits are active via LastCart web billing, they unlock additional listings cleanly on your verified shop account.</p></section>
   <section class="card"><h2>Responsibility and your rights</h2><p>To the extent permitted by law, LastCart and its developers are not liable for losses caused by independent sellers’ products, inaccurate seller claims or transactions completed with sellers. Nothing here limits rights, duties or liability that applicable law does not allow the parties to limit. See our <a href="/privacy">Privacy Policy</a> for data practices.</p></section>
 </main></html>`
+}
 
-export const privacyPage = `<!doctype html><html lang="en"><meta charset="utf-8">
+export const termsPage = renderTermsPage()
+
+/** @param {{ origin?: string, env?: Record<string, any> }} [opts] */
+export function renderPrivacyPage({ origin = 'https://lastcart.pages.dev', env = {} } = {}) {
+  const title = 'LastCart Privacy Policy'
+  const description = 'Data collection, location/camera/microphone permissions, security protections, and account deletion process for LastCart mobile app and web portal.'
+  return `<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>LastCart Privacy Policy</title>
+<title>${title}</title>
+<meta name="description" content="${description}">
+${seoHeadTags({ origin, path: '/privacy', title, description, verificationToken: env.GOOGLE_SITE_VERIFICATION })}
 <style>${legalStyle}</style>
 <main>
   <nav class="nav">
     <a class="pill" href="/">Home</a>
+    <a class="pill" href="/download">Install App</a>
     <a class="pill" href="/billing">Web Billing</a>
     <a class="pill" href="/terms">Terms of Service</a>
     <a class="pill pillActive" href="/privacy">Privacy Policy</a>
@@ -825,6 +910,9 @@ export const privacyPage = `<!doctype html><html lang="en"><meta charset="utf-8"
     <p>All app-to-server traffic uses HTTPS/TLS in release builds, and session tokens are stored securely on-device via Expo SecureStore. Privacy questions: <a href="mailto:arush.kshatriya@gmail.com">arush.kshatriya@gmail.com</a>.</p>
   </section>
 </main></html>`
+}
+
+export const privacyPage = renderPrivacyPage()
 
 export function safeExternalHttpsUrl(raw) {
   const s = String(raw || '').trim()
@@ -837,9 +925,11 @@ export function safeExternalHttpsUrl(raw) {
   }
 }
 
-/** @param {{ platform?: string, env?: Record<string, any> }} [opts] */
-export function renderDownloadPage({ platform = '', env = {} } = {}) {
-  const esc = v => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+/** @param {{ platform?: string, origin?: string, env?: Record<string, any> }} [opts] */
+export function renderDownloadPage({ platform = '', origin = 'https://lastcart.pages.dev', env = {} } = {}) {
+  const esc = escHtml
+  const title = 'Install LastCart — Android & Apple iOS Mobile App'
+  const description = 'Download LastCart for Android (APK / Google Play) and Apple iOS (TestFlight / App Store). Discover fresh local surplus food deals with 0% commission.'
   const latestVersion = String(env.LATEST_APP_VERSION || '1.0.0').trim() || '1.0.0'
   const androidStore = safeExternalHttpsUrl(env.ANDROID_STORE_URL)
   const androidApk = safeExternalHttpsUrl(env.ANDROID_APK_URL)
@@ -851,8 +941,9 @@ export function renderDownloadPage({ platform = '', env = {} } = {}) {
 
   return `<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Install LastCart — Android &amp; Apple iOS</title>
-<link rel="icon" type="image/png" href="${logoUrl}">
+<title>${title}</title>
+<meta name="description" content="${description}">
+${seoHeadTags({ origin, path: '/download', title, description, verificationToken: env.GOOGLE_SITE_VERIFICATION })}
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;600;700&family=Space+Grotesk:wght@400;500;700&family=Syne:wght@700;800&display=swap">
@@ -940,3 +1031,50 @@ a{color:inherit;text-decoration:none}
   </section>
 </main></html>`
 }
+
+export function robotsTxt({ origin = 'https://lastcart.pages.dev', disallowAll = false } = {}) {
+  if (disallowAll) {
+    return 'User-agent: *\nDisallow: /\n'
+  }
+  const base = String(origin || 'https://lastcart.pages.dev').replace(/\/$/, '')
+  return [
+    'User-agent: *',
+    'Allow: /',
+    'Allow: /download',
+    'Allow: /privacy',
+    'Allow: /terms',
+    'Allow: /billing',
+    'Disallow: /v1/',
+    'Disallow: /api/',
+    'Disallow: /operator',
+    `Sitemap: ${base}/sitemap.xml`,
+    '',
+  ].join('\n')
+}
+
+export function sitemapXml(origin = 'https://lastcart.pages.dev') {
+  const base = String(origin || 'https://lastcart.pages.dev').replace(/\/$/, '')
+  const today = '2026-12-27'
+  const entries = [
+    { path: '/', priority: '1.0', freq: 'daily' },
+    { path: '/download', priority: '0.9', freq: 'weekly' },
+    { path: '/billing', priority: '0.8', freq: 'weekly' },
+    { path: '/privacy', priority: '0.5', freq: 'monthly' },
+    { path: '/terms', priority: '0.5', freq: 'monthly' },
+  ]
+  const body = entries.map(e => `  <url><loc>${escHtml(base + e.path)}</loc><lastmod>${today}</lastmod><changefreq>${e.freq}</changefreq><priority>${e.priority}</priority></url>`).join('\n')
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.com/schemas/sitemap/0.9">\n${body}\n</urlset>`
+}
+
+export const ogBannerSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" fill="none">
+  <rect width="1200" height="630" fill="#070807"/>
+  <polygon points="740,0 1200,0 1200,420 880,350" fill="#b9a7ff"/>
+  <polygon points="820,270 1200,340 1200,630 690,540" fill="#ff6b57"/>
+  <rect x="76" y="74" width="380" height="44" fill="#c8ff00"/>
+  <text x="96" y="103" fill="#070807" font-family="monospace" font-size="22" font-weight="700" letter-spacing="3">0% ORDER COMMISSION</text>
+  <text x="76" y="255" fill="#f3efe6" font-family="sans-serif" font-size="112" font-weight="800" letter-spacing="-4">LASTCART</text>
+  <text x="76" y="340" fill="#c8ff00" font-family="sans-serif" font-size="56" font-weight="800" letter-spacing="-1">FRESH DAILY SURPLUS FOOD.</text>
+  <text x="76" y="425" fill="#b9a7ff" font-family="monospace" font-size="28" font-weight="700">15%+ OFF MRP  //  PAY AT COUNTER  //  ZERO CUT</text>
+  <rect x="76" y="485" width="440" height="66" fill="#c8ff00"/>
+  <text x="104" y="527" fill="#070807" font-family="monospace" font-size="26" font-weight="700">LASTCART.PAGES.DEV</text>
+</svg>`
