@@ -254,6 +254,10 @@ app.get('/og-banner.svg', c => {
   c.header('Cross-Origin-Resource-Policy', 'cross-origin')
   return c.body(ogBannerSvg)
 })
+app.get('/googlebeb8a1d2e0755f74.html', c => {
+  c.header('Content-Type', 'text/html; charset=utf-8')
+  return c.body('google-site-verification: googlebeb8a1d2e0755f74.html')
+})
 
 app.get('/', c => {
   applySeoHeaders(c, true, true)
