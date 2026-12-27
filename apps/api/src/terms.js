@@ -5,309 +5,576 @@ export const termsVersion = TERMS_VERSION
 
 export const homePage = `<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>LastCart — Fresh Surplus Food Deals · Zero Commission</title>
-<meta name="description" content="LastCart connects local shoppers with verified neighborhood bakeries, grocers, and kitchens offering fresh daily surplus food at 15% to 70% off with 0% order commission.">
+<title>LastCart — Hyper-Local Surplus Food Marketplace</title>
+<meta name="description" content="LastCart connects local shoppers with verified neighborhood food shops offering daily surplus at 15%+ off MRP with 0% order commission.">
 <link rel="icon" type="image/png" href="${logoUrl}">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;600;700&family=Space+Grotesk:wght@400;500;700&family=Syne:wght@700;800&display=swap">
 <style>
-:root{color-scheme:dark;--bg:#090b08;--panel:#141711;--surface:#1b1f16;--surface2:#24291d;--text:#f2f1e8;--muted:#aaae9f;--lime:#c8e337;--limeDark:#080908;--limeSoft:rgba(200,227,55,.14);--purple:#bcabff;--purpleSoft:rgba(188,171,255,.16);--coral:#ff825b;--coralSoft:rgba(255,130,91,.16)}
-*{box-sizing:border-box}
-html{scroll-behavior:smooth}
-body{margin:0;background:var(--bg);color:var(--text);font:16px/1.6 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;-webkit-font-smoothing:antialiased;overflow-x:hidden}
+:root{
+  color-scheme:dark;
+  --black:#070807;
+  --surface:#10120f;
+  --surface2:#191c17;
+  --ivory:#f3efe6;
+  --muted:#a6aa9b;
+  --neon:#c8ff00;
+  --lilac:#b9a7ff;
+  --coral:#ff6b57;
+  --font-display:'Syne',system-ui,-apple-system,sans-serif;
+  --font-serif:'Instrument Serif',Georgia,serif;
+  --font-sans:'Space Grotesk',system-ui,-apple-system,sans-serif;
+  --font-mono:'JetBrains Mono',ui-monospace,SFMono-Regular,Consolas,monospace;
+}
+*{box-sizing:border-box;border-radius:0}
+html{scroll-behavior:smooth;background:var(--black)}
+body{
+  margin:0;
+  background:var(--black);
+  color:var(--ivory);
+  font:400 16px/1.55 var(--font-sans);
+  -webkit-font-smoothing:antialiased;
+  overflow-x:hidden;
+}
 a{color:inherit;text-decoration:none}
-button{font:inherit;cursor:pointer;border:0}
-.scrollTrack{position:fixed;top:0;left:0;right:0;height:3px;z-index:80;background:rgba(255,255,255,.06);pointer-events:none}
-.scrollFill{height:100%;width:100%;transform-origin:left center;transform:scaleX(0);background:linear-gradient(90deg,var(--lime),var(--purple),var(--coral))}
-.glowOrb{position:fixed;border-radius:999px;filter:blur(90px);pointer-events:none;z-index:-1;opacity:.22;transition:transform .25s ease-out}
-.orb1{width:34rem;height:34rem;background:var(--lime);top:-12rem;left:-10rem}
-.orb2{width:30rem;height:30rem;background:var(--purple);top:18rem;right:-10rem;opacity:.2}
-.orb3{width:28rem;height:28rem;background:var(--coral);bottom:-10rem;left:22%;opacity:.16}
+button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
 
-.navWrap{position:sticky;top:0;z-index:60;background:rgba(9,11,8,.8);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px)}
-.navInner{max-width:72rem;margin:0 auto;padding:.85rem 1.25rem;display:flex;align-items:center;justify-content:space-between;gap:1rem}
-.brand{display:inline-flex;align-items:center;gap:.65rem}
-.brand img{width:36px;height:36px;border-radius:10px}
-.brandWord{font-size:1.3rem;font-weight:900;letter-spacing:-.02em;font-style:italic;color:var(--lime)}
-.menuLinks{display:flex;align-items:center;gap:.35rem;flex-wrap:wrap}
-.navItem{padding:.48rem .85rem;border-radius:999px;font-size:.86rem;font-weight:700;color:var(--muted);transition:background .18s ease,color .18s ease,transform .18s ease}
-.navItem:hover{background:var(--surface);color:var(--text);transform:translateY(-1px)}
-.navActions{display:flex;align-items:center;gap:.55rem}
-.ctaBtn{display:inline-flex;align-items:center;justify-content:center;gap:.45rem;padding:.72rem 1.15rem;border-radius:13px;font-weight:800;font-size:.88rem;letter-spacing:.01em;transition:transform .16s ease,opacity .16s ease}
-.ctaBtn:hover{transform:translateY(-1px)}
-.ctaBtn:active{transform:scale(.97)}
-.ctaLime{background:var(--lime);color:var(--limeDark)}
-.ctaPurple{background:var(--purpleSoft);color:var(--purple)}
-.ctaSurface{background:var(--surface2);color:var(--text)}
-.menuToggle{display:none;background:var(--surface);color:var(--text);padding:.55rem .85rem;border-radius:11px;font-weight:800;font-size:.85rem}
-.mobileDrawer{display:none;max-width:72rem;margin:0 auto;padding:0 1.25rem 1rem;gap:.45rem}
-.mobileDrawer.open{display:grid}
-.mobileDrawer a{padding:.75rem 1rem;border-radius:12px;background:var(--panel);font-weight:700;color:var(--text)}
-.mobileDrawer a.mobileCta{background:var(--lime);color:var(--limeDark);text-align:center}
+/* Segmented 3-color scroll progress bar — strictly zero gradients */
+.scrollBar{position:fixed;top:0;left:0;right:0;height:4px;z-index:90;display:grid;grid-template-columns:repeat(3,1fr);background:#141612;pointer-events:none}
+.scrollSeg{height:100%;transform-origin:left center;transform:scaleX(0)}
+.scrollSeg.s1{background:var(--neon)}.scrollSeg.s2{background:var(--lilac)}.scrollSeg.s3{background:var(--coral)}
 
-main{max-width:72rem;margin:0 auto;padding:1.25rem 1.25rem 4.5rem;display:grid;gap:3.5rem}
-.hero{display:grid;grid-template-columns:1.15fr .85fr;gap:2rem;align-items:center;padding:1.8rem 0 .75rem}
-.pill{display:inline-flex;align-items:center;gap:.4rem;padding:.35rem .82rem;border-radius:999px;font-size:.75rem;font-weight:800;letter-spacing:.07em;text-transform:uppercase;width:fit-content}
-.pillLime{background:var(--limeSoft);color:var(--lime)}
-.pillSolidLime{background:var(--lime);color:var(--limeDark)}
-.pillPurple{background:var(--purpleSoft);color:var(--purple)}
-.pillCoral{background:var(--coralSoft);color:var(--coral)}
-.heroTitle{margin:.85rem 0 0;font-size:clamp(2.2rem,5.2vw,3.9rem);line-height:1.02;letter-spacing:-.035em;font-weight:900}
-.heroTitle span{color:var(--lime)}
-.heroCopy{margin:1rem 0 0;font-size:1.06rem;color:var(--muted);max-width:36rem}
-.heroBtns{display:flex;gap:.75rem;flex-wrap:wrap;margin-top:1.4rem}
-.statsRow{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:.75rem;margin-top:1.6rem}
-.statTile{background:var(--panel);border-radius:16px;padding:.95rem;display:grid;gap:.2rem}
-.statVal{font-size:1.45rem;font-weight:900;line-height:1.1;color:var(--lime)}
-.statVal.purple{color:var(--purple)}.statVal.coral{color:var(--coral)}
-.statLbl{font-size:.75rem;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+/* Abstract Solid Neon, Lilac & Coral Geometric Backdrop (zero gradients, zero blur) */
+.geoStage{position:fixed;inset:0;z-index:0;pointer-events:none;overflow:hidden;background:var(--black)}
+.geoStage svg{position:absolute;will-change:transform}
+.geoTopRight{top:-6vh;right:-8vw;width:62vw;max-width:860px;min-width:340px;height:auto}
+.geoMidLeft{top:34vh;left:-10vw;width:44vw;max-width:620px;min-width:260px;height:auto}
+.geoBottomRight{bottom:-12vh;right:-6vw;width:54vw;max-width:740px;min-width:300px;height:auto}
 
-.stage{position:relative;display:grid;gap:.85rem;perspective:900px}
-.dealFloat{background:var(--panel);border-radius:22px;padding:1.15rem;display:grid;gap:.65rem;box-shadow:0 22px 45px rgba(0,0,0,.45);will-change:transform;transition:transform .28s cubic-bezier(.22,.61,.36,1)}
-.dealFloatTop{display:flex;justify-content:space-between;align-items:center;gap:.5rem}
-.dealName{font-size:1.15rem;font-weight:900;margin:0}
-.dealShop{font-size:.82rem;color:var(--muted)}
-.dealPriceRow{display:flex;align-items:baseline;justify-content:space-between;gap:.75rem}
-.dealPrice{font-size:1.65rem;font-weight:900;color:var(--lime)}
-.dealMrp{font-size:.88rem;color:var(--muted);text-decoration:line-through;margin-left:.45rem}
-.dealBanner{background:linear-gradient(135deg,#1f260c 0%,#141711 55%,#221c3a 100%);border-radius:22px;padding:1.15rem;display:flex;align-items:center;justify-content:space-between;gap:.85rem}
-.qrBox{background:#f2f1e8;color:#080908;border-radius:12px;padding:.55rem .75rem;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-weight:900;font-size:.95rem;letter-spacing:.08em}
+.pageLayer{position:relative;z-index:2}
 
-.section{display:grid;gap:1.3rem}
-.secHead{display:grid;gap:.45rem;max-width:44rem}
-.secTitle{margin:0;font-size:clamp(1.6rem,3.4vw,2.45rem);line-height:1.1;letter-spacing:-.025em;font-weight:900}
-.secCopy{margin:0;color:var(--muted);font-size:.98rem}
+/* Header Navigation — Asymmetric architectural strip with underline wipe & zero pills */
+.navBar{position:sticky;top:0;z-index:70;background:var(--black)}
+.navInner{
+  max-width:92rem;margin:0 auto;padding:1rem clamp(1.25rem,4vw,3.5rem);
+  display:flex;align-items:center;justify-content:space-between;gap:1.5rem;
+}
+.brand{display:inline-flex;align-items:center;gap:.8rem}
+.brand img{width:38px;height:38px;display:block;background:var(--neon);padding:2px}
+.brandText{font-family:var(--font-display);font-weight:800;font-size:1.35rem;letter-spacing:-.04em;text-transform:uppercase;color:var(--ivory)}
+.brandTag{font-family:var(--font-mono);font-size:.66rem;font-weight:700;letter-spacing:.18em;color:var(--neon);text-transform:uppercase}
 
-.stepsGrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1rem}
-.stepCard{background:var(--panel);border-radius:22px;padding:1.35rem;display:grid;gap:.7rem;align-content:start}
-.stepNum{width:38px;height:38px;border-radius:12px;display:inline-flex;align-items:center;justify-content:center;font-weight:900;font-size:.95rem}
-.stepCard h3{margin:0;font-size:1.15rem;font-weight:800}
-.stepCard p{margin:0;color:var(--muted);font-size:.92rem}
+.navMenu{display:flex;align-items:center;gap:clamp(1rem,2vw,2.2rem)}
+.navLink{
+  position:relative;display:inline-flex;align-items:center;gap:.45rem;padding:.35rem 0;
+  font-family:var(--font-mono);font-size:.73rem;font-weight:700;letter-spacing:.16em;text-transform:uppercase;color:var(--ivory);
+}
+.navLink span.idx{color:var(--lilac)}
+.navLink::after{
+  content:"";position:absolute;left:0;bottom:0;height:2px;width:0;
+  background:var(--neon);transition:width .24s cubic-bezier(.22,.61,.36,1);
+}
+.navLink:hover::after{width:100%}
+.navLink:hover{color:var(--neon)}
 
-.roleTabs{display:inline-flex;gap:.45rem;background:var(--panel);padding:.4rem;border-radius:14px;width:fit-content}
-.roleTab{padding:.6rem 1rem;border-radius:10px;background:transparent;color:var(--muted);font-weight:800;font-size:.86rem;transition:background .18s ease,color .18s ease}
-.roleTab.activeLime{background:var(--lime);color:var(--limeDark)}
-.roleTab.activePurple{background:var(--purple);color:#120d22}
-.featureGrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1rem}
-.featureGrid[hidden]{display:none}
-.featCard{background:var(--panel);border-radius:20px;padding:1.25rem;display:grid;gap:.55rem;align-content:start}
-.featCard h3{margin:0;font-size:1.05rem;font-weight:800}
-.featCard p{margin:0;color:var(--muted);font-size:.9rem}
+.navRight{display:flex;align-items:center;gap:.65rem}
+.menuBtn{
+  display:none;padding:.72rem 1rem;background:var(--lilac);color:var(--black);
+  font-family:var(--font-mono);font-size:.75rem;font-weight:700;letter-spacing:.15em;text-transform:uppercase;
+}
+.drawer{display:none;background:var(--surface);padding:1rem clamp(1.25rem,4vw,3.5rem) 1.5rem}
+.drawer.open{display:grid;gap:.5rem}
+.drawer a{padding:.85rem 1rem;background:var(--black);font-family:var(--font-mono);font-size:.82rem;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--ivory)}
+.drawer a.drawerLime{background:var(--neon);color:var(--black)}
 
-.billingHero{background:linear-gradient(145deg,#1b220d 0%,#141711 58%,#221b3a 100%);border-radius:26px;padding:1.85rem;display:grid;grid-template-columns:1.2fr .8fr;gap:1.5rem;align-items:center}
-.menuCardGrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.85rem}
-.navCard{background:var(--surface);border-radius:18px;padding:1.1rem;display:grid;gap:.4rem;transition:transform .16s ease,background .16s ease}
-.navCard:hover{transform:translateY(-2px);background:var(--surface2)}
-.navCard h3{margin:0;font-size:1rem;color:var(--lime)}
-.navCard.purple h3{color:var(--purple)}.navCard.coral h3{color:var(--coral)}
-.navCard p{margin:0;font-size:.85rem;color:var(--muted)}
+/* Rectangular Architectural Buttons — ZERO pills, offset block hover */
+.btn{
+  position:relative;display:inline-flex;align-items:center;justify-content:space-between;gap:1.1rem;
+  padding:1.05rem 1.45rem;
+  font-family:var(--font-mono);font-size:.8rem;font-weight:700;letter-spacing:.15em;text-transform:uppercase;
+  transition:transform .18s cubic-bezier(.22,.61,.36,1),background .18s ease,color .18s ease;
+}
+.btn:hover{transform:translate(-4px,-4px)}
+.btn:active{transform:translate(0,0)}
+.btnNeon{background:var(--neon);color:var(--black);box-shadow:6px 6px 0 var(--lilac)}
+.btnNeon:hover{box-shadow:10px 10px 0 var(--coral)}
+.btnLilac{background:var(--lilac);color:var(--black);box-shadow:6px 6px 0 var(--coral)}
+.btnLilac:hover{box-shadow:10px 10px 0 var(--neon)}
+.btnCoral{background:var(--coral);color:var(--black);box-shadow:6px 6px 0 var(--neon)}
+.btnDark{background:var(--surface2);color:var(--ivory);box-shadow:6px 6px 0 var(--neon)}
+.btnSmall{padding:.75rem 1.1rem;font-size:.73rem;box-shadow:4px 4px 0 var(--coral)}
+.btnSmall:hover{box-shadow:7px 7px 0 var(--lilac)}
 
-.reveal{opacity:0;transform:translateY(28px) scale(.97);transition:opacity .7s cubic-bezier(.22,.61,.36,1),transform .7s cubic-bezier(.22,.61,.36,1)}
-.reveal.revealLeft{transform:translateX(-28px)}
-.reveal.revealRight{transform:translateX(28px)}
-.reveal.in{opacity:1;transform:translate3d(0,0,0) scale(1)}
+/* Container & Asymmetric Hero */
+.wrap{max-width:92rem;margin:0 auto;padding:0 clamp(1.25rem,4vw,3.5rem)}
+.hero{padding:clamp(2.2rem,5vw,4.5rem) 0 clamp(3rem,6vw,5.5rem);display:grid;gap:clamp(2rem,4vw,3.5rem)}
+.heroMeta{
+  display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:1rem;
+}
+.monoStamp{
+  display:inline-flex;align-items:center;gap:.65rem;padding:.45rem .85rem;
+  background:var(--lilac);color:var(--black);
+  font-family:var(--font-mono);font-size:.72rem;font-weight:700;letter-spacing:.16em;text-transform:uppercase;
+}
+.monoStamp.coral{background:var(--coral);color:var(--black)}
+.monoStamp.neon{background:var(--neon);color:var(--black)}
+.monoNote{font-family:var(--font-mono);font-size:.72rem;letter-spacing:.16em;text-transform:uppercase;color:var(--muted)}
 
-.footer{max-width:72rem;margin:0 auto;padding:1.5rem 1.25rem 3rem;display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap;color:var(--muted);font-size:.86rem}
-.footerLinks{display:flex;gap:1rem;flex-wrap:wrap}
-.footerLinks a:hover{color:var(--lime)}
+.heroDisplay{margin:0;display:grid;gap:.04em}
+.displayLine{
+  display:block;
+  font-family:var(--font-display);font-weight:800;
+  font-size:clamp(3.3rem,10.8vw,9.8rem);
+  line-height:.88;letter-spacing:-.045em;text-transform:uppercase;
+  will-change:transform;
+}
+.displayLine.indent{padding-left:clamp(0rem,10vw,11rem);color:var(--lilac)}
+.displayLine.rightPush{padding-left:clamp(0rem,22vw,24rem);color:var(--neon)}
+.serifMix{
+  font-family:var(--font-serif);font-style:italic;font-weight:400;
+  text-transform:lowercase;letter-spacing:-.02em;color:var(--coral);
+  font-size:1.12em;padding-right:.06em;
+}
 
-@media (max-width:900px){
-  .hero,.billingHero{grid-template-columns:1fr}
-  .stepsGrid,.featureGrid,.menuCardGrid{grid-template-columns:1fr}
-  .statsRow{grid-template-columns:repeat(2,minmax(0,1fr))}
-  .menuLinks{display:none}
-  .menuToggle{display:inline-flex}
+.heroLower{
+  display:grid;grid-template-columns:5fr 7fr;gap:clamp(1.5rem,3vw,3rem);align-items:end;
+}
+.heroCopyBlock{
+  background:var(--surface);padding:clamp(1.4rem,2.6vw,2.2rem);
+  display:grid;gap:1.35rem;
+  box-shadow:-10px 10px 0 var(--coral);
+}
+.heroLead{margin:0;font-size:clamp(1.02rem,1.45vw,1.22rem);line-height:1.55;color:var(--ivory)}
+.heroActions{display:flex;gap:1rem;flex-wrap:wrap}
+
+.factsAsym{
+  display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:1rem;align-items:stretch;
+}
+.factBlock{padding:1.35rem;display:grid;gap:.55rem;align-content:space-between}
+.factA{grid-column:span 7;background:var(--neon);color:var(--black)}
+.factB{grid-column:span 5;background:var(--lilac);color:var(--black);transform:translateY(-14px)}
+.factC{grid-column:span 5;background:var(--coral);color:var(--black);transform:translateY(8px)}
+.factD{grid-column:span 7;background:var(--surface2);color:var(--ivory)}
+.factNum{font-family:var(--font-display);font-weight:800;font-size:clamp(2.2rem,4.5vw,3.6rem);line-height:.92;letter-spacing:-.04em}
+.factLbl{font-family:var(--font-mono);font-size:.72rem;font-weight:700;letter-spacing:.14em;text-transform:uppercase}
+.factSub{font-size:.88rem;line-height:1.4;opacity:.92}
+
+/* Kinetic Solid Ticker Strip (zero gradient) */
+.tickerBand{
+  background:var(--neon);color:var(--black);overflow:hidden;
+  padding:1rem 0;transform:rotate(-1.2deg) scale(1.02);margin:1.5rem 0 3rem;
+}
+.tickerTrack{display:flex;gap:2.5rem;width:max-content;animation:marquee 24s linear infinite}
+.tickerItem{
+  font-family:var(--font-mono);font-size:.86rem;font-weight:700;letter-spacing:.18em;text-transform:uppercase;white-space:nowrap;
+  display:inline-flex;align-items:center;gap:2.5rem;
+}
+.tickerMark{display:inline-block;width:12px;height:12px;background:var(--coral)}
+@keyframes marquee{0%{transform:translateX(0)}100%{transform:translateX(-50%)}}
+
+/* Section Headers — Editorial Asymmetric */
+.sec{padding:clamp(3rem,6vw,6rem) 0;display:grid;gap:clamp(2rem,4vw,3.2rem)}
+.secHeader{display:grid;grid-template-columns:4fr 8fr;gap:1.5rem;align-items:end}
+.secIndex{font-family:var(--font-mono);font-size:.78rem;font-weight:700;letter-spacing:.2em;text-transform:uppercase;color:var(--lilac);display:block;margin-bottom:.75rem}
+.secTitle{
+  margin:0;font-family:var(--font-display);font-weight:800;
+  font-size:clamp(2.3rem,6vw,5.2rem);line-height:.92;letter-spacing:-.04em;text-transform:uppercase;
+}
+.secTitle em{font-family:var(--font-serif);font-style:italic;font-weight:400;text-transform:lowercase;color:var(--neon)}
+.secLead{margin:0;font-size:1.05rem;color:var(--muted);max-width:32rem;justify-self:end}
+
+/* Asymmetric 12-Col Staggered Process Rows (NO symmetric 3-cards) */
+.flowStack{display:grid;gap:clamp(1.5rem,3vw,2.5rem)}
+.flowRow{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:1.1rem;align-items:stretch}
+.stepBigNum{
+  font-family:var(--font-display);font-weight:800;font-size:clamp(4rem,8vw,7.5rem);
+  line-height:.82;letter-spacing:-.05em;padding:1.25rem;display:flex;align-items:flex-end;
+}
+.stepPanel{padding:clamp(1.5rem,3vw,2.5rem);display:grid;gap:1rem;align-content:space-between}
+.stepPanel h3{margin:0;font-family:var(--font-display);font-weight:800;font-size:clamp(1.5rem,2.8vw,2.35rem);line-height:1.02;letter-spacing:-.03em;text-transform:uppercase}
+.stepPanel p{margin:0;font-size:1rem;line-height:1.58}
+.stepAside{padding:1.5rem;display:grid;gap:.75rem;align-content:space-between;font-family:var(--font-mono);font-size:.78rem;letter-spacing:.1em;text-transform:uppercase}
+
+.r1Num{grid-column:span 2;background:var(--neon);color:var(--black)}
+.r1Main{grid-column:span 6;background:var(--surface);color:var(--ivory)}
+.r1Aside{grid-column:span 4;background:var(--lilac);color:var(--black)}
+
+.r2Aside{grid-column:span 4;background:var(--coral);color:var(--black)}
+.r2Main{grid-column:span 6;background:var(--surface2);color:var(--ivory)}
+.r2Num{grid-column:span 2;background:var(--lilac);color:var(--black)}
+
+.r3Num{grid-column:span 3;background:var(--coral);color:var(--black)}
+.r3Main{grid-column:span 5;background:var(--neon);color:var(--black)}
+.r3Aside{grid-column:span 4;background:var(--surface);color:var(--ivory);box-shadow:8px 8px 0 var(--lilac)}
+
+/* Interactive Role Section — Left Sticky Display + Right Staggered Blocks */
+.roleLayout{display:grid;grid-template-columns:5fr 7fr;gap:clamp(1.8rem,4vw,4rem);align-items:start}
+.roleSticky{position:sticky;top:6rem;display:grid;gap:1.5rem}
+.tabBar{display:grid;grid-template-columns:1fr 1fr;gap:.75rem}
+.tabBtn{
+  padding:1.05rem 1.2rem;text-align:left;background:var(--surface);color:var(--ivory);
+  font-family:var(--font-mono);font-size:.78rem;font-weight:700;letter-spacing:.14em;text-transform:uppercase;
+  transition:background .18s ease,color .18s ease,transform .18s ease;
+}
+.tabBtn:hover{transform:translate(-3px,-3px)}
+.tabBtn.activeNeon{background:var(--neon);color:var(--black);box-shadow:5px 5px 0 var(--coral)}
+.tabBtn.activeLilac{background:var(--lilac);color:var(--black);box-shadow:5px 5px 0 var(--neon)}
+
+.bentoAsym{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:1rem}
+.bentoAsym[hidden]{display:none}
+.bTile{padding:clamp(1.4rem,2.4vw,2.1rem);display:grid;gap:.85rem;align-content:space-between}
+.bTile h3{margin:0;font-family:var(--font-display);font-weight:800;font-size:clamp(1.35rem,2.2vw,1.95rem);line-height:1.05;letter-spacing:-.025em;text-transform:uppercase}
+.bTile p{margin:0;font-size:.96rem;line-height:1.52}
+.bTag{font-family:var(--font-mono);font-size:.7rem;font-weight:700;letter-spacing:.16em;text-transform:uppercase}
+.bSpan7{grid-column:span 7}.bSpan5{grid-column:span 5}
+.bObsidian{background:var(--surface);color:var(--ivory)}
+.bLilac{background:var(--lilac);color:var(--black)}
+.bCoral{background:var(--coral);color:var(--black)}
+.bNeon{background:var(--neon);color:var(--black)}
+.bOffsetDown{transform:translateY(16px)}
+
+/* Full-Bleed Solid Lilac & Coral Web Portal + Safety Band */
+.portalSection{background:var(--lilac);color:var(--black);padding:clamp(3.2rem,6vw,5.5rem) 0;margin-top:2rem}
+.portalGrid{display:grid;grid-template-columns:7fr 5fr;gap:clamp(1.5rem,4vw,3.5rem);align-items:start}
+.portalTitle{
+  margin:0;font-family:var(--font-display);font-weight:800;
+  font-size:clamp(2.5rem,6.5vw,5.6rem);line-height:.9;letter-spacing:-.045em;text-transform:uppercase;
+}
+.portalCopy{margin:1.25rem 0 0;font-size:1.05rem;max-width:34rem;line-height:1.58}
+.portalLinks{display:grid;gap:1rem}
+.portalCard{
+  display:grid;gap:.45rem;padding:1.45rem;background:var(--black);color:var(--ivory);
+  transition:transform .18s cubic-bezier(.22,.61,.36,1),box-shadow .18s ease;
+  box-shadow:6px 6px 0 var(--coral);
+}
+.portalCard:hover{transform:translate(-4px,-4px);box-shadow:10px 10px 0 var(--neon)}
+.portalCard h3{margin:0;font-family:var(--font-display);font-weight:800;font-size:1.28rem;letter-spacing:-.02em;text-transform:uppercase;color:var(--neon)}
+.portalCard.coralCard h3{color:var(--coral)}
+.portalCard.ivoryCard h3{color:var(--lilac)}
+.portalCard p{margin:0;font-size:.9rem;color:var(--muted)}
+
+/* Monumental Footer */
+.footer{background:var(--black);padding:clamp(3rem,5vw,4.5rem) 0 2.5rem}
+.footerTop{display:grid;grid-template-columns:7fr 5fr;gap:2rem;align-items:end;padding-bottom:2.5rem}
+.footerCol{display:grid;gap:.55rem;justify-self:end;text-align:right}
+.footerCol a{font-family:var(--font-mono);font-size:.8rem;font-weight:700;letter-spacing:.15em;text-transform:uppercase;color:var(--ivory)}
+.footerCol a:hover{color:var(--neon)}
+.megaWord{
+  margin:0;font-family:var(--font-display);font-weight:800;
+  font-size:clamp(3.6rem,16.5vw,15rem);line-height:.82;letter-spacing:-.055em;
+  text-transform:uppercase;color:var(--coral);user-select:none;
+}
+.megaWord span{color:var(--neon)}
+.footerNote{margin-top:1.25rem;font-family:var(--font-mono);font-size:.72rem;letter-spacing:.14em;text-transform:uppercase;color:var(--muted)}
+
+/* Scroll Reveal */
+.reveal{opacity:0;transform:translateY(38px);transition:opacity .7s cubic-bezier(.22,.61,.36,1),transform .7s cubic-bezier(.22,.61,.36,1)}
+.reveal.in{opacity:1;transform:translate3d(0,0,0)}
+
+@media (max-width:960px){
+  .navMenu{display:none}
+  .menuBtn{display:inline-flex}
+  .heroLower,.secHeader,.roleLayout,.portalGrid,.footerTop{grid-template-columns:1fr}
+  .secLead,.footerCol{justify-self:start;text-align:left}
+  .roleSticky{position:static}
+  .factA,.factB,.factC,.factD,.r1Num,.r1Main,.r1Aside,.r2Aside,.r2Main,.r2Num,.r3Num,.r3Main,.r3Aside,.bSpan7,.bSpan5{grid-column:span 12;transform:none}
+  .displayLine.indent,.displayLine.rightPush{padding-left:0}
+  .factB,.factC,.bOffsetDown{transform:none}
 }
 @media (prefers-reduced-motion:reduce){
   html{scroll-behavior:auto}
-  .reveal,.dealFloat,.glowOrb{transition:none;transform:none;opacity:1}
+  .tickerTrack{animation:none}
+  .reveal,.geoStage svg,.displayLine{transition:none;transform:none;opacity:1}
 }
 </style>
-<div class="scrollTrack"><div id="scrollFill" class="scrollFill"></div></div>
-<div id="orb1" class="glowOrb orb1"></div>
-<div id="orb2" class="glowOrb orb2"></div>
-<div id="orb3" class="glowOrb orb3"></div>
 
-<header class="navWrap">
-  <div class="navInner">
-    <a class="brand" href="/"><img src="${logoUrl}" alt="LastCart"><span class="brandWord">LASTCART</span></a>
-    <nav class="menuLinks" aria-label="Main navigation">
-      <a class="navItem" href="#how-it-works">How It Works</a>
-      <a class="navItem" href="#features">Features</a>
-      <a class="navItem" href="#safety">Safety</a>
-      <a class="navItem" href="/billing">Web Billing</a>
-      <a class="navItem" href="/privacy">Privacy Policy</a>
-      <a class="navItem" href="/terms">Terms</a>
-    </nav>
-    <div class="navActions">
-      <a class="ctaBtn ctaLime" href="/billing">Billing Portal</a>
-      <button id="menuToggle" type="button" class="menuToggle" aria-expanded="false" aria-controls="mobileDrawer">Menu</button>
-    </div>
-  </div>
-  <nav id="mobileDrawer" class="mobileDrawer" aria-label="Mobile menu">
-    <a href="#how-it-works">How It Works</a>
-    <a href="#features">Shopper &amp; Shopkeeper Features</a>
-    <a href="#safety">AI Safety &amp; Trust</a>
-    <a href="/privacy">Privacy Policy &amp; Account Deletion</a>
-    <a href="/terms">Marketplace Terms</a>
-    <a class="mobileCta" href="/billing">Open Web Billing Portal</a>
-  </nav>
-</header>
+<div class="scrollBar"><div id="s1" class="scrollSeg s1"></div><div id="s2" class="scrollSeg s2"></div><div id="s3" class="scrollSeg s3"></div></div>
 
-<main>
-  <section class="hero">
-    <div class="reveal in">
-      <span class="pill pillLime">0% ORDER COMMISSION · HYPER-LOCAL FOOD RESCUE</span>
-      <h1 class="heroTitle">Rescue fresh daily surplus at <span>last-hour prices</span>.</h1>
-      <p class="heroCopy">LastCart connects nearby shoppers with verified neighborhood bakeries, produce stalls, dairies, and kitchens. Shops turn unsold end-of-day stock into instant footfall; shoppers save 15% to 70%+ and pay directly at pickup.</p>
-      <div class="heroBtns">
-        <a class="ctaBtn ctaLime" href="/billing">Shopkeeper Web Billing</a>
-        <a class="ctaBtn ctaPurple" href="#how-it-works">See How LastCart Works</a>
-        <a class="ctaBtn ctaSurface" href="lastcart://">Open Mobile App</a>
-      </div>
-      <div class="statsRow">
-        <div class="statTile"><span class="statVal">0%</span><span class="statLbl">Store Commission</span></div>
-        <div class="statTile"><span class="statVal purple">15–70%</span><span class="statLbl">Daily Savings</span></div>
-        <div class="statTile"><span class="statVal coral">15 sec</span><span class="statLbl">Voice-to-List</span></div>
-        <div class="statTile"><span class="statVal">QR</span><span class="statLbl">Instant Counter Verify</span></div>
-      </div>
-    </div>
+<!-- Abstract Solid Neon, Lilac & Coral SVG Backdrop -->
+<div class="geoStage" aria-hidden="true">
+  <svg id="geo1" class="geoTopRight" data-speed="0.16" viewBox="0 0 800 600" fill="none">
+    <polygon points="440,0 800,0 800,320 560,260" fill="#b9a7ff" fill-opacity="0.22"/>
+    <polygon points="560,180 800,240 800,520 470,410" fill="#ff6b57" fill-opacity="0.18"/>
+    <rect x="330" y="95" width="160" height="44" transform="rotate(-14 330 95)" fill="#c8ff00" fill-opacity="0.26"/>
+    <circle cx="670" cy="145" r="74" fill="#c8ff00" fill-opacity="0.18"/>
+  </svg>
+  <svg id="geo2" class="geoMidLeft" data-speed="-0.12" viewBox="0 0 600 600" fill="none">
+    <polygon points="0,80 340,180 240,420 0,340" fill="#ff6b57" fill-opacity="0.16"/>
+    <rect x="90" y="290" width="290" height="90" transform="rotate(11 90 290)" fill="#b9a7ff" fill-opacity="0.2"/>
+    <circle cx="145" cy="165" r="56" fill="#c8ff00" fill-opacity="0.2"/>
+  </svg>
+  <svg id="geo3" class="geoBottomRight" data-speed="0.1" viewBox="0 0 700 500" fill="none">
+    <polygon points="220,120 700,40 700,460 350,480" fill="#c8ff00" fill-opacity="0.12"/>
+    <rect x="380" y="190" width="240" height="140" transform="rotate(-9 380 190)" fill="#b9a7ff" fill-opacity="0.18"/>
+    <circle cx="515" cy="340" r="68" fill="#ff6b57" fill-opacity="0.2"/>
+  </svg>
+</div>
 
-    <div id="heroStage" class="stage reveal revealRight in">
-      <article class="dealFloat" data-parallax="0.06">
-        <div class="dealFloatTop">
-          <span class="pill pillSolidLime">-55% OFF · HAPPY HOUR DROP</span>
-          <span class="pill pillCoral">EXPIRES IN 45M</span>
-        </div>
-        <h2 class="dealName">Artisan Sourdough Loaf · Veg</h2>
-        <span class="dealShop">The Bakehouse · 0.4 km away · Pay Cash / UPI at counter</span>
-        <div class="dealPriceRow">
-          <div><span class="dealPrice">₹54</span><span class="dealMrp">₹120</span></div>
-          <span class="pill pillPurple">4 LEFT</span>
-        </div>
-      </article>
-
-      <article class="dealFloat" data-parallax="-0.04">
-        <div class="dealFloatTop">
-          <span class="pill pillPurple">SURPRISE BAG · CURATED</span>
-          <span class="pill pillLime">VEGAN / EGGLESS</span>
-        </div>
-        <h2 class="dealName">Evening Bakery Surprise Bag (4 Items)</h2>
-        <span class="dealShop">Croissants, multigrain buns &amp; muffins before closing</span>
-        <div class="dealPriceRow">
-          <div><span class="dealPrice">₹99</span><span class="dealMrp">₹240</span></div>
-          <span class="pill pillLime">15%+ FLOOR GUARANTEED</span>
-        </div>
-      </article>
-
-      <div class="dealBanner" data-parallax="0.03">
+<div class="pageLayer">
+  <header class="navBar">
+    <div class="navInner">
+      <a class="brand" href="/">
+        <img src="${logoUrl}" alt="LastCart">
         <div>
-          <span class="pill pillLime">SINGLE-USE PICKUP PASS</span>
-          <p class="dealShop" style="margin:.45rem 0 0;color:var(--text)">Show QR or 6-char code at the counter — stock updates live.</p>
+          <div class="brandText">LASTCART</div>
+          <div class="brandTag">SURPLUS MARKETPLACE</div>
         </div>
-        <div class="qrBox">A7K9M2</div>
+      </a>
+      <nav class="navMenu" aria-label="Main navigation">
+        <a class="navLink" href="#how-it-works"><span class="idx">01</span>How It Works</a>
+        <a class="navLink" href="#roles"><span class="idx">02</span>Roles</a>
+        <a class="navLink" href="#portal"><span class="idx">03</span>Web Billing</a>
+        <a class="navLink" href="/privacy"><span class="idx">04</span>Privacy</a>
+        <a class="navLink" href="/terms"><span class="idx">05</span>Terms</a>
+      </nav>
+      <div class="navRight">
+        <a class="btn btnNeon btnSmall" href="/billing">Billing Portal <span>&#8599;</span></a>
+        <button id="menuBtn" type="button" class="menuBtn" aria-expanded="false" aria-controls="drawer">Menu</button>
       </div>
     </div>
-  </section>
+    <nav id="drawer" class="drawer" aria-label="Mobile menu">
+      <a href="#how-it-works">01 // How LastCart Works</a>
+      <a href="#roles">02 // Shoppers &amp; Shopkeepers</a>
+      <a href="/privacy">03 // Privacy Policy &amp; Account Deletion</a>
+      <a href="/terms">04 // Marketplace Terms</a>
+      <a class="drawerLime" href="/billing">Open Web Billing Portal &#8599;</a>
+    </nav>
+  </header>
 
-  <section id="how-it-works" class="section">
-    <div class="secHead reveal">
-      <span class="pill pillPurple">WHAT LASTCART DOES</span>
-      <h2 class="secTitle">Three steps from surplus shelf to happy customer</h2>
-      <p class="secCopy">Built for speed on real neighborhood shops — no slow onboarding, no delivery middleman markups, and zero commission on pickups.</p>
-    </div>
-    <div class="stepsGrid">
-      <article class="stepCard reveal" style="transition-delay:.05s">
-        <span class="stepNum pillSolidLime">01</span>
-        <h3>List in 15 seconds (EN / HI / MR)</h3>
-        <p>Shopkeepers speak or type items — e.g. <em>“10 pav bhaji buns expiring tomorrow, MRP 80, sell 45”</em> — or pack a Surprise Bag. Automated AI safety checks review listings instantly.</p>
-      </article>
-      <article class="stepCard reveal" style="transition-delay:.14s">
-        <span class="stepNum" style="background:var(--purple);color:#120d22">02</span>
-        <h3>Shoppers discover &amp; lock deals</h3>
-        <p>Browse by Deal Radar map, Veg/Vegan/Eggless/Jain filters, Happy Hour price drops, or Smart Craving Alerts — then reserve a pickup hold without paying app markups.</p>
-      </article>
-      <article class="stepCard reveal" style="transition-delay:.23s">
-        <span class="stepNum" style="background:var(--coral);color:#180904">03</span>
-        <h3>Pay the shop, scan QR, zero cut</h3>
-        <p>Customer visits the shop, pays Cash or Shop UPI directly at the counter, and the shopkeeper scans the QR or 6-char code to redeem and decrement stock automatically.</p>
-      </article>
-    </div>
-  </section>
-
-  <section id="features" class="section">
-    <div class="secHead reveal">
-      <span class="pill pillLime">BUILT FOR BOTH SIDES OF THE COUNTER</span>
-      <h2 class="secTitle">Explore shopper &amp; shopkeeper capabilities</h2>
-      <div class="roleTabs" role="tablist" aria-label="Choose role features">
-        <button id="tabShoppers" type="button" class="roleTab activeLime" role="tab" aria-selected="true">For Shoppers</button>
-        <button id="tabShopkeepers" type="button" class="roleTab" role="tab" aria-selected="false">For Shopkeepers</button>
+  <main>
+    <section class="wrap hero">
+      <div class="heroMeta">
+        <span class="monoStamp">0% ORDER COMMISSION // PAY AT COUNTER</span>
+        <span class="monoNote">VERIFIED SHOPS &middot; EN / HI / MR VOICE-TO-LIST</span>
       </div>
-    </div>
 
-    <div id="panelShoppers" class="featureGrid">
-      <article class="featCard reveal"><span class="pill pillLime">DEAL RADAR</span><h3>Nearby Shops &amp; Live Map</h3><p>Pinpoint open neighborhood stores within 1–25 km, check live closing countdowns, and navigate straight to pickup.</p></article>
-      <article class="featCard reveal"><span class="pill pillPurple">CRAVING ALERTS</span><h3>Notify Me If It Drops</h3><p>Set alerts like <em>“Paneer or Sourdough within 5 km at 40%+ off”</em> and receive real-time pushes the moment stock lands.</p></article>
-      <article class="featCard reveal"><span class="pill pillCoral">SMART FILTERS</span><h3>Dietary &amp; Similarity Match</h3><p>Filter cleanly by Veg, Non-Veg, Vegan, Eggless, or Jain, and discover similar nearby items automatically.</p></article>
-    </div>
+      <h1 class="heroDisplay" aria-label="Fresh daily surplus food. Zero cut.">
+        <span class="displayLine" data-shift="0.06">FRESH DAILY</span>
+        <span class="displayLine indent" data-shift="-0.08"><em class="serifMix">surplus</em> FOOD.</span>
+        <span class="displayLine rightPush" data-shift="0.05">ZERO CUT.</span>
+      </h1>
 
-    <div id="panelShopkeepers" class="featureGrid" hidden>
-      <article class="featCard reveal"><span class="pill pillPurple">VOICE-TO-LIST</span><h3>Speak in Hindi, Marathi, or English</h3><p>Hold the mic to auto-fill product name, stock, MRP, discounted price, and expiry dates for products or Surprise Bags.</p></article>
-      <article class="featCard reveal"><span class="pill pillLime">HAPPY HOUR &amp; FLYERS</span><h3>Auto Last-Hour Drops &amp; Posters</h3><p>Schedule an automatic pre-closing discount boost and generate 9:16 WhatsApp / Instagram Story flyers with one tap.</p></article>
-      <article class="featCard reveal"><span class="pill pillCoral">LIVE STOCK &amp; QR</span><h3>Fast Counter Handover</h3><p>Inspect reserved items before confirming, scan back-to-back QR pickups, or bulk clear expiring items at closing.</p></article>
-    </div>
-  </section>
+      <div class="heroLower">
+        <div class="heroCopyBlock reveal in">
+          <p class="heroLead">LastCart connects neighborhood shoppers directly with verified local bakeries, grocers, dairies, and kitchens turning unsold end-of-day stock into hyper-local pickup offers.</p>
+          <div class="heroActions">
+            <a class="btn btnNeon" href="/billing">Web Billing Portal <span>&#8599;</span></a>
+            <a class="btn btnLilac" href="#how-it-works">How It Works <span>&#8595;</span></a>
+          </div>
+        </div>
 
-  <section id="safety" class="section">
-    <div class="secHead reveal">
-      <span class="pill pillCoral">SAFETY, PRIVACY &amp; WEB ACCOUNT HUB</span>
-      <h2 class="secTitle">Fast AI moderation &amp; transparent billing</h2>
-    </div>
-    <div class="billingHero reveal">
-      <div>
-        <span class="pill pillPurple">WEB BILLING &amp; RECEIPTS</span>
-        <h3 style="margin:.75rem 0 .45rem;font-size:1.55rem">Manage shop plans, receipts, and account policies</h3>
-        <p class="secCopy">Every verified shop gets 3 complimentary listing credits. Upgrade to Pro Monthly, Pro Annual, or single non-expiring credits on the web portal, view/print itemized receipts, and sync instantly back to your app.</p>
-        <div class="heroBtns" style="margin-top:1.15rem">
-          <a class="ctaBtn ctaLime" href="/billing">Open Web Billing Portal</a>
-          <a class="ctaBtn ctaSurface" href="/privacy#delete-account">Account Deletion Info</a>
+        <div class="factsAsym reveal in">
+          <div class="factBlock factA">
+            <span class="factLbl">PLATFORM FEE PER PICKUP</span>
+            <span class="factNum">0%</span>
+            <span class="factSub">Shoppers pay Cash or Shop UPI directly at the counter.</span>
+          </div>
+          <div class="factBlock factB">
+            <span class="factLbl">MARKDOWN RULE</span>
+            <span class="factNum">15%+</span>
+            <span class="factSub">Minimum discount floor on every listing &amp; Surprise Bag.</span>
+          </div>
+          <div class="factBlock factC">
+            <span class="factLbl">STARTER ACCESS</span>
+            <span class="factNum">3 FREE</span>
+            <span class="factSub">Complimentary listing credits for every verified shop.</span>
+          </div>
+          <div class="factBlock factD">
+            <span class="factLbl">COUNTER HANDOVER</span>
+            <span class="factNum">QR + CODE</span>
+            <span class="factSub">Single-use pickup token verified at counter; stock updates live.</span>
+          </div>
         </div>
       </div>
-      <div class="menuCardGrid" style="grid-template-columns:1fr">
-        <a class="navCard" href="/billing"><h3>Web Billing &amp; Receipts &rarr;</h3><p>Sign in with Email or Google to view active passes, switch plans, or download receipts.</p></a>
-        <a class="navCard purple" href="/privacy"><h3>Privacy Policy &amp; Data Safety &rarr;</h3><p>See exactly how location, camera, mic, and account deletion work on iOS &amp; Android.</p></a>
-        <a class="navCard coral" href="/terms"><h3>Marketplace Terms &amp; Rules &rarr;</h3><p>Automated food-safety checks, prohibited items policy, and 0% pickup commission terms.</p></a>
+    </section>
+
+    <div class="tickerBand" aria-hidden="true">
+      <div class="tickerTrack">
+        <span class="tickerItem">ZERO COMMISSION PICKUPS <i class="tickerMark"></i> 15%+ DISCOUNT FLOOR <i class="tickerMark"></i> EN · HI · MR VOICE-TO-LIST <i class="tickerMark"></i> DEAL RADAR MAP <i class="tickerMark"></i> HAPPY HOUR DROPS <i class="tickerMark"></i> SINGLE-USE QR VERIFY <i class="tickerMark"></i> WORKERS AI SAFETY CHECKS</span>
+        <span class="tickerItem">ZERO COMMISSION PICKUPS <i class="tickerMark"></i> 15%+ DISCOUNT FLOOR <i class="tickerMark"></i> EN · HI · MR VOICE-TO-LIST <i class="tickerMark"></i> DEAL RADAR MAP <i class="tickerMark"></i> HAPPY HOUR DROPS <i class="tickerMark"></i> SINGLE-USE QR VERIFY <i class="tickerMark"></i> WORKERS AI SAFETY CHECKS</span>
       </div>
     </div>
-  </section>
-</main>
 
-<footer class="footer">
-  <span>&copy; 2026 LastCart · Hyper-Local Surplus Marketplace</span>
-  <div class="footerLinks">
-    <a href="/billing">Web Billing</a>
-    <a href="/privacy">Privacy Policy</a>
-    <a href="/privacy#delete-account">Delete Account</a>
-    <a href="/terms">Terms of Service</a>
-  </div>
-</footer>
+    <section id="how-it-works" class="wrap sec">
+      <div class="secHeader reveal">
+        <div>
+          <span class="secIndex">01 // ARCHITECTURE</span>
+          <h2 class="secTitle">BUILT FOR <em>real</em> SHOPS.</h2>
+        </div>
+        <p class="secLead">No middleman delivery fleet, no warehouse markups, and no daily admin bloat. Three direct mechanics connect surplus shelves to nearby footfall.</p>
+      </div>
+
+      <div class="flowStack">
+        <div class="flowRow reveal">
+          <div class="stepBigNum r1Num">01</div>
+          <article class="stepPanel r1Main">
+            <h3>Speak or pack surplus in English, Hindi, or Marathi</h3>
+            <p>Hold the mic in Voice-to-List to populate product name, stock, MRP, discounted price, and expiry date, or bundle multiple items inside a Surprise Bag. Every item requires Veg, Non-Veg, Vegan, Eggless, or Jain tagging and passes automated Workers AI text and photo safety checks.</p>
+          </article>
+          <aside class="stepAside r1Aside">
+            <span>INPUT CHANNELS</span>
+            <span>VOICE-TO-LIST (EN / HI / MR) &middot; SURPRISE BAGS &middot; 9:16 WHATSAPP &amp; IG STORY FLYERS</span>
+          </aside>
+        </div>
+
+        <div class="flowRow reveal">
+          <aside class="stepAside r2Aside">
+            <span>PRICE &amp; DISCOVERY</span>
+            <span>MINIMUM 15% OFF MRP FLOOR &middot; OPTIONAL HAPPY HOUR EXTRA DROP UP TO 2 DAYS PRIOR</span>
+          </aside>
+          <article class="stepPanel r2Main">
+            <h3>Discover live neighborhood drops by Radar or Craving Alerts</h3>
+            <p>Shoppers filter nearby open shops on Deal Radar by dietary tags and distance, or set Smart Craving Alerts for specific foods and discount thresholds to trigger push alerts the moment matching stock goes live.</p>
+          </article>
+          <div class="stepBigNum r2Num">02</div>
+        </div>
+
+        <div class="flowRow reveal">
+          <div class="stepBigNum r3Num">03</div>
+          <article class="stepPanel r3Main">
+            <h3>Pay the counter directly. Scan QR to redeem.</h3>
+            <p>Shoppers lock a pickup reservation, arrive at the store before closing, and pay Cash or Shop UPI straight to the merchant. Scanning the single-use QR or 6-character code deducts live inventory immediately.</p>
+          </article>
+          <aside class="stepAside r3Aside">
+            <span>SETTLEMENT</span>
+            <span>0% ORDER CUT &middot; BULK CLOSING-TIME STOCK CLEARANCE &middot; LIVE INVENTORY SYNC</span>
+          </aside>
+        </div>
+      </div>
+    </section>
+
+    <section id="roles" class="wrap sec">
+      <div class="roleLayout">
+        <div class="roleSticky reveal">
+          <div>
+            <span class="secIndex">02 // TWO INTERFACES</span>
+            <h2 class="secTitle">SHOPPERS <em>&amp;</em> SHOPS.</h2>
+          </div>
+          <p class="secLead" style="justify-self:start">One mobile app switches cleanly between local deal discovery and full counter-ready merchant operations.</p>
+          <div class="tabBar" role="tablist" aria-label="Choose role features">
+            <button id="tabShoppers" type="button" class="tabBtn activeNeon" role="tab" aria-selected="true">For Shoppers</button>
+            <button id="tabShopkeepers" type="button" class="tabBtn" role="tab" aria-selected="false">For Shopkeepers</button>
+          </div>
+        </div>
+
+        <div>
+          <div id="panelShoppers" class="bentoAsym">
+            <article class="bTile bSpan7 bNeon reveal in">
+              <span class="bTag">01 // DEAL RADAR</span>
+              <h3>Live local map &amp; open-shop hours</h3>
+              <p>See active neighborhood stores near your location, check live opening and closing times, and jump straight to directions before pickup closes.</p>
+            </article>
+            <article class="bTile bSpan5 bLilac bOffsetDown reveal in">
+              <span class="bTag">02 // CRAVING ALERTS</span>
+              <h3>Trigger-based food alerts</h3>
+              <p>Watch for specific items within your radius and target discount percentage instead of checking feeds manually.</p>
+            </article>
+            <article class="bTile bSpan5 bCoral reveal in">
+              <span class="bTag">03 // DIETARY RULES</span>
+              <h3>Veg, Vegan, Eggless &amp; Jain</h3>
+              <p>Mandatory dietary classification lets shoppers filter deals cleanly with zero guesswork.</p>
+            </article>
+            <article class="bTile bSpan7 bObsidian bOffsetDown reveal in">
+              <span class="bTag">04 // PICKUP PASS</span>
+              <h3>Zero app payment markups</h3>
+              <p>Reserve stock in-app, receive a single-use QR and 6-character code, and pay the shopkeeper directly on arrival.</p>
+            </article>
+          </div>
+
+          <div id="panelShopkeepers" class="bentoAsym" hidden>
+            <article class="bTile bSpan7 bLilac">
+              <span class="bTag">01 // VOICE-TO-LIST</span>
+              <h3>Speak once in EN, HI, or MR</h3>
+              <p>Dictate quantities, MRP, discounted price, and expiry dates — or add multiple Surprise Bag items sequentially by voice.</p>
+            </article>
+            <article class="bTile bSpan5 bCoral bOffsetDown">
+              <span class="bTag">02 // HAPPY HOUR</span>
+              <h3>Automated price boosts</h3>
+              <p>Schedule an additional pre-closing cut starting at 15%+ extra off up to 2 days ahead of expiry, with push notifications to followers.</p>
+            </article>
+            <article class="bTile bSpan5 bNeon">
+              <span class="bTag">03 // STORY FLYERS</span>
+              <h3>9:16 Status &amp; Story exports</h3>
+              <p>Generate and save high-contrast promotional images with shop name, discount, and deep link ready for WhatsApp or Instagram.</p>
+            </article>
+            <article class="bTile bSpan7 bObsidian bOffsetDown">
+              <span class="bTag">04 // COUNTER VERIFY</span>
+              <h3>Back-to-back QR &amp; bulk closing clear</h3>
+              <p>Inspect reserved pickup details before confirming, decrement stock automatically per scan, or hold to bulk mark closing stock out.</p>
+            </article>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="portal" class="portalSection">
+      <div class="wrap portalGrid">
+        <div class="reveal">
+          <span class="monoStamp">03 // WEB ACCOUNT &amp; SAFETY HUB</span>
+          <h2 class="portalTitle" style="margin-top:1rem">BILLING, PRIVACY &amp; SAFETY.</h2>
+          <p class="portalCopy">Every verified shop receives 3 complimentary listing credits. Upgrades to Pro Monthly, Pro Annual, or single non-expiring credits happen securely on the web portal, email itemized receipts automatically, and sync immediately to iOS and Android.</p>
+          <div class="heroActions" style="margin-top:1.75rem">
+            <a class="btn btnDark" href="/billing">Open Web Billing Portal <span>&#8599;</span></a>
+            <a class="btn btnCoral" href="/privacy#delete-account">Account Deletion <span>&#8594;</span></a>
+          </div>
+        </div>
+
+        <div class="portalLinks reveal">
+          <a class="portalCard" href="/billing">
+            <h3>Web Billing &amp; Receipts &#8594;</h3>
+            <p>Sign in with Email or Google to inspect active plans, purchase credits via Razorpay, or download itemized receipts.</p>
+          </a>
+          <a class="portalCard ivoryCard" href="/privacy">
+            <h3>Privacy Policy &amp; Data Safety &#8594;</h3>
+            <p>Full disclosure of location, camera, microphone, push notifications, and in-app / manual account deletion.</p>
+          </a>
+          <a class="portalCard coralCard" href="/terms">
+            <h3>Marketplace Rules &amp; Terms &#8594;</h3>
+            <p>Automated Workers AI text &amp; photo moderation rules, allergen duties, and 0% pickup commission terms.</p>
+          </a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="wrap">
+      <div class="footerTop">
+        <div>
+          <span class="monoStamp neon">04 // NAVIGATION</span>
+          <p class="footerNote">&copy; 2026 LastCart &middot; Package <code>com.lastcart.mobile</code> &middot; Hosted on Cloudflare</p>
+        </div>
+        <div class="footerCol">
+          <a href="/billing">Web Billing Portal &#8599;</a>
+          <a href="/privacy">Privacy Policy</a>
+          <a href="/privacy#delete-account">Delete Account</a>
+          <a href="/terms">Marketplace Terms</a>
+        </div>
+      </div>
+      <div class="megaWord" aria-hidden="true">LAST<span>CART</span></div>
+    </div>
+  </footer>
+</div>
 
 <script>
-const scrollFill = document.getElementById('scrollFill');
-const orb1 = document.getElementById('orb1');
-const orb2 = document.getElementById('orb2');
-const orb3 = document.getElementById('orb3');
-const parallaxCards = Array.from(document.querySelectorAll('[data-parallax]'));
+const s1 = document.getElementById('s1');
+const s2 = document.getElementById('s2');
+const s3 = document.getElementById('s3');
+const geos = Array.from(document.querySelectorAll('.geoStage svg'));
+const shifts = Array.from(document.querySelectorAll('[data-shift]'));
 const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-const menuToggle = document.getElementById('menuToggle');
-const mobileDrawer = document.getElementById('mobileDrawer');
-if (menuToggle && mobileDrawer) {
-  menuToggle.addEventListener('click', () => {
-    const open = mobileDrawer.classList.toggle('open');
-    menuToggle.setAttribute('aria-expanded', String(open));
+const menuBtn = document.getElementById('menuBtn');
+const drawer = document.getElementById('drawer');
+if (menuBtn && drawer) {
+  menuBtn.addEventListener('click', () => {
+    const open = drawer.classList.toggle('open');
+    menuBtn.setAttribute('aria-expanded', String(open));
   });
-  mobileDrawer.querySelectorAll('a').forEach(a => a.addEventListener('click', () => {
-    mobileDrawer.classList.remove('open');
-    menuToggle.setAttribute('aria-expanded', 'false');
+  drawer.querySelectorAll('a').forEach(a => a.addEventListener('click', () => {
+    drawer.classList.remove('open');
+    menuBtn.setAttribute('aria-expanded', 'false');
   }));
 }
 
@@ -317,13 +584,13 @@ const panelShoppers = document.getElementById('panelShoppers');
 const panelShopkeepers = document.getElementById('panelShopkeepers');
 function switchRole(role) {
   const isShopper = role === 'shoppers';
-  tabShoppers.className = 'roleTab' + (isShopper ? ' activeLime' : '');
-  tabShopkeepers.className = 'roleTab' + (!isShopper ? ' activePurple' : '');
+  tabShoppers.className = 'tabBtn' + (isShopper ? ' activeNeon' : '');
+  tabShopkeepers.className = 'tabBtn' + (!isShopper ? ' activeLilac' : '');
   tabShoppers.setAttribute('aria-selected', String(isShopper));
   tabShopkeepers.setAttribute('aria-selected', String(!isShopper));
   panelShoppers.hidden = !isShopper;
   panelShopkeepers.hidden = isShopper;
-  (isShopper ? panelShoppers : panelShopkeepers).querySelectorAll('.reveal').forEach(el => el.classList.add('in'));
+  (isShopper ? panelShoppers : panelShopkeepers).querySelectorAll('.bTile').forEach(el => el.classList.add('in'));
 }
 if (tabShoppers && tabShopkeepers) {
   tabShoppers.addEventListener('click', () => switchRole('shoppers'));
@@ -341,34 +608,39 @@ if (reduced || !('IntersectionObserver' in window)) {
         io.unobserve(entry.target);
       }
     });
-  }, { threshold: 0.12, rootMargin: '0px 0px -32px 0px' });
+  }, { threshold: 0.1, rootMargin: '0px 0px -24px 0px' });
   revealEls.forEach(el => io.observe(el));
 }
 
 let ticking = false;
-function onScrollFrame() {
+function frame() {
   ticking = false;
-  const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+  const max = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
   const y = window.scrollY || 0;
-  const progress = Math.min(1, Math.max(0, y / maxScroll));
-  if (scrollFill) scrollFill.style.transform = 'scaleX(' + progress.toFixed(4) + ')';
+  const p = Math.min(1, Math.max(0, y / max));
+  if (s1) s1.style.transform = 'scaleX(' + Math.min(1, p * 3).toFixed(4) + ')';
+  if (s2) s2.style.transform = 'scaleX(' + Math.max(0, Math.min(1, (p - 0.333) * 3)).toFixed(4) + ')';
+  if (s3) s3.style.transform = 'scaleX(' + Math.max(0, Math.min(1, (p - 0.666) * 3)).toFixed(4) + ')';
   if (reduced) return;
-  if (orb1) orb1.style.transform = 'translate3d(' + (progress * 45).toFixed(1) + 'px,' + (y * 0.14).toFixed(1) + 'px,0)';
-  if (orb2) orb2.style.transform = 'translate3d(' + (-progress * 40).toFixed(1) + 'px,' + (-y * 0.09).toFixed(1) + 'px,0)';
-  if (orb3) orb3.style.transform = 'translate3d(0,' + (-y * 0.12).toFixed(1) + 'px,0)';
-  parallaxCards.forEach(card => {
-    const rate = parseFloat(card.getAttribute('data-parallax') || '0');
-    const shift = Math.max(-24, Math.min(24, y * rate));
-    card.style.transform = 'translate3d(0,' + shift.toFixed(1) + 'px,0)';
+  geos.forEach((g, idx) => {
+    const sp = parseFloat(g.getAttribute('data-speed') || '0');
+    const dy = (y * sp).toFixed(1);
+    const rot = ((idx % 2 === 0 ? 1 : -1) * p * 12).toFixed(2);
+    g.style.transform = 'translate3d(0,' + dy + 'px,0) rotate(' + rot + 'deg)';
+  });
+  shifts.forEach(line => {
+    const rate = parseFloat(line.getAttribute('data-shift') || '0');
+    const dx = Math.max(-48, Math.min(48, y * rate)).toFixed(1);
+    line.style.transform = 'translate3d(' + dx + 'px,0,0)';
   });
 }
 window.addEventListener('scroll', () => {
   if (!ticking) {
     ticking = true;
-    requestAnimationFrame(onScrollFrame);
+    requestAnimationFrame(frame);
   }
 }, { passive: true });
-onScrollFrame();
+frame();
 </script>
 </html>`
 

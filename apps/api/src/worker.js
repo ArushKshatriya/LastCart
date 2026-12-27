@@ -219,7 +219,7 @@ app.get('/v1/capabilities', c => {
 
 app.get('/', c => {
   c.header('Referrer-Policy', 'no-referrer')
-  c.header('Content-Security-Policy', "default-src 'none'; img-src data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'")
+  c.header('Content-Security-Policy', "default-src 'none'; img-src data:; font-src https://fonts.gstatic.com; script-src 'unsafe-inline'; style-src 'unsafe-inline' https://fonts.googleapis.com; base-uri 'none'; frame-ancestors 'none'")
   return c.html(homePage)
 })
 app.get('/terms', c => {
