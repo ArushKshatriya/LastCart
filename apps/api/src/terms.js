@@ -1055,15 +1055,9 @@ export function robotsTxt({ origin = 'https://lastcart.pages.dev', disallowAll =
 export function sitemapXml(origin = 'https://lastcart.pages.dev') {
   const base = String(origin || 'https://lastcart.pages.dev').replace(/\/$/, '')
   const today = '2026-12-27'
-  const entries = [
-    { path: '/', priority: '1.0', freq: 'daily' },
-    { path: '/download', priority: '0.9', freq: 'weekly' },
-    { path: '/billing', priority: '0.8', freq: 'weekly' },
-    { path: '/privacy', priority: '0.5', freq: 'monthly' },
-    { path: '/terms', priority: '0.5', freq: 'monthly' },
-  ]
-  const body = entries.map(e => `  <url><loc>${escHtml(base + e.path)}</loc><lastmod>${today}</lastmod><changefreq>${e.freq}</changefreq><priority>${e.priority}</priority></url>`).join('\n')
-  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.com/schemas/sitemap/0.9">\n${body}\n</urlset>`
+  const entries = ['/', '/download', '/billing', '/privacy', '/terms']
+  const body = entries.map(p => `  <url><loc>${escHtml(base + p)}</loc><lastmod>${today}</lastmod></url>`).join('\n')
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.com/schemas/sitemap/0.9">\n${body}\n</urlset>\n`
 }
 
 export const ogBannerSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" fill="none">

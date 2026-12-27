@@ -238,8 +238,10 @@ app.get('/robots.txt', c => {
   return c.text(robotsTxt({ origin: canonicalOrigin(c), disallowAll: isWorkersHost(c) }))
 })
 app.get('/sitemap.xml', c => {
-  applySeoHeaders(c, true, true)
+  if (isWorkersHost(c)) c.header('X-Robots-Tag', 'noindex, nofollow')
   c.header('Content-Type', 'application/xml; charset=utf-8')
+  c.header('Cache-Control', 'public, max-age=300')
+  c.header('Cross-Origin-Resource-Policy', 'cross-origin')
   return c.body(sitemapXml(canonicalOrigin(c)))
 })
 app.get('/brand-icon.png', c => {
