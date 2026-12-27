@@ -28,15 +28,19 @@ export const homePage = `<!doctype html><html lang="en"><meta charset="utf-8">
   --font-mono:'JetBrains Mono',ui-monospace,SFMono-Regular,Consolas,monospace;
 }
 *{box-sizing:border-box;border-radius:0}
-html{scroll-behavior:smooth;background:var(--black)}
+html{scroll-behavior:smooth;background:var(--black);width:100%;max-width:100%;overflow-x:hidden;overflow-x:clip}
 body{
   margin:0;
+  width:100%;
+  max-width:100%;
   background:var(--black);
   color:var(--ivory);
   font:400 16px/1.55 var(--font-sans);
   -webkit-font-smoothing:antialiased;
   overflow-x:hidden;
+  overflow-x:clip;
 }
+main,section,article,aside,.wrap,.hero,.heroLower,.factsAsym,.flowRow,.roleLayout,.bentoAsym,.portalGrid,.footerTop,.stepPanel,.stepAside,.bTile{min-width:0;max-width:100%}
 a{color:inherit;text-decoration:none}
 button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
 
@@ -48,11 +52,11 @@ button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
 /* Abstract Solid Neon, Lilac & Coral Geometric Backdrop (zero gradients, zero blur) */
 .geoStage{position:fixed;inset:0;z-index:0;pointer-events:none;overflow:hidden;background:var(--black)}
 .geoStage svg{position:absolute;will-change:transform}
-.geoTopRight{top:-6vh;right:-8vw;width:62vw;max-width:860px;min-width:340px;height:auto}
-.geoMidLeft{top:34vh;left:-10vw;width:44vw;max-width:620px;min-width:260px;height:auto}
-.geoBottomRight{bottom:-12vh;right:-6vw;width:54vw;max-width:740px;min-width:300px;height:auto}
+.geoTopRight{top:-6vh;right:-8vw;width:62vw;max-width:860px;height:auto}
+.geoMidLeft{top:34vh;left:-10vw;width:44vw;max-width:620px;height:auto}
+.geoBottomRight{bottom:-12vh;right:-6vw;width:54vw;max-width:740px;height:auto}
 
-.pageLayer{position:relative;z-index:2}
+.pageLayer{position:relative;z-index:2;width:100%;max-width:100%;overflow-x:clip}
 
 /* Header Navigation — Asymmetric architectural strip with underline wipe & zero pills */
 .navBar{position:sticky;top:0;z-index:70;background:var(--black)}
@@ -125,7 +129,7 @@ button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
 .displayLine{
   display:block;
   font-family:var(--font-display);font-weight:800;
-  font-size:clamp(3.3rem,10.8vw,9.8rem);
+  font-size:clamp(2rem,9.6vw,9.8rem);
   line-height:.88;letter-spacing:-.045em;text-transform:uppercase;
   will-change:transform;
 }
@@ -143,7 +147,7 @@ button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
 .heroCopyBlock{
   background:var(--surface);padding:clamp(1.4rem,2.6vw,2.2rem);
   display:grid;gap:1.35rem;
-  box-shadow:-10px 10px 0 var(--coral);
+  box-shadow:8px 8px 0 var(--coral);
 }
 .heroLead{margin:0;font-size:clamp(1.02rem,1.45vw,1.22rem);line-height:1.55;color:var(--ivory)}
 .heroActions{display:flex;gap:1rem;flex-wrap:wrap}
@@ -160,10 +164,11 @@ button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
 .factLbl{font-family:var(--font-mono);font-size:.72rem;font-weight:700;letter-spacing:.14em;text-transform:uppercase}
 .factSub{font-size:.88rem;line-height:1.4;opacity:.92}
 
-/* Kinetic Solid Ticker Strip (zero gradient) */
+/* Kinetic Solid Ticker Strip clipped cleanly inside viewport */
+.tickerWrap{width:100%;max-width:100%;overflow:hidden;padding:1.25rem 0;margin:1rem 0 2.5rem}
 .tickerBand{
   background:var(--neon);color:var(--black);overflow:hidden;
-  padding:1rem 0;transform:rotate(-1.2deg) scale(1.02);margin:1.5rem 0 3rem;
+  padding:1rem 0;transform:rotate(-1.2deg) scale(1.02);
 }
 .tickerTrack{display:flex;gap:2.5rem;width:max-content;animation:marquee 24s linear infinite}
 .tickerItem{
@@ -262,8 +267,8 @@ button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
 .footerCol a:hover{color:var(--neon)}
 .megaWord{
   margin:0;font-family:var(--font-display);font-weight:800;
-  font-size:clamp(3.6rem,16.5vw,15rem);line-height:.82;letter-spacing:-.055em;
-  text-transform:uppercase;color:var(--coral);user-select:none;
+  font-size:clamp(2.1rem,13.5vw,14rem);line-height:.84;letter-spacing:-.05em;
+  text-transform:uppercase;color:var(--coral);user-select:none;max-width:100%;overflow:hidden;
 }
 .megaWord span{color:var(--neon)}
 .footerNote{margin-top:1.25rem;font-family:var(--font-mono);font-size:.72rem;letter-spacing:.14em;text-transform:uppercase;color:var(--muted)}
@@ -279,8 +284,30 @@ button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
   .secLead,.footerCol{justify-self:start;text-align:left}
   .roleSticky{position:static}
   .factA,.factB,.factC,.factD,.r1Num,.r1Main,.r1Aside,.r2Aside,.r2Main,.r2Num,.r3Num,.r3Main,.r3Aside,.bSpan7,.bSpan5{grid-column:span 12;transform:none}
+  .displayLine{font-size:clamp(1.9rem,8.8vw,4.5rem);line-height:.94}
   .displayLine.indent,.displayLine.rightPush{padding-left:0}
   .factB,.factC,.bOffsetDown{transform:none}
+}
+@media (max-width:640px){
+  .navInner,.wrap,.drawer{padding-left:1rem;padding-right:1rem}
+  .navRight .btnSmall{display:none}
+  .brand img{width:34px;height:34px}
+  .brandText{font-size:1.12rem}
+  .brandTag{font-size:.58rem;letter-spacing:.12em}
+  .hero{padding-top:1.5rem;gap:1.5rem}
+  .displayLine{font-size:clamp(1.75rem,8.1vw,2.65rem);line-height:.95}
+  .secTitle,.portalTitle{font-size:clamp(1.85rem,8.2vw,2.85rem);line-height:.96}
+  .stepBigNum{font-size:clamp(2.8rem,12vw,4rem);padding:1rem}
+  .heroCopyBlock{box-shadow:5px 5px 0 var(--coral)}
+  .heroActions{display:grid;grid-template-columns:1fr;gap:.85rem}
+  .heroActions .btn{width:100%;box-shadow:4px 4px 0 var(--lilac)}
+  .heroActions .btnLilac{box-shadow:4px 4px 0 var(--coral)}
+  .heroActions .btnCoral{box-shadow:4px 4px 0 var(--neon)}
+  .btn:hover{transform:none}
+  .portalCard{box-shadow:4px 4px 0 var(--coral)}
+  .r3Aside{box-shadow:5px 5px 0 var(--lilac)}
+  .tabBtn{padding:.85rem .75rem;font-size:.7rem;letter-spacing:.1em}
+  .megaWord{font-size:clamp(2rem,11.6vw,3.5rem);line-height:.9}
 }
 @media (prefers-reduced-motion:reduce){
   html{scroll-behavior:auto}
@@ -389,10 +416,12 @@ button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
       </div>
     </section>
 
-    <div class="tickerBand" aria-hidden="true">
-      <div class="tickerTrack">
-        <span class="tickerItem">ZERO COMMISSION PICKUPS <i class="tickerMark"></i> 15%+ DISCOUNT FLOOR <i class="tickerMark"></i> EN · HI · MR VOICE-TO-LIST <i class="tickerMark"></i> DEAL RADAR MAP <i class="tickerMark"></i> HAPPY HOUR DROPS <i class="tickerMark"></i> SINGLE-USE QR VERIFY <i class="tickerMark"></i> WORKERS AI SAFETY CHECKS</span>
-        <span class="tickerItem">ZERO COMMISSION PICKUPS <i class="tickerMark"></i> 15%+ DISCOUNT FLOOR <i class="tickerMark"></i> EN · HI · MR VOICE-TO-LIST <i class="tickerMark"></i> DEAL RADAR MAP <i class="tickerMark"></i> HAPPY HOUR DROPS <i class="tickerMark"></i> SINGLE-USE QR VERIFY <i class="tickerMark"></i> WORKERS AI SAFETY CHECKS</span>
+    <div class="tickerWrap" aria-hidden="true">
+      <div class="tickerBand">
+        <div class="tickerTrack">
+          <span class="tickerItem">ZERO COMMISSION PICKUPS <i class="tickerMark"></i> 15%+ DISCOUNT FLOOR <i class="tickerMark"></i> EN · HI · MR VOICE-TO-LIST <i class="tickerMark"></i> DEAL RADAR MAP <i class="tickerMark"></i> HAPPY HOUR DROPS <i class="tickerMark"></i> SINGLE-USE QR VERIFY <i class="tickerMark"></i> WORKERS AI SAFETY CHECKS</span>
+          <span class="tickerItem">ZERO COMMISSION PICKUPS <i class="tickerMark"></i> 15%+ DISCOUNT FLOOR <i class="tickerMark"></i> EN · HI · MR VOICE-TO-LIST <i class="tickerMark"></i> DEAL RADAR MAP <i class="tickerMark"></i> HAPPY HOUR DROPS <i class="tickerMark"></i> SINGLE-USE QR VERIFY <i class="tickerMark"></i> WORKERS AI SAFETY CHECKS</span>
+        </div>
       </div>
     </div>
 
@@ -629,6 +658,10 @@ function frame() {
     g.style.transform = 'translate3d(0,' + dy + 'px,0) rotate(' + rot + 'deg)';
   });
   shifts.forEach(line => {
+    if (window.innerWidth <= 960) {
+      line.style.transform = '';
+      return;
+    }
     const rate = parseFloat(line.getAttribute('data-shift') || '0');
     const dx = Math.max(-48, Math.min(48, y * rate)).toFixed(1);
     line.style.transform = 'translate3d(' + dx + 'px,0,0)';
