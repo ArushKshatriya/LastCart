@@ -4,7 +4,7 @@ import { billingOverview, createBillingPortalHubSession, createCheckoutSession, 
 import { renderBillingAccountHubPage, renderBillingPortalPage, renderBillingReceiptPage, renderBillingShopPickerPage, renderPublicBillingLandingPage } from './billing-portal.js'
 import { sendTransactionalEmail } from './mail.js'
 import { inspectListingSafety } from './listing-safety.js'
-import { homePage, privacyPage, termsPage, termsVersion } from './terms.js'
+import { homePage, privacyPage, renderDownloadPage, safeExternalHttpsUrl, termsPage, termsVersion } from './terms.js'
 import { accountRequestHeaders, authSettings } from './auth-settings.js'
 import {
   firebaseDeleteAccount, firebaseResendVerification, firebaseResetPassword,
@@ -231,6 +231,38 @@ app.get('/privacy', c => {
   c.header('Referrer-Policy', 'no-referrer')
   c.header('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'")
   return c.html(privacyPage)
+})
+app.get('/download', c => {
+  c.header('Referrer-Policy', 'no-referrer')
+  c.header('Content-Security-Policy', "default-src 'none'; img-src data:; font-src https://fonts.gstatic.com; style-src 'unsafe-inline' https://fonts.googleapis.com; base-uri 'none'; frame-ancestors 'none'")
+  return c.html(renderDownloadPage({ platform: c.req.query('platform') || '', env: c.env }))
+})
+app.get('/install', c => c.redirect('/download', 302))
+app.get('/download/android', c => {
+  const target = safeExternalHttpsUrl(c.env.ANDROID_STORE_URL) || safeExternalHttpsUrl(c.env.ANDROID_APK_URL)
+  if (target) return c.redirect(target, 302)
+  c.header('Referrer-Policy', 'no-referrer')
+  c.header('Content-Security-Policy', "default-src 'none'; img-src data:; font-src https://fonts.gstatic.com; style-src 'unsafe-inline' https://fonts.googleapis.com; base-uri 'none'; frame-ancestors 'none'")
+  return c.html(renderDownloadPage({ platform: 'android', env: c.env }))
+})
+app.get('/download/ios', c => {
+  const target = safeExternalHttpsUrl(c.env.IOS_STORE_URL)
+  if (target) return c.redirect(target, 302)
+  c.header('Referrer-Policy', 'no-referrer')
+  c.header('Content-Security-Policy', "default-src 'none'; img-src data:; font-src https://fonts.gstatic.com; style-src 'unsafe-inline' https://fonts.googleapis.com; base-uri 'none'; frame-ancestors 'none'")
+  return c.html(renderDownloadPage({ platform: 'ios', env: c.env }))
+})
+app.get('/v1/app/version', c => {
+  const origin = (c.env.BETTER_AUTH_URL || new URL(c.req.url).origin).replace(/\/$/, '')
+  return c.json({
+    packageName: 'com.lastcart.mobile',
+    latestVersion: String(c.env.LATEST_APP_VERSION || '1.0.0').trim() || '1.0.0',
+    minVersion: String(c.env.MIN_APP_VERSION || '1.0.0').trim() || '1.0.0',
+    androidStoreUrl: safeExternalHttpsUrl(c.env.ANDROID_STORE_URL),
+    androidApkUrl: safeExternalHttpsUrl(c.env.ANDROID_APK_URL),
+    iosStoreUrl: safeExternalHttpsUrl(c.env.IOS_STORE_URL),
+    downloadPageUrl: `${origin}/download`,
+  })
 })
 app.get('/deal/:id', async c => {
   const batchId = id.safeParse(c.req.param('id'))

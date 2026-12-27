@@ -65,7 +65,7 @@ button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
   display:flex;align-items:center;justify-content:space-between;gap:1.5rem;
 }
 .brand{display:inline-flex;align-items:center;gap:.8rem}
-.brand img{width:38px;height:38px;display:block;background:var(--neon);padding:2px}
+.brand img{width:40px;height:40px;display:block;background:transparent;padding:0;object-fit:contain}
 .brandText{font-family:var(--font-display);font-weight:800;font-size:1.35rem;letter-spacing:-.04em;text-transform:uppercase;color:var(--ivory)}
 .brandTag{font-family:var(--font-mono);font-size:.66rem;font-weight:700;letter-spacing:.18em;color:var(--neon);text-transform:uppercase}
 
@@ -243,6 +243,15 @@ button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
 .bNeon{background:var(--neon);color:var(--black)}
 .bOffsetDown{transform:translateY(16px)}
 
+/* Asymmetric Mobile App Installer Matrix */
+.installGrid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:1.25rem;align-items:stretch}
+.installCard{padding:clamp(1.6rem,3vw,2.6rem);display:grid;gap:1.25rem;align-content:space-between}
+.installAndroid{grid-column:span 7;background:var(--surface);color:var(--ivory);box-shadow:8px 8px 0 var(--neon)}
+.installIos{grid-column:span 5;background:var(--coral);color:var(--black);box-shadow:8px 8px 0 var(--lilac)}
+.installCard h3{margin:0;font-family:var(--font-display);font-weight:800;font-size:clamp(1.8rem,3.5vw,2.85rem);line-height:.95;letter-spacing:-.035em;text-transform:uppercase}
+.installCard p{margin:0;font-size:.98rem;line-height:1.55}
+.installMeta{font-family:var(--font-mono);font-size:.72rem;font-weight:700;letter-spacing:.15em;text-transform:uppercase;opacity:.88}
+
 /* Full-Bleed Solid Lilac & Coral Web Portal + Safety Band */
 .portalSection{background:var(--lilac);color:var(--black);padding:clamp(3.2rem,6vw,5.5rem) 0;margin-top:2rem}
 .portalGrid{display:grid;grid-template-columns:7fr 5fr;gap:clamp(1.5rem,4vw,3.5rem);align-items:start}
@@ -291,7 +300,7 @@ button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
   .flowRow{gap:.45rem}
   .stepBigNum{flex-direction:row;align-items:center;justify-content:space-between}
   .r2Num{order:-2}.r2Main{order:-1}.r2Aside{order:1}
-  .factA,.factB,.factC,.factD,.r1Num,.r1Main,.r1Aside,.r2Aside,.r2Main,.r2Num,.r3Num,.r3Main,.r3Aside,.bSpan7,.bSpan5{grid-column:span 12;transform:none}
+  .factA,.factB,.factC,.factD,.r1Num,.r1Main,.r1Aside,.r2Aside,.r2Main,.r2Num,.r3Num,.r3Main,.r3Aside,.bSpan7,.bSpan5,.installAndroid,.installIos{grid-column:span 12;transform:none}
   .displayLine{font-size:clamp(1.9rem,8.8vw,4.5rem);line-height:.94}
   .displayLine.indent,.displayLine.rightPush{padding-left:0}
   .factB,.factC,.bOffsetDown{transform:none}
@@ -313,6 +322,8 @@ button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
   .heroActions .btnCoral{box-shadow:4px 4px 0 var(--neon)}
   .btn:hover{transform:none}
   .portalCard{box-shadow:4px 4px 0 var(--coral)}
+  .installAndroid{box-shadow:5px 5px 0 var(--neon)}
+  .installIos{box-shadow:5px 5px 0 var(--lilac)}
   .r3Aside{box-shadow:5px 5px 0 var(--lilac)}
   .tabBtn{padding:.85rem .75rem;font-size:.7rem;letter-spacing:.1em}
   .megaWord{font-size:clamp(2rem,11.6vw,3.5rem);line-height:.9}
@@ -359,9 +370,9 @@ button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
       <nav class="navMenu" aria-label="Main navigation">
         <a class="navLink" href="#how-it-works"><span class="idx">01</span>How It Works</a>
         <a class="navLink" href="#roles"><span class="idx">02</span>Roles</a>
-        <a class="navLink" href="#portal"><span class="idx">03</span>Web Billing</a>
-        <a class="navLink" href="/privacy"><span class="idx">04</span>Privacy</a>
-        <a class="navLink" href="/terms"><span class="idx">05</span>Terms</a>
+        <a class="navLink" href="#download"><span class="idx">03</span>Install</a>
+        <a class="navLink" href="/billing"><span class="idx">04</span>Web Billing</a>
+        <a class="navLink" href="/privacy"><span class="idx">05</span>Privacy</a>
       </nav>
       <div class="navRight">
         <a class="btn btnNeon btnSmall" href="/billing">Billing Portal <span>&#8599;</span></a>
@@ -371,8 +382,9 @@ button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
     <nav id="drawer" class="drawer" aria-label="Mobile menu">
       <a href="#how-it-works">01 // How LastCart Works</a>
       <a href="#roles">02 // Shoppers &amp; Shopkeepers</a>
-      <a href="/privacy">03 // Privacy Policy &amp; Account Deletion</a>
-      <a href="/terms">04 // Marketplace Terms</a>
+      <a href="#download">03 // Install Android &amp; iOS</a>
+      <a href="/privacy">04 // Privacy Policy &amp; Account Deletion</a>
+      <a href="/terms">05 // Marketplace Terms</a>
       <a class="drawerLime" href="/billing">Open Web Billing Portal &#8599;</a>
     </nav>
   </header>
@@ -394,8 +406,8 @@ button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
         <div class="heroCopyBlock reveal in">
           <p class="heroLead">LastCart connects neighborhood shoppers directly with verified local bakeries, grocers, dairies, and kitchens turning unsold end-of-day stock into hyper-local pickup offers.</p>
           <div class="heroActions">
-            <a class="btn btnNeon" href="/billing">Web Billing Portal <span>&#8599;</span></a>
-            <a class="btn btnLilac" href="#how-it-works">How It Works <span>&#8595;</span></a>
+            <a class="btn btnNeon" href="#download">Install App <span>&#8595;</span></a>
+            <a class="btn btnLilac" href="/billing">Web Billing Portal <span>&#8599;</span></a>
           </div>
         </div>
 
@@ -545,10 +557,46 @@ button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
       </div>
     </section>
 
+    <section id="download" class="wrap sec">
+      <div class="secHeader reveal">
+        <div>
+          <span class="secIndex">03 // MOBILE INSTALLER</span>
+          <h2 class="secTitle">GET <em>the</em> APP.</h2>
+        </div>
+        <p class="secLead">One stable mobile link for Android and Apple devices. Automatically resolves to Google Play Store, Apple App Store, or direct signed Android APK builds.</p>
+      </div>
+
+      <div class="installGrid">
+        <article class="installCard installAndroid reveal">
+          <div>
+            <span class="monoStamp neon">ANDROID // PLAY STORE &amp; APK</span>
+            <h3 style="margin-top:1.15rem">ANDROID MOBILE</h3>
+            <p style="margin-top:.85rem">Install directly on Android phones. Uses signed Android release APK distribution pre-launch and redirects straight to Google Play once live.</p>
+          </div>
+          <div style="display:grid;gap:.85rem">
+            <span class="installMeta">PACKAGE: com.lastcart.mobile &middot; /download/android</span>
+            <a class="btn btnNeon" href="/download/android">Download For Android <span>&#8599;</span></a>
+          </div>
+        </article>
+
+        <article class="installCard installIos reveal">
+          <div>
+            <span class="monoStamp" style="background:var(--black);color:var(--lilac)">APPLE // APP STORE &amp; TESTFLIGHT</span>
+            <h3 style="margin-top:1.15rem">IPHONE &amp; IPAD</h3>
+            <p style="margin-top:.85rem">Opens TestFlight during beta testing and redirects straight to the official Apple App Store listing upon public App Store release.</p>
+          </div>
+          <div style="display:grid;gap:.85rem">
+            <span class="installMeta">BUNDLE: com.lastcart.mobile &middot; /download/ios</span>
+            <a class="btn btnDark" href="/download/ios">Get For Apple iOS <span>&#8599;</span></a>
+          </div>
+        </article>
+      </div>
+    </section>
+
     <section id="portal" class="portalSection">
       <div class="wrap portalGrid">
         <div class="reveal">
-          <span class="monoStamp">03 // WEB ACCOUNT &amp; SAFETY HUB</span>
+          <span class="monoStamp">04 // WEB ACCOUNT &amp; SAFETY HUB</span>
           <h2 class="portalTitle" style="margin-top:1rem">BILLING, PRIVACY &amp; SAFETY.</h2>
           <p class="portalCopy">Every verified shop receives 3 complimentary listing credits. Upgrades to Pro Monthly, Pro Annual, or single non-expiring credits happen securely on the web portal, email itemized receipts automatically, and sync immediately to iOS and Android.</p>
           <div class="heroActions" style="margin-top:1.75rem">
@@ -579,10 +627,11 @@ button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
     <div class="wrap">
       <div class="footerTop">
         <div>
-          <span class="monoStamp neon">04 // NAVIGATION</span>
+          <span class="monoStamp neon">05 // NAVIGATION</span>
           <p class="footerNote">&copy; 2026 LastCart &middot; Package <code>com.lastcart.mobile</code> &middot; Hosted on Cloudflare</p>
         </div>
         <div class="footerCol">
+          <a href="/download">Install App &#8599;</a>
           <a href="/billing">Web Billing Portal &#8599;</a>
           <a href="/privacy">Privacy Policy</a>
           <a href="/privacy#delete-account">Delete Account</a>
@@ -776,3 +825,118 @@ export const privacyPage = `<!doctype html><html lang="en"><meta charset="utf-8"
     <p>All app-to-server traffic uses HTTPS/TLS in release builds, and session tokens are stored securely on-device via Expo SecureStore. Privacy questions: <a href="mailto:arush.kshatriya@gmail.com">arush.kshatriya@gmail.com</a>.</p>
   </section>
 </main></html>`
+
+export function safeExternalHttpsUrl(raw) {
+  const s = String(raw || '').trim()
+  if (!s) return null
+  try {
+    const u = new URL(s)
+    return u.protocol === 'https:' ? u.toString() : null
+  } catch {
+    return null
+  }
+}
+
+/** @param {{ platform?: string, env?: Record<string, any> }} [opts] */
+export function renderDownloadPage({ platform = '', env = {} } = {}) {
+  const esc = v => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+  const latestVersion = String(env.LATEST_APP_VERSION || '1.0.0').trim() || '1.0.0'
+  const androidStore = safeExternalHttpsUrl(env.ANDROID_STORE_URL)
+  const androidApk = safeExternalHttpsUrl(env.ANDROID_APK_URL)
+  const iosStore = safeExternalHttpsUrl(env.IOS_STORE_URL)
+  const selected = String(platform || '').toLowerCase()
+  const androidHref = androidStore || androidApk || ''
+  const androidLabel = androidStore ? 'Open on Google Play ↗' : androidApk ? 'Download Signed APK ↗' : 'Android Release Preparing'
+  const iosLabel = iosStore ? 'Open on Apple App Store ↗' : 'App Store Release Preparing'
+
+  return `<!doctype html><html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Install LastCart — Android &amp; Apple iOS</title>
+<link rel="icon" type="image/png" href="${logoUrl}">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;600;700&family=Space+Grotesk:wght@400;500;700&family=Syne:wght@700;800&display=swap">
+<style>
+:root{color-scheme:dark;--black:#070807;--surface:#10120f;--ivory:#f3efe6;--muted:#a6aa9b;--neon:#c8ff00;--lilac:#b9a7ff;--coral:#ff6b57;--display:'Syne',system-ui,sans-serif;--serif:'Instrument Serif',Georgia,serif;--sans:'Space Grotesk',system-ui,sans-serif;--mono:'JetBrains Mono',ui-monospace,monospace}
+*{box-sizing:border-box;border-radius:0}
+html,body{margin:0;width:100%;max-width:100%;overflow-x:clip;background:var(--black);color:var(--ivory);font:400 16px/1.55 var(--sans);-webkit-font-smoothing:antialiased}
+a{color:inherit;text-decoration:none}
+.wrap{max-width:74rem;margin:0 auto;padding:1.25rem clamp(1rem,4vw,2.5rem) 4rem;display:grid;gap:2rem}
+.topBar{display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap;padding:.5rem 0}
+.brand{display:inline-flex;align-items:center;gap:.75rem}
+.brand img{width:40px;height:40px;display:block;background:transparent;padding:0;object-fit:contain}
+.brandName{font-family:var(--display);font-weight:800;font-size:1.3rem;letter-spacing:-.04em}
+.navRow{display:flex;gap:1.2rem;flex-wrap:wrap;font-family:var(--mono);font-size:.75rem;font-weight:700;letter-spacing:.14em;text-transform:uppercase}
+.navRow a:hover{color:var(--neon)}
+.heroTitle{margin:0;font-family:var(--display);font-weight:800;font-size:clamp(2.2rem,8vw,5.5rem);line-height:.92;letter-spacing:-.04em;text-transform:uppercase}
+.heroTitle em{font-family:var(--serif);font-style:italic;font-weight:400;text-transform:lowercase;color:var(--lilac)}
+.stamp{display:inline-block;padding:.45rem .8rem;background:var(--neon);color:var(--black);font-family:var(--mono);font-size:.72rem;font-weight:700;letter-spacing:.15em;text-transform:uppercase;width:fit-content}
+.grid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:1.25rem;align-items:stretch}
+.card{min-width:0;padding:clamp(1.4rem,3vw,2.25rem);display:grid;gap:1rem;align-content:space-between}
+.android{grid-column:span 7;background:var(--surface);box-shadow:7px 7px 0 var(--neon)}
+.ios{grid-column:span 5;background:var(--lilac);color:var(--black);box-shadow:7px 7px 0 var(--coral)}
+.card.focus{outline:3px solid var(--coral)}
+.card h2{margin:0;font-family:var(--display);font-weight:800;font-size:clamp(1.6rem,3.4vw,2.5rem);line-height:.96;text-transform:uppercase}
+.card p{margin:0;font-size:.96rem;line-height:1.55}
+.meta{font-family:var(--mono);font-size:.72rem;font-weight:700;letter-spacing:.14em;text-transform:uppercase}
+.btn{display:inline-flex;align-items:center;justify-content:space-between;gap:.9rem;padding:1rem 1.35rem;font-family:var(--mono);font-size:.78rem;font-weight:700;letter-spacing:.14em;text-transform:uppercase}
+.btnNeon{background:var(--neon);color:var(--black);box-shadow:5px 5px 0 var(--lilac)}
+.btnBlack{background:var(--black);color:var(--ivory);box-shadow:5px 5px 0 var(--coral)}
+.btnMuted{background:#1b1f18;color:var(--muted);cursor:default}
+.noteBox{background:var(--surface);padding:1.4rem;display:grid;gap:.55rem;box-shadow:5px 5px 0 var(--coral)}
+.noteBox p{margin:0;color:var(--muted);font-size:.92rem}
+@media (max-width:860px){.android,.ios{grid-column:span 12}}
+</style>
+<main class="wrap">
+  <header class="topBar">
+    <a class="brand" href="/"><img src="${logoUrl}" alt="LastCart"><span class="brandName">LASTCART</span></a>
+    <nav class="navRow">
+      <a href="/">Home</a>
+      <a href="/billing">Web Billing</a>
+      <a href="/privacy">Privacy</a>
+      <a href="/terms">Terms</a>
+    </nav>
+  </header>
+
+  <section style="display:grid;gap:.85rem">
+    <span class="stamp">MOBILE INSTALLER // v${esc(latestVersion)} // com.lastcart.mobile</span>
+    <h1 class="heroTitle">INSTALL <em>lastcart</em> MOBILE.</h1>
+    <p style="margin:0;color:var(--muted);max-width:44rem">Choose your phone platform below. Once the Google Play Store and Apple App Store listings go live, <code>/download/android</code> and <code>/download/ios</code> redirect automatically to the official store pages.</p>
+  </section>
+
+  <section class="grid">
+    <article class="card android${selected === 'android' ? ' focus' : ''}">
+      <div style="display:grid;gap:.85rem">
+        <span class="stamp">ANDROID // GOOGLE PLAY &amp; SIGNED APK</span>
+        <h2>ANDROID MOBILE</h2>
+        <p>${androidStore ? 'Available on Google Play Store. Tap below to open the official Play Store installer.' : androidApk ? 'Direct signed Android release APK is ready to download and install cleanly.' : 'Signed Android release builds use com.lastcart.mobile. Add ANDROID_APK_URL for direct APK downloads or ANDROID_STORE_URL once published to Google Play to auto-redirect all Android visitors.'}</p>
+      </div>
+      <div style="display:grid;gap:.85rem">
+        <span class="meta">ID: com.lastcart.mobile &middot; v${esc(latestVersion)}</span>
+        ${androidHref ? `<a class="btn btnNeon" href="${esc(androidHref)}">${androidLabel}</a>` : `<span class="btn btnMuted">${androidLabel}</span>`}
+      </div>
+    </article>
+
+    <article class="card ios${selected === 'ios' ? ' focus' : ''}">
+      <div style="display:grid;gap:.85rem">
+        <span class="stamp" style="background:var(--black);color:var(--ivory)">APPLE // APP STORE &amp; TESTFLIGHT</span>
+        <h2>IPHONE &amp; IPAD</h2>
+        <p>${iosStore ? 'Available via Apple App Store / TestFlight. Tap below to install on iPhone or iPad.' : 'iOS apps install through TestFlight or the Apple App Store (Apple does not permit browser APK-style sideloading). Once IOS_STORE_URL is set, /download/ios redirects directly.'}</p>
+      </div>
+      <div style="display:grid;gap:.85rem">
+        <span class="meta">BUNDLE: com.lastcart.mobile &middot; v${esc(latestVersion)}</span>
+        ${iosStore ? `<a class="btn btnBlack" href="${esc(iosStore)}">${iosLabel}</a>` : `<span class="btn btnBlack" style="opacity:.72">${iosLabel}</span>`}
+      </div>
+    </article>
+  </section>
+
+  <section class="noteBox">
+    <span class="meta" style="color:var(--neon)">ALREADY INSTALLED ON THIS DEVICE?</span>
+    <p>Open directly inside the app via deep link or manage your shopkeeper plan and receipts in Web Billing.</p>
+    <div style="display:flex;gap:.85rem;flex-wrap:wrap;margin-top:.35rem">
+      <a class="btn btnNeon" href="lastcart://">Open LastCart App &#8599;</a>
+      <a class="btn btnBlack" href="/billing">Web Billing Portal &#8599;</a>
+    </div>
+  </section>
+</main></html>`
+}

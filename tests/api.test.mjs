@@ -2709,6 +2709,33 @@ test('Spotify-style web billing hub authenticates via portal token, compares pla
   assert.equal(termsRes.status, 200)
   assert.match(await termsRes.text(), /href="\/privacy"/)
 
+  // Installer landing + Android/iOS store redirect endpoints & version metadata
+  const dlPage = await app.request('https://lastcart.example.test/download', {}, env)
+  assert.equal(dlPage.status, 200)
+  assert.match(await dlPage.text(), /\/download\/android/)
+  const apkRedir = await app.request('https://lastcart.example.test/download/android', {}, {
+    ...env, ANDROID_APK_URL: 'https://github.com/ArushKshatriya/LastCart/releases/latest/download/lastcart.apk',
+  })
+  assert.equal(apkRedir.status, 302)
+  assert.match(apkRedir.headers.get('location') || '', /lastcart\.apk$/)
+  const playRedir = await app.request('https://lastcart.example.test/download/android', {}, {
+    ...env,
+    ANDROID_APK_URL: 'https://github.com/ArushKshatriya/LastCart/releases/latest/download/lastcart.apk',
+    ANDROID_STORE_URL: 'https://play.google.com/store/apps/details?id=com.lastcart.mobile',
+  })
+  assert.equal(playRedir.status, 302)
+  assert.equal(playRedir.headers.get('location'), 'https://play.google.com/store/apps/details?id=com.lastcart.mobile')
+  const iosRedir = await app.request('https://lastcart.example.test/download/ios', {}, {
+    ...env, IOS_STORE_URL: 'https://apps.apple.com/app/id0000000000',
+  })
+  assert.equal(iosRedir.status, 302)
+  assert.equal(iosRedir.headers.get('location'), 'https://apps.apple.com/app/id0000000000')
+  const appVerRes = await app.request('https://lastcart.example.test/v1/app/version', {}, {
+    ...env, LATEST_APP_VERSION: '1.2.0', MIN_APP_VERSION: '1.0.0',
+  })
+  assert.equal(appVerRes.status, 200)
+  assert.equal((await appVerRes.json()).latestVersion, '1.2.0')
+
   // Direct web billing sign-in for iOS / desktop users via POST /billing/auth/sign-in opens verified portal without exposing bearer token
   const webAuth = await app.request('https://lastcart.example.test/billing/auth/sign-in', {
     method: 'POST',
