@@ -60,7 +60,7 @@ export async function sendPlanReceiptEmail(db, env, {
   const amountText = formatReceiptInr(finalAmountPaise)
   const activatedText = formatReceiptIst(purchasedAt)
   const validUntilText = formatReceiptIst(expiresAt)
-  const portalOrigin = (env.BETTER_AUTH_URL || 'https://lastcart.vercel.app').replace(/\/$/, '')
+  const portalOrigin = (env.BETTER_AUTH_URL || 'https://lastcart.pages.dev').replace(/\/$/, '')
   const receiptRef = reference || (paymentId ? `rzp_${paymentId}` : `grant_${purchasedAt}`)
   const modeText = autopay ? 'UPI Autopay Subscription' : kindLabel
 
@@ -139,7 +139,7 @@ export function razorpayAutopayPlanId(env, plan) {
   return null
 }
 
-export function sanitizeReturnUrl(raw, fallbackOrigin = 'https://lastcart.vercel.app') {
+export function sanitizeReturnUrl(raw, fallbackOrigin = 'https://lastcart.pages.dev') {
   if (!raw || typeof raw !== 'string') return 'lastcart://shopkeeper?billing=paid'
   const trimmed = raw.trim()
   if (/^(lastcart|exp):\/\/[a-zA-Z0-9._~:/?#[\]@!$&'()*+,;=%-]*$/.test(trimmed)) {

@@ -1,7 +1,0 @@
-{
-  "version": 2,
-  "rewrites": [
-    { "source": "/", "destination": "https://lastcart.arush-kshatriya.workers.dev/" },
-    { "source": "/:path*", "destination": "https://lastcart.arush-kshatriya.workers.dev/:path*" }
-  ]
-}

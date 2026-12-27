@@ -102,8 +102,8 @@ test('parseIndiaPinResponse rejects wrong-state POIs and prefers validated postc
 test('mobile config enforces HTTPS-only in release builds and never ships in demo mode', () => {
   assert.equal(safeOrigin('http://localhost:8787', false), null)
   assert.equal(safeOrigin('http://192.168.1.10:8787', false), null)
-  assert.equal(safeOrigin('https://user:pass@lastcart.vercel.app', false), null)
-  assert.equal(safeOrigin('https://lastcart.vercel.app/v1', false), 'https://lastcart.vercel.app')
+  assert.equal(safeOrigin('https://user:pass@lastcart.pages.dev', false), null)
+  assert.equal(safeOrigin('https://lastcart.pages.dev/v1', false), 'https://lastcart.pages.dev')
   assert.equal(safeOrigin('http://192.168.1.10:8787', true), 'http://192.168.1.10:8787')
 
   // Release build ignores missing URL, cleartext HTTP, and 'demo' and uses HTTPS DEFAULT_API_ORIGIN

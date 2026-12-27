@@ -1,4 +1,4 @@
-export const DEFAULT_API_ORIGIN = 'https://lastcart.vercel.app'
+export const DEFAULT_API_ORIGIN = 'https://lastcart.pages.dev'
 
 const isDev = typeof __DEV__ === 'boolean' && __DEV__
 

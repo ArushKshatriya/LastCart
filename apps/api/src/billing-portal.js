@@ -330,8 +330,13 @@ export function renderPublicBillingLandingPage({
 <style>${hubStyles}</style>
 <div class="wrap">
   <header class="topbar">
-    <div class="brand"><img src="${logoUrl}" alt="LastCart"><span class="brandTitle">LASTCART BILLING</span></div>
-    <a class="btn btnSurface btnCompact" href="${safeReturn}">Open App</a>
+    <a class="brand" href="/"><img src="${logoUrl}" alt="LastCart"><span class="brandTitle">LASTCART BILLING</span></a>
+    <div style="display:flex;gap:.5rem;flex-wrap:wrap;align-items:center">
+      <a class="btn btnSurface btnCompact" href="/">Home</a>
+      <a class="btn btnSurface btnCompact" href="/privacy">Privacy</a>
+      <a class="btn btnSurface btnCompact" href="/terms">Terms</a>
+      <a class="btn btnLime btnCompact" href="${safeReturn}">Open App</a>
+    </div>
   </header>
 
   <section class="hero">
@@ -627,8 +632,12 @@ export function renderBillingAccountHubPage({
 <style>${hubStyles}</style>
 <div class="wrap">
   <header class="topbar">
-    <div class="brand"><img src="${logoUrl}" alt="LastCart"><span class="brandTitle">LASTCART BILLING</span></div>
-    <a id="returnTopBtn" class="btn btnSurface btnCompact" href="${returnHref}">Return to LastCart App</a>
+    <a class="brand" href="/"><img src="${logoUrl}" alt="LastCart"><span class="brandTitle">LASTCART BILLING</span></a>
+    <div style="display:flex;gap:.5rem;flex-wrap:wrap;align-items:center">
+      <a class="btn btnSurface btnCompact" href="/">Home</a>
+      <a class="btn btnSurface btnCompact" href="/privacy">Privacy</a>
+      <a id="returnTopBtn" class="btn btnLime btnCompact" href="${returnHref}">Return to LastCart App</a>
+    </div>
   </header>
 
   <section class="hero ${isYearly ? 'heroYearly' : ''}">
