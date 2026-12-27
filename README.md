@@ -1,5 +1,7 @@
 # LastCart
 
+**Live Website & App Portal:** [https://lastcart.pages.dev/](https://lastcart.pages.dev/) · [Mobile Installer](https://lastcart.pages.dev/download) · [Web Billing](https://lastcart.pages.dev/billing) · [Privacy Policy](https://lastcart.pages.dev/privacy)
+
 LastCart is a pickup-first marketplace for surplus and near-expiry food, with a native Expo customer & shopkeeper app, a Hono Cloudflare Worker API, D1 SQL migrations, and an operator review console (`/operator`).
 
 ## Run locally
