@@ -6,6 +6,7 @@ import { sendTransactionalEmail } from './mail.js'
 import { inspectListingSafety } from './listing-safety.js'
 import { ogBannerSvg, renderDownloadPage, renderHomePage, renderPrivacyPage, renderTermsPage, robotsTxt, safeExternalHttpsUrl, sitemapXml, termsVersion } from './terms.js'
 import { logoUrl } from './brand.js'
+import { ogBannerPngBase64 } from './og-banner.js'
 import { accountRequestHeaders, authSettings } from './auth-settings.js'
 import {
   firebaseDeleteAccount, firebaseResendVerification, firebaseResetPassword,
@@ -231,6 +232,7 @@ const brandIconBytes = (() => {
   const b64 = String(logoUrl || '').split(',')[1] || ''
   return Uint8Array.from(atob(b64), ch => ch.charCodeAt(0))
 })()
+const ogBannerPngBytes = Uint8Array.from(atob(ogBannerPngBase64), ch => ch.charCodeAt(0))
 
 app.get('/robots.txt', c => {
   c.header('Content-Type', 'text/plain; charset=utf-8')
@@ -249,6 +251,12 @@ app.get('/brand-icon.png', c => {
   c.header('Cache-Control', 'public, max-age=86400')
   c.header('Cross-Origin-Resource-Policy', 'cross-origin')
   return c.body(brandIconBytes)
+})
+app.get('/og-banner.png', c => {
+  c.header('Content-Type', 'image/png')
+  c.header('Cache-Control', 'public, max-age=86400')
+  c.header('Cross-Origin-Resource-Policy', 'cross-origin')
+  return c.body(ogBannerPngBytes)
 })
 app.get('/og-banner.svg', c => {
   c.header('Content-Type', 'image/svg+xml; charset=utf-8')
@@ -340,7 +348,7 @@ function billingSecurityHeaders(c) {
   c.header('Cache-Control', 'no-store')
   c.header(
     'Content-Security-Policy',
-    "default-src 'none'; script-src 'unsafe-inline' https://checkout.razorpay.com; frame-src https://api.razorpay.com https://checkout.razorpay.com; connect-src 'self' https://api.razorpay.com https://lumberjack.razorpay.com; img-src data: https://cdn.razorpay.com; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'",
+    "default-src 'none'; script-src 'unsafe-inline' https://checkout.razorpay.com; frame-src https://api.razorpay.com https://checkout.razorpay.com; connect-src 'self' https://api.razorpay.com https://lumberjack.razorpay.com; img-src 'self' data: https://cdn.razorpay.com; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'",
   )
 }
 app.get('/billing', async c => {

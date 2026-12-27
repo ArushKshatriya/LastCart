@@ -21,15 +21,19 @@ ${token ? `<meta name="google-site-verification" content="${escHtml(token)}">` :
 <meta property="og:title" content="${escHtml(title)}">
 <meta property="og:description" content="${escHtml(description)}">
 <meta property="og:url" content="${escHtml(canonical)}">
-<meta property="og:image" content="${escHtml(base)}/og-banner.svg">
-<meta property="og:image:type" content="image/svg+xml">
+<meta property="og:image" content="${escHtml(base)}/og-banner.png">
+<meta property="og:image:secure_url" content="${escHtml(base)}/og-banner.png">
+<meta property="og:image:type" content="image/png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="LastCart logo and hyper-local surplus food marketplace banner">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="${escHtml(title)}">
 <meta name="twitter:description" content="${escHtml(description)}">
-<meta name="twitter:image" content="${escHtml(base)}/og-banner.svg">
-<link rel="icon" type="image/png" href="${logoUrl}">
+<meta name="twitter:image" content="${escHtml(base)}/og-banner.png">
+<meta name="twitter:image:alt" content="LastCart logo and hyper-local surplus food marketplace banner">
+<link rel="icon" type="image/png" href="${escHtml(base)}/brand-icon.png">
+<link rel="shortcut icon" type="image/png" href="${escHtml(base)}/brand-icon.png">
 <link rel="apple-touch-icon" href="${escHtml(base)}/brand-icon.png">
 ${jsonLd ? `<script type="application/ld+json">${JSON.stringify(jsonLd)}</script>` : ''}`
 }

@@ -326,7 +326,18 @@ export function renderPublicBillingLandingPage({
 
   return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer">
 <title>LastCart Web Billing — Sign In &amp; Manage Plans</title>
-<link rel="icon" type="image/png" href="${logoUrl}">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="LastCart">
+<meta property="og:title" content="LastCart Web Billing — Manage Shopkeeper Plans &amp; Receipts">
+<meta property="og:description" content="Sign in with Email or Google to manage your LastCart shopkeeper listings, plans, and itemized receipts.">
+<meta property="og:image" content="https://lastcart.pages.dev/og-banner.png">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://lastcart.pages.dev/og-banner.png">
+<link rel="icon" type="image/png" href="/brand-icon.png">
+<link rel="apple-touch-icon" href="/brand-icon.png">
 <style>${hubStyles}</style>
 <div class="wrap">
   <header class="topbar">
