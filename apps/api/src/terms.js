@@ -190,11 +190,15 @@ button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
 .secLead{margin:0;font-size:1.05rem;color:var(--muted);max-width:32rem;justify-self:end}
 
 /* Asymmetric 12-Col Staggered Process Rows (NO symmetric 3-cards) */
-.flowStack{display:grid;gap:clamp(1.5rem,3vw,2.5rem)}
+.flowStack{display:grid;gap:clamp(2.2rem,4vw,3rem)}
 .flowRow{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:1.1rem;align-items:stretch}
 .stepBigNum{
-  font-family:var(--font-display);font-weight:800;font-size:clamp(4rem,8vw,7.5rem);
-  line-height:.82;letter-spacing:-.05em;padding:1.25rem;display:flex;align-items:flex-end;
+  font-family:var(--font-display);font-weight:800;font-size:clamp(3.6rem,7vw,6.8rem);
+  line-height:.84;letter-spacing:-.05em;padding:1.25rem;
+  display:flex;flex-direction:column;justify-content:space-between;align-items:flex-start;gap:.5rem;
+}
+.stepSubTag{
+  font-family:var(--font-mono);font-size:.68rem;font-weight:700;letter-spacing:.16em;text-transform:uppercase;opacity:.78;
 }
 .stepPanel{padding:clamp(1.5rem,3vw,2.5rem);display:grid;gap:1rem;align-content:space-between}
 .stepPanel h3{margin:0;font-family:var(--font-display);font-weight:800;font-size:clamp(1.5rem,2.8vw,2.35rem);line-height:1.02;letter-spacing:-.03em;text-transform:uppercase}
@@ -283,6 +287,10 @@ button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
   .heroLower,.secHeader,.roleLayout,.portalGrid,.footerTop{grid-template-columns:1fr}
   .secLead,.footerCol{justify-self:start;text-align:left}
   .roleSticky{position:static}
+  .flowStack{gap:2.85rem}
+  .flowRow{gap:.45rem}
+  .stepBigNum{flex-direction:row;align-items:center;justify-content:space-between}
+  .r2Num{order:-2}.r2Main{order:-1}.r2Aside{order:1}
   .factA,.factB,.factC,.factD,.r1Num,.r1Main,.r1Aside,.r2Aside,.r2Main,.r2Num,.r3Num,.r3Main,.r3Aside,.bSpan7,.bSpan5{grid-column:span 12;transform:none}
   .displayLine{font-size:clamp(1.9rem,8.8vw,4.5rem);line-height:.94}
   .displayLine.indent,.displayLine.rightPush{padding-left:0}
@@ -436,7 +444,7 @@ button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
 
       <div class="flowStack">
         <div class="flowRow reveal">
-          <div class="stepBigNum r1Num">01</div>
+          <div class="stepBigNum r1Num"><span class="stepSubTag">STEP 01 / 03</span><span>01</span></div>
           <article class="stepPanel r1Main">
             <h3>Speak or pack surplus in English, Hindi, or Marathi</h3>
             <p>Hold the mic in Voice-to-List to populate product name, stock, MRP, discounted price, and expiry date, or bundle multiple items inside a Surprise Bag. Every item requires Veg, Non-Veg, Vegan, Eggless, or Jain tagging and passes automated Workers AI text and photo safety checks.</p>
@@ -456,11 +464,11 @@ button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
             <h3>Discover live neighborhood drops by Radar or Craving Alerts</h3>
             <p>Shoppers filter nearby open shops on Deal Radar by dietary tags and distance, or set Smart Craving Alerts for specific foods and discount thresholds to trigger push alerts the moment matching stock goes live.</p>
           </article>
-          <div class="stepBigNum r2Num">02</div>
+          <div class="stepBigNum r2Num"><span class="stepSubTag">STEP 02 / 03</span><span>02</span></div>
         </div>
 
         <div class="flowRow reveal">
-          <div class="stepBigNum r3Num">03</div>
+          <div class="stepBigNum r3Num"><span class="stepSubTag">STEP 03 / 03</span><span>03</span></div>
           <article class="stepPanel r3Main">
             <h3>Pay the counter directly. Scan QR to redeem.</h3>
             <p>Shoppers lock a pickup reservation, arrive at the store before closing, and pay Cash or Shop UPI straight to the merchant. Scanning the single-use QR or 6-character code deducts live inventory immediately.</p>
