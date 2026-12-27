@@ -13,7 +13,7 @@
         "buildType": "apk"
       },
       "env": {
-        "EXPO_PUBLIC_API_URL": "https://lastcart.arush-kshatriya.workers.dev"
+        "EXPO_PUBLIC_API_URL": "https://lastcart.vercel.app"
       }
     },
     "production": {
@@ -21,7 +21,7 @@
         "buildType": "app-bundle"
       },
       "env": {
-        "EXPO_PUBLIC_API_URL": "https://lastcart.arush-kshatriya.workers.dev"
+        "EXPO_PUBLIC_API_URL": "https://lastcart.vercel.app"
       }
     }
   }

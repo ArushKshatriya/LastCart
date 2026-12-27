@@ -4,7 +4,7 @@ compatibility_date = "2026-12-08"
 compatibility_flags = ["nodejs_compat"]
 
 [vars]
-BETTER_AUTH_URL = "https://lastcart.arush-kshatriya.workers.dev"
+BETTER_AUTH_URL = "https://lastcart.vercel.app"
 GOOGLE_CLIENT_ID = "407321777554-jlqje3updkp0u3ertvdrf3qaqnf5sj12.apps.googleusercontent.com"
 ALLOW_TEST_RESERVATIONS = "1"
 ENABLE_PUSH = "1"

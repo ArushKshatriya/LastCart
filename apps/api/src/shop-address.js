@@ -47,7 +47,7 @@ async function nominatimSearch(queryParams, fetcher = fetch) {
   })
   try {
     const response = await fetcher(`https://nominatim.openstreetmap.org/search?${params}`, {
-      headers: { 'User-Agent': 'LastCart/1.0 (https://lastcart.arush-kshatriya.workers.dev)' },
+      headers: { 'User-Agent': 'LastCart/1.0 (https://lastcart.vercel.app)' },
       signal: AbortSignal.timeout(5000),
     })
     if (!response.ok) return []
