@@ -1,4 +1,6 @@
 import { digest, equalSecrets, sessionToken } from './crypto.js'
+import { sendTransactionalEmail } from './mail.js'
+import { sendBillingPlanPush } from './push.js'
 
 export const listingPlans = {
   monthly: { pricePaise: 199900, days: 30 },
@@ -43,7 +45,8 @@ export async function sendPlanReceiptEmail(db, env, {
   shopId, ownerEmail = '', ownerUserId = '', plan, amountPaise = null, expiresAt = null,
   paymentId = '', reference = '', purchasedAt = Date.now(), autopay = false, kindLabel = 'Web Payment',
 }) {
-  if (!env?.RESEND_API_KEY || !env?.AUTH_EMAIL_FROM) return false
+  const hasMail = Boolean((env?.MAIL_WEBHOOK_URL && env?.MAIL_WEBHOOK_TOKEN) || (env?.RESEND_API_KEY && env?.AUTH_EMAIL_FROM))
+  if (!hasMail) return false
   const profile = (!ownerEmail || !shopId) ? await resolveBillingProfile(db, shopId).catch(() => null) : null
   const shopRow = await db.prepare('SELECT name, locality FROM shops WHERE id=?').bind(shopId).first().catch(() => null)
   const recipient = (ownerEmail || profile?.ownerEmail || '').trim()
@@ -97,27 +100,21 @@ export async function sendPlanReceiptEmail(db, env, {
     <p style="margin:14px 0 0;font-size:12px;color:#aaae9f"><a href="${escHtml(portalOrigin)}/terms" style="color:#bcabff">Terms</a> · <a href="${escHtml(portalOrigin)}/privacy" style="color:#bcabff">Privacy Policy</a></p>
   </div>`
 
-  try {
-    const res = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${env.RESEND_API_KEY}`,
-        'Content-Type': 'application/json',
-        'Idempotency-Key': `billing-receipt-${receiptRef}`,
-      },
-      body: JSON.stringify({
-        from: env.AUTH_EMAIL_FROM,
-        to: [recipient],
-        subject,
-        text,
-        html,
-      }),
-      signal: AbortSignal.timeout(6000),
-    })
-    return res.ok
-  } catch {
-    return false
-  }
+  return sendTransactionalEmail(env, {
+    to: recipient,
+    subject,
+    text,
+    html,
+    senderName: 'LastCart Billing',
+    idempotencyKey: `billing-receipt-${receiptRef}`,
+  })
+}
+
+export async function sendPlanActivationNotifications(db, env, details) {
+  await Promise.allSettled([
+    sendPlanReceiptEmail(db, env, details),
+    sendBillingPlanPush(db, env, details),
+  ])
 }
 
 const toHex = bytes => Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, '0')).join('')
@@ -459,6 +456,52 @@ export async function selectPlanFromPortalHub(db, env, {
   return { ...checkout, sessionToken }
 }
 
+export async function getBillingReceiptForPortal(db, env, { portalTokenRaw, reference, now = Date.now() }) {
+  const portal = await getBillingPortalHubSession(db, env, portalTokenRaw, now)
+  if (!portal) return { status: 404, error: 'portal_session_not_found' }
+  if (portal.expired) return { status: 410, error: 'portal_session_expired', portal }
+  if (!reference || typeof reference !== 'string') return { status: 404, error: 'receipt_not_found', portal }
+
+  const ent = await db.prepare(`
+    SELECT reference, plan, expires_at AS expiresAt, created_at AS createdAt
+    FROM merchant_entitlements
+    WHERE shop_id = ? AND reference = ?
+  `).bind(portal.shopId, reference).first()
+  if (!ent) return { status: 404, error: 'receipt_not_found', portal }
+
+  const payId = reference.startsWith('rzp_') ? reference.slice(4) : null
+  const checkout = payId
+    ? await db.prepare(`
+        SELECT gateway_payment_id AS paymentId, gateway_subscription_id AS subscriptionId, amount_paise AS amountPaise
+        FROM merchant_checkout_sessions
+        WHERE shop_id = ? AND gateway_payment_id = ?
+        LIMIT 1
+      `).bind(portal.shopId, payId).first()
+    : null
+
+  const isAdminGrant = reference.startsWith('admin_')
+  const amountPaise = checkout?.amountPaise ?? (isAdminGrant ? 0 : (listingPlans[ent.plan]?.pricePaise ?? 0))
+  const kindLabel = checkout?.subscriptionId
+    ? 'UPI Autopay Subscription'
+    : (checkout ? 'Web Checkout (Razorpay)' : (isAdminGrant ? 'Admin Plan Grant' : 'Plan Entitlement'))
+
+  return {
+    status: 200,
+    portal,
+    receipt: {
+      reference: ent.reference,
+      plan: ent.plan,
+      planLabel: planLabelMap[ent.plan] || ent.plan,
+      amountPaise,
+      paymentId: checkout?.paymentId ?? payId ?? '',
+      kindLabel,
+      createdAt: ent.createdAt,
+      expiresAt: ent.expiresAt,
+      active: Boolean(ent.expiresAt == null || ent.expiresAt > now),
+    },
+  }
+}
+
 async function completeCheckoutGrant(db, session, paymentId, now = Date.now(), env = undefined) {
   if (session.status === 'paid') {
     return {
@@ -526,7 +569,7 @@ async function completeCheckoutGrant(db, session, paymentId, now = Date.now(), e
           now,
         ),
     ])
-    await sendPlanReceiptEmail(db, env, {
+    await sendPlanActivationNotifications(db, env, {
       shopId: session.shopId,
       ownerEmail: session.ownerEmail,
       ownerUserId: session.ownerUserId,
@@ -738,7 +781,7 @@ export async function handleRazorpayWebhook(db, env, rawBody, signatureHeader, n
     if (renewalGrant) {
       await db.prepare('INSERT INTO audit_logs(shop_id,entity_id,event,detail,created_at) VALUES(?,?,?,?,?)')
         .bind(shopId, subId, 'billing_autopay_charged', `${plan}:${ownerUserId}:${payId}:${listingPlans[plan].days}`, now).run()
-      await sendPlanReceiptEmail(db, env, {
+      await sendPlanActivationNotifications(db, env, {
         shopId,
         ownerEmail: checkoutRow?.ownerEmail || '',
         ownerUserId,

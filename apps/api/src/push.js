@@ -472,3 +472,88 @@ export async function sendPendingPromoAlerts(env, now = Date.now()) {
       .bind(finalState, alert.id, lease).run()
   }
 }
+
+const billingPlanNames = {
+  monthly: 'Pro Monthly Pass (30 Days)',
+  yearly: 'Pro Annual Pass (365 Days)',
+  item: 'Listing Credit',
+}
+
+/**
+ * Fires an immediate Expo Push notification to the shopkeeper's registered device(s) when a plan or credit activates.
+ * @param {any} db
+ * @param {any} env
+ * @param {{ shopId: string, ownerUserId?: string, plan: string, expiresAt?: number | null, reference?: string }} details
+ * @param {typeof fetch} [fetcher]
+ */
+export async function sendBillingPlanPush(db, env, {
+  shopId, ownerUserId = '', plan, expiresAt = null, reference = '',
+}, fetcher = fetch) {
+  if (env?.ENABLE_PUSH !== '1') return false
+  const [shopRow, devicesRes] = await Promise.all([
+    db.prepare('SELECT name FROM shops WHERE id=?').bind(shopId).first().catch(() => null),
+    db.prepare(`
+      SELECT DISTINCT token, user_id AS userId FROM push_devices
+      WHERE user_id = ?1
+        OR user_id IN (SELECT owner_id FROM merchant_billing_owners WHERE shop_id = ?2)
+        OR user_id IN (SELECT user_id FROM merchant_memberships WHERE shop_id = ?2 AND enabled = 1)
+      ORDER BY updated_at DESC LIMIT 10
+    `).bind(ownerUserId || '', shopId).all().catch(() => ({ results: [] })),
+  ])
+  const devices = devicesRes?.results ?? []
+  if (!devices.length) return false
+
+  const shopName = shopRow?.name || 'your shop'
+  const planTitle = billingPlanNames[plan] || 'Shop Plan'
+  let untilText = ''
+  if (expiresAt) {
+    try {
+      untilText = ' Valid until ' + new Intl.DateTimeFormat('en-IN', {
+        timeZone: 'Asia/Kolkata', dateStyle: 'medium',
+      }).format(new Date(expiresAt)) + '.'
+    } catch {}
+  }
+  const title = plan === 'item' ? 'Listing credit added' : `${planTitle} active`
+  const body = plan === 'item'
+    ? `1 extra listing credit is now ready on ${shopName} (${reference || 'LastCart Web Billing'}).`
+    : `${planTitle} is now active on ${shopName}.${untilText} Tap to view billing.`
+
+  try {
+    const response = await fetcher('https://exp.host/--/api/v2/push/send', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(env.EXPO_PUSH_ACCESS_TOKEN && { Authorization: `Bearer ${env.EXPO_PUSH_ACCESS_TOKEN}` }),
+      },
+      body: JSON.stringify(devices.map(({ token }) => ({
+        to: token,
+        title,
+        body,
+        data: {
+          type: 'billing_activated',
+          shopId,
+          plan,
+          reference,
+          url: 'lastcart://shopkeeper?tab=billing&billing=paid',
+        },
+        ttl: 3600,
+      }))),
+      signal: AbortSignal.timeout(6000),
+    })
+    if (!response.ok) return false
+    const payload = await response.json().catch(() => null)
+    const tickets = payload?.data
+    if (Array.isArray(tickets)) {
+      const dead = []
+      for (let i = 0; i < devices.length && i < tickets.length; i++) {
+        if (tickets[i]?.details?.error === 'DeviceNotRegistered') {
+          dead.push(db.prepare('DELETE FROM push_devices WHERE token=? AND user_id=?').bind(devices[i].token, devices[i].userId))
+        }
+      }
+      if (dead.length) await db.batch(dead).catch(() => {})
+    }
+    return true
+  } catch {
+    return false
+  }
+}

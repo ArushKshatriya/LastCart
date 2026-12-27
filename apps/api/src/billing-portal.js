@@ -249,6 +249,9 @@ body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 system-ui,-ap
 .bannerOk{background:var(--limeSoft);color:#ecff9b}
 .histList{display:grid;gap:.6rem}
 .histRow{background:var(--surface);border-radius:14px;padding:.8rem .95rem;display:flex;align-items:center;justify-content:space-between;gap:.75rem;flex-wrap:wrap}
+.histActions{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}
+.histBtn{display:inline-flex;align-items:center;padding:.34rem .72rem;border-radius:10px;background:var(--surface2);color:var(--text);font-size:.76rem;font-weight:700;text-decoration:none}
+.histBtnLime{background:var(--limeSoft);color:var(--lime)}
 .histMain{display:grid;gap:.15rem}
 .histTitle{font-weight:700;font-size:.92rem}
 .histMeta{font-size:.78rem;color:var(--muted);font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
@@ -587,16 +590,23 @@ export function renderBillingAccountHubPage({
     : (overview.autopayAvailable ? 'Available' : 'On Hold (KYC pending)')
 
   const historyHtml = (portal.history || []).length
-    ? (portal.history || []).map(row => `
+    ? (portal.history || []).map(row => {
+      const receiptUrl = `/billing/receipt?portal=${encodeURIComponent(portalToken)}&ref=${encodeURIComponent(row.reference)}`
+      return `
       <div class="histRow">
         <div class="histMain">
           <span class="histTitle">${esc(planTitle[row.plan] || row.plan)}</span>
           <span class="histMeta">${esc(row.reference)} · Granted ${esc(formatIst(row.createdAt))}</span>
         </div>
-        <span class="pill ${row.expiresAt && row.expiresAt > Date.now() ? 'pillLimeSoft' : 'pillPurple'}">
-          ${row.expiresAt ? esc(`Until ${formatIst(row.expiresAt)}`) : 'Never expires'}
-        </span>
-      </div>`).join('')
+        <div class="histActions">
+          <span class="pill ${row.expiresAt && row.expiresAt > Date.now() ? 'pillLimeSoft' : 'pillPurple'}">
+            ${row.expiresAt ? esc(`Until ${formatIst(row.expiresAt)}`) : 'Never expires'}
+          </span>
+          <a class="histBtn" href="${esc(receiptUrl)}">View Receipt</a>
+          <a class="histBtn histBtnLime" href="${esc(receiptUrl + '&download=1')}">Download</a>
+        </div>
+      </div>`
+    }).join('')
     : '<p class="sub">No paid passes or credits recorded yet for this shop. Your free trial slots appear above.</p>'
 
   const clientCfg = JSON.stringify({
@@ -787,6 +797,85 @@ async function selectPlan(plan) {
 planButtons.forEach(btn => {
   btn.addEventListener('click', () => selectPlan(btn.getAttribute('data-plan')));
 });
+</script>
+</html>`
+}
+
+export function renderBillingReceiptPage({ portal = null, receipt = null, portalToken = '' }) {
+  if (!portal || !receipt) {
+    return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer">
+<title>Receipt Unavailable — LastCart</title>
+<link rel="icon" type="image/png" href="${logoUrl}">
+<style>${hubStyles}</style>
+<div class="wrap">
+  <header class="topbar">
+    <div class="brand"><img src="${logoUrl}" alt="LastCart"><span class="brandTitle">LASTCART RECEIPT</span></div>
+    <a class="btn btnSurface btnCompact" href="/billing">Web Billing</a>
+  </header>
+  <section class="hero">
+    <span class="pill pillCoral">RECEIPT UNAVAILABLE</span>
+    <h1>This receipt link is invalid or expired</h1>
+    <p class="sub">Return to your LastCart billing dashboard or open Web Billing to view updated receipts.</p>
+    <div style="max-width:20rem"><a class="btn btnLime" href="/billing">Open Web Billing</a></div>
+  </section>
+</div></html>`
+  }
+
+  const shopDisplay = `${esc(portal.shopName)}${portal.shopLocality ? ` · ${esc(portal.shopLocality)}` : ''}`
+  const accountDisplay = esc(portal.ownerEmail || portal.ownerUserId)
+  const backHubUrl = esc(`/billing?portal=${encodeURIComponent(portalToken)}`)
+  const downloadUrl = esc(`/billing/receipt?portal=${encodeURIComponent(portalToken)}&ref=${encodeURIComponent(receipt.reference)}&download=1`)
+  const issuedIst = formatIst(receipt.createdAt)
+  const validUntilIst = receipt.expiresAt ? formatIst(receipt.expiresAt) : 'Never expires (1 paid listing credit)'
+  const amountDisplay = receipt.amountPaise > 0 ? formatInr(receipt.amountPaise) : 'Complimentary / Grant (₹0)'
+
+  return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer">
+<title>Receipt ${esc(receipt.reference)} — LastCart</title>
+<style>${hubStyles}
+.rGrid{display:grid;gap:.6rem;background:var(--surface);border-radius:16px;padding:1.1rem}
+.rRow{display:flex;justify-content:space-between;gap:1rem;flex-wrap:wrap;font-size:.93rem}
+.rK{color:var(--muted)}.rV{font-weight:700;text-align:right;word-break:break-word}
+@media print{
+  body{background:#fff;color:#111}
+  .card,.hero,.rGrid{background:#fff!important;color:#111!important;box-shadow:none}
+  .rK{color:#444!important}.pill{background:#eee!important;color:#111!important}
+  .noPrint{display:none!important}
+}
+</style>
+<div class="wrap">
+  <header class="topbar noPrint">
+    <div class="brand"><span class="brandTitle">LASTCART BILLING RECEIPT</span></div>
+    <a class="btn btnSurface btnCompact" href="${backHubUrl}">Back to Billing Hub</a>
+  </header>
+
+  <section class="hero">
+    <span class="pill ${receipt.active ? 'pillLime' : 'pillPurple'}">${receipt.active ? 'ACTIVE ENTITLEMENT · PAID' : 'HISTORICAL ENTITLEMENT'}</span>
+    <h1>${esc(receipt.planLabel)}</h1>
+    <p class="sub">Official LastCart shopkeeper billing summary for <strong>${shopDisplay}</strong>.</p>
+
+    <div class="rGrid">
+      <div class="rRow"><span class="rK">Receipt Reference</span><span class="rV">${esc(receipt.reference)}</span></div>
+      ${receipt.paymentId ? `<div class="rRow"><span class="rK">Razorpay Payment ID</span><span class="rV">${esc(receipt.paymentId)}</span></div>` : ''}
+      <div class="rRow"><span class="rK">Account Profile</span><span class="rV">${accountDisplay}</span></div>
+      <div class="rRow"><span class="rK">Shop</span><span class="rV">${shopDisplay}</span></div>
+      <div class="rRow"><span class="rK">Shop ID</span><span class="rV">${esc(portal.shopId)}</span></div>
+      <div class="rRow"><span class="rK">Plan</span><span class="rV">${esc(receipt.planLabel)}</span></div>
+      <div class="rRow"><span class="rK">Billing Method</span><span class="rV">${esc(receipt.kindLabel)}</span></div>
+      <div class="rRow"><span class="rK">Amount</span><span class="rV">${esc(amountDisplay)}</span></div>
+      <div class="rRow"><span class="rK">Issued On</span><span class="rV">${esc(issuedIst)}</span></div>
+      <div class="rRow"><span class="rK">Valid Until</span><span class="rV">${esc(validUntilIst)}</span></div>
+    </div>
+
+    <div class="authActions noPrint">
+      <button id="printBtn" type="button" class="btn btnLime" style="flex:1;min-width:190px">Print / Save PDF</button>
+      <a class="btn btnPurple" style="flex:1;min-width:190px" href="${downloadUrl}">Download Receipt (.html)</a>
+    </div>
+  </section>
+  <p class="foot">Shoppers always pay at your counter (0% LastCart commission). Keep this receipt for your store records.</p>
+</div>
+<script>
+const pBtn = document.getElementById('printBtn');
+if (pBtn) pBtn.addEventListener('click', () => window.print());
 </script>
 </html>`
 }

@@ -1,7 +1,8 @@
 import { allDietaryIds, formatShopAddress, indiaDistrictsByState, indiaStatesAndTerritories, parseShopTimings, ratingTagIds } from '@lastcart/shared'
 import { sendModerationAlerts } from './report-alerts.js'
-import { billingOverview, createBillingPortalHubSession, createCheckoutSession, getBillingPortalHubSession, getCheckoutPortalSession, grantPlan, handleRazorpayWebhook, listingPlans, selectPlanFromPortalHub, sendPlanReceiptEmail, verifyRazorpayPayment } from './billing.js'
-import { renderBillingAccountHubPage, renderBillingPortalPage, renderBillingShopPickerPage, renderPublicBillingLandingPage } from './billing-portal.js'
+import { billingOverview, createBillingPortalHubSession, createCheckoutSession, getBillingPortalHubSession, getBillingReceiptForPortal, getCheckoutPortalSession, grantPlan, handleRazorpayWebhook, listingPlans, selectPlanFromPortalHub, sendPlanActivationNotifications, verifyRazorpayPayment } from './billing.js'
+import { renderBillingAccountHubPage, renderBillingPortalPage, renderBillingReceiptPage, renderBillingShopPickerPage, renderPublicBillingLandingPage } from './billing-portal.js'
+import { sendTransactionalEmail } from './mail.js'
 import { inspectListingSafety } from './listing-safety.js'
 import { homePage, privacyPage, termsPage, termsVersion } from './terms.js'
 import { accountRequestHeaders, authSettings } from './auth-settings.js'
@@ -367,6 +368,24 @@ app.get('/billing/portal', async c => {
     portalToken: token || '',
     razorpayKeyId: c.env.RAZORPAY_KEY_ID || '',
   }), session ? 200 : 404)
+})
+app.get('/billing/receipt', async c => {
+  const portalToken = c.req.query('portal') || ''
+  const ref = c.req.query('ref') || ''
+  const download = c.req.query('download') === '1'
+  billingSecurityHeaders(c)
+  const result = await getBillingReceiptForPortal(db(c), c.env, { portalTokenRaw: portalToken, reference: ref })
+  if (result.status !== 200) {
+    return c.html(
+      renderBillingReceiptPage({ portal: result.portal ?? null, receipt: null, portalToken }),
+      result.status === 410 ? 410 : 404,
+    )
+  }
+  if (download) {
+    const safeName = ref.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64) || 'receipt'
+    c.header('Content-Disposition', `attachment; filename="LastCart-Receipt-${safeName}.html"`)
+  }
+  return c.html(renderBillingReceiptPage({ portal: result.portal, receipt: result.receipt, portalToken }), 200)
 })
 app.post('/billing/portal/checkout', async c => {
   const capped = await limit(c, 'MERCHANT_LIMIT', `billing-portal-checkout:${clientAddress(c)}`)
@@ -966,23 +985,14 @@ app.post('/v1/customer/merchant-application', async c => {
     db(c).prepare('INSERT INTO merchant_billing_owners(shop_id,owner_id,created_at) VALUES(?,?,?)').bind(shop, account.id, now),
     db(c).prepare('INSERT INTO merchant_memberships(user_id,shop_id) VALUES(?,?)').bind(account.id, shop),
   ])
-  if (c.env.RESEND_API_KEY && c.env.AUTH_EMAIL_FROM && account.email) {
+  if (account.email) {
     const portalOrigin = (c.env.BETTER_AUTH_URL || new URL(c.req.url).origin).replace(/\/$/, '')
-    const mailTask = fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${c.env.RESEND_API_KEY}`,
-        'Content-Type': 'application/json',
-        'Idempotency-Key': `shop-welcome-${shop}`,
-      },
-      body: JSON.stringify({
-        from: c.env.AUTH_EMAIL_FROM,
-        to: [account.email],
-        subject: `Your shop "${name}" is verified on LastCart`,
-        text: `Welcome to LastCart!\n\nYour shop "${name}" is now verified and ready to list surplus stock with 3 complimentary listing credits and 0% commission on store pickups.\n\nManage your shop plan and web billing anytime here:\n${portalOrigin}/billing\n\nTerms: ${portalOrigin}/terms\nPrivacy Policy: ${portalOrigin}/privacy`,
-      }),
-      signal: AbortSignal.timeout(6000),
-    }).catch(() => {})
+    const mailTask = sendTransactionalEmail(c.env, {
+      to: account.email,
+      subject: `Your shop "${name}" is verified on LastCart`,
+      text: `Welcome to LastCart!\n\nYour shop "${name}" is now verified and ready to list surplus stock with 3 complimentary listing credits and 0% commission on store pickups.\n\nManage your shop plan and web billing anytime here:\n${portalOrigin}/billing\n\nTerms: ${portalOrigin}/terms\nPrivacy Policy: ${portalOrigin}/privacy`,
+      idempotencyKey: `shop-welcome-${shop}`,
+    })
     try { c.executionCtx.waitUntil(mailTask) } catch {}
   }
   return c.json({ id, shopId: shop, status: 'approved', locationMatched: Boolean(point), address: storedAddress }, 201)
@@ -1112,14 +1122,14 @@ app.post('/v1/operator/merchant-billing/grant', async c => {
   const { shopId, plan, reference } = input.data
   const result = await grantPlan(db(c), shopId, plan, reference)
   if (result) {
-    const mailTask = sendPlanReceiptEmail(db(c), c.env, {
+    const notifyTask = sendPlanActivationNotifications(db(c), c.env, {
       shopId,
       plan,
       expiresAt: result.expiresAt ?? null,
       reference,
       kindLabel: 'Admin Plan Grant',
     })
-    try { c.executionCtx.waitUntil(mailTask) } catch { await mailTask }
+    try { c.executionCtx.waitUntil(notifyTask) } catch { await notifyTask }
   }
   return result ? c.json(result, 201) : fail(c, 409, 'grant_conflict')
 })

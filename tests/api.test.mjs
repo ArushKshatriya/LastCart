@@ -2519,21 +2519,30 @@ test('Spotify-style web billing hub authenticates via portal token, compares pla
   const mockPayments = {}
   /** @type {Array<{ url: string, headers: any, body: any }>} */
   const sentEmails = []
+  /** @type {Array<{ body: any }>} */
+  const sentPushes = []
+  const gmailHookUrl = 'https://script.google.com/macros/s/test-lastcart-mailer/exec'
 
   const env = {
     DB, ALLOW_TEST_RESERVATIONS: '1', PICKUP_SECRET: pickupSecret,
     FIREBASE_WEB_API_KEY: firebaseApiKey,
     BETTER_AUTH_URL: 'https://lastcart.example.test',
     RAZORPAY_KEY_ID: rzpKeyId, RAZORPAY_KEY_SECRET: rzpSecret,
-    RESEND_API_KEY: 're_test_hub_receipts',
-    AUTH_EMAIL_FROM: 'LastCart <billing@lastcart.example.test>',
+    MAIL_WEBHOOK_URL: gmailHookUrl,
+    MAIL_WEBHOOK_TOKEN: 'gmail-webhook-secret-token',
+    ENABLE_PUSH: '1',
   }
 
   t.mock.method(globalThis, 'fetch', async (url, init = {}) => {
     const u = String(url)
-    if (u === 'https://api.resend.com/emails') {
+    if (u === gmailHookUrl) {
       sentEmails.push({ url: u, headers: init.headers, body: JSON.parse(String(init.body || '{}')) })
-      return Response.json({ id: `email_${sentEmails.length}` }, { status: 200 })
+      return Response.json({ status: 'success', remainingDailyQuota: 99 }, { status: 200 })
+    }
+    if (u === 'https://exp.host/--/api/v2/push/send') {
+      const messages = JSON.parse(String(init.body || '[]'))
+      sentPushes.push(...messages.map(m => ({ body: m })))
+      return Response.json({ data: messages.map(() => ({ status: 'ok', id: 'ticket-bill' })) }, { status: 200 })
     }
     if (u.includes('identitytoolkit.googleapis.com')) {
       const payload = JSON.parse(String(init.body || '{}'))
@@ -2580,6 +2589,13 @@ test('Spotify-style web billing hub authenticates via portal token, compares pla
   })
   assert.equal(appRes.status, 201)
   const hubShopId = appRes.body.shopId
+
+  // Register a push device token for the shopkeeper so plan purchase sends an Expo Push alert
+  const regPush = await request('/v1/customer/push-device', {
+    method: 'PUT', token, overrides: env,
+    payload: { token: 'ExponentPushToken[hub_owner_device_01]' },
+  })
+  assert.equal(regPush.status, 200)
 
   // Public /billing landing page works without auth and points users back into the app
   const publicLanding = await app.request('https://lastcart.example.test/billing', {}, env)
@@ -2641,20 +2657,41 @@ test('Spotify-style web billing hub authenticates via portal token, compares pla
   }, env)
   assert.equal(verRes.status, 200)
 
-  // Purchase confirmation email was dispatched with shop, plan, amount, payment ID, reference, and expiry
+  // Purchase confirmation email (Gmail webhook) + Expo Push notification dispatched
   const receiptMail = sentEmails.find(m => m.body?.subject?.includes('LastCart Plan Active'))
-  assert.ok(receiptMail, 'expected purchase confirmation email')
-  assert.deepEqual(receiptMail.body.to, ['hub@example.test'])
-  assert.match(receiptMail.body.text, /Hub Grocers/)
-  assert.match(receiptMail.body.text, /19,999/)
-  assert.match(receiptMail.body.text, /pay_hub_yearly_1/)
-  assert.match(receiptMail.body.text, /rzp_pay_hub_yearly_1/)
-  assert.match(receiptMail.body.text, /https:\/\/lastcart\.example\.test\/billing/)
+  assert.ok(receiptMail, 'expected purchase confirmation email via Gmail webhook')
+  assert.equal(receiptMail.body.token, 'gmail-webhook-secret-token')
+  assert.equal(receiptMail.body.to, 'hub@example.test')
+  assert.match(receiptMail.body.body, /Hub Grocers/)
+  assert.match(receiptMail.body.body, /19,999/)
+  assert.match(receiptMail.body.body, /pay_hub_yearly_1/)
+  assert.match(receiptMail.body.body, /rzp_pay_hub_yearly_1/)
+  assert.match(receiptMail.body.body, /https:\/\/lastcart\.example\.test\/billing/)
+
+  const planPush = sentPushes.find(p => p.body?.data?.type === 'billing_activated')
+  assert.ok(planPush, 'expected Expo Push notification on plan purchase')
+  assert.equal(planPush.body.to, 'ExponentPushToken[hub_owner_device_01]')
+  assert.match(planPush.body.title, /Pro Annual Pass.*active/)
+  assert.match(planPush.body.body, /Hub Grocers/)
 
   const hubAfter = await (await app.request(portalSession.portalUrl, {}, env)).text()
   assert.match(hubAfter, /PRO ANNUAL ACTIVE/)
   assert.match(hubAfter, /Pro Yearly Plan/)
   assert.match(hubAfter, /rzp_pay_hub_yearly_1/)
+  assert.match(hubAfter, /View Receipt/)
+
+  // Printable & downloadable itemized receipt on /billing/receipt
+  const receiptUrl = `https://lastcart.example.test/billing/receipt?portal=${encodeURIComponent(portalToken)}&ref=rzp_pay_hub_yearly_1`
+  const receiptRes = await app.request(receiptUrl, {}, env)
+  assert.equal(receiptRes.status, 200)
+  const receiptHtml = await receiptRes.text()
+  assert.match(receiptHtml, /LASTCART BILLING RECEIPT/)
+  assert.match(receiptHtml, /rzp_pay_hub_yearly_1/)
+  assert.match(receiptHtml, /19,999/)
+  assert.match(receiptHtml, /Print \/ Save PDF/)
+  const dlRes = await app.request(`${receiptUrl}&download=1`, {}, env)
+  assert.equal(dlRes.status, 200)
+  assert.match(dlRes.headers.get('content-disposition') || '', /attachment; filename="LastCart-Receipt-rzp_pay_hub_yearly_1\.html"/)
 
   // Legal compliance endpoints (/ + /privacy + /terms) return 200 cleanly
   const homeRes = await app.request('https://lastcart.example.test/', {}, env)

@@ -1,3 +1,5 @@
+import { sendTransactionalEmail } from './mail.js'
+
 const labels = {
   item_unavailable: 'Item not available', item_damaged: 'Item damaged', item_expired: 'Item already expired',
   wrong_price: 'Promised price not honoured', listing_inaccurate: 'Incorrect listing details',
@@ -6,7 +8,8 @@ const labels = {
 const cleanText = value => String(value ?? '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
 
 export async function sendModerationAlerts(env, fetcher = fetch) {
-  if (!env.RESEND_API_KEY || !env.AUTH_EMAIL_FROM || !env.REPORT_ALERT_EMAIL) return
+  const hasMail = Boolean((env.MAIL_WEBHOOK_URL && env.MAIL_WEBHOOK_TOKEN) || (env.RESEND_API_KEY && env.AUTH_EMAIL_FROM))
+  if (!hasMail || !env.REPORT_ALERT_EMAIL) return
   const now = Date.now()
   const { results } = await env.DB.prepare(`
     UPDATE moderation_alerts SET lease_until=? WHERE batch_id IN (
@@ -24,19 +27,13 @@ export async function sendModerationAlerts(env, fetcher = fetch) {
           .bind(Date.now(), alert.batchId, alert.leaseUntil).run()
         continue
       }
-      const response = await fetcher('https://api.resend.com/emails', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json',
-          'Idempotency-Key': `listing-hidden-${alert.batchId}`,
-        },
-        body: JSON.stringify({
-          from: env.AUTH_EMAIL_FROM, to: [env.REPORT_ALERT_EMAIL], subject: 'LastCart listing hidden after repeated reports',
-          text: `Two verified accounts reported the same issue. The listing was hidden.\n\nItem: ${cleanText(batch.name)}\nShop: ${cleanText(batch.shop)}\nShop ID: ${cleanText(batch.shopId)}\nListing ID: ${cleanText(alert.batchId)}\nReason: ${labels[alert.reason] ?? cleanText(alert.reason)}\n\n${cleanText(alert.notes)}`,
-        }),
-        signal: AbortSignal.timeout(8000),
-      })
-      if (!response.ok) continue
+      const sent = await sendTransactionalEmail(env, {
+        to: env.REPORT_ALERT_EMAIL,
+        subject: 'LastCart listing hidden after repeated reports',
+        text: `Two verified accounts reported the same issue. The listing was hidden.\n\nItem: ${cleanText(batch.name)}\nShop: ${cleanText(batch.shop)}\nShop ID: ${cleanText(batch.shopId)}\nListing ID: ${cleanText(alert.batchId)}\nReason: ${labels[alert.reason] ?? cleanText(alert.reason)}\n\n${cleanText(alert.notes)}`,
+        idempotencyKey: `listing-hidden-${alert.batchId}`,
+      }, fetcher)
+      if (!sent) continue
       await env.DB.prepare('UPDATE moderation_alerts SET sent_at=? WHERE batch_id=? AND lease_until=?')
         .bind(Date.now(), alert.batchId, alert.leaseUntil).run()
     } catch {
