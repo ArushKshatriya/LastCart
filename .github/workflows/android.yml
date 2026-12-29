@@ -3,15 +3,18 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['.github/workflows/android.yml']
+    paths:
+      - '.github/workflows/android.yml'
+      - 'apps/mobile/**'
+      - 'packages/shared/**'
 permissions:
-  contents: read
+  contents: write
 jobs:
   apk:
     runs-on: ubuntu-latest
     timeout-minutes: 35
     env:
-      EXPO_PUBLIC_API_URL: ${{ vars.LASTCART_API_URL }}
+      EXPO_PUBLIC_API_URL: ${{ vars.LASTCART_API_URL || 'https://lastcart.pages.dev' }}
       EXPO_PUBLIC_EAS_PROJECT_ID: ${{ vars.LASTCART_EAS_PROJECT_ID }}
     steps:
       - uses: actions/checkout@v4
@@ -26,11 +29,28 @@ jobs:
       - name: Generate Android project
         working-directory: apps/mobile
         run: npx expo prebuild --platform android --no-install
-      - name: Assemble preview APK
+      - name: Assemble release APK
         working-directory: apps/mobile/android
         run: ./gradlew :app:assembleRelease -PreactNativeArchitectures=arm64-v8a --no-daemon
+      - name: Prepare APK release asset
+        run: |
+          apk=$(ls apps/mobile/android/app/build/outputs/apk/release/*.apk | head -n 1)
+          test -n "$apk"
+          cp "$apk" lastcart.apk
+          ls -lh lastcart.apk
       - uses: actions/upload-artifact@v4
         with:
           name: LastCart-Android-arm64-preview
-          path: apps/mobile/android/app/build/outputs/apk/release/*.apk
+          path: lastcart.apk
           if-no-files-found: error
+      - name: Publish GitHub Release APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ver=$(node -e "console.log(require('./apps/mobile/app.json').expo.version || '1.0.0')")
+          tag="v${ver}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" lastcart.apk --clobber
+          else
+            gh release create "$tag" lastcart.apk --title "LastCart Android v${ver}" --notes "Android release APK (arm64-v8a) for com.lastcart.mobile connected to ${EXPO_PUBLIC_API_URL}."
+          fi

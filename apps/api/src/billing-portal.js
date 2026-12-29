@@ -1076,7 +1076,7 @@ export function renderBillingReceiptPage({ portal = null, receipt = null, portal
 
     <div class="rGrid">
       <div class="rRow"><span class="rK">Receipt Reference</span><span class="rV">${esc(receipt.reference)}</span></div>
-      ${receipt.paymentId ? `<div class="rRow"><span class="rK">Razorpay Payment ID</span><span class="rV">${esc(receipt.paymentId)}</span></div>` : ''}
+      ${receipt.paymentId ? `<div class="rRow"><span class="rK">${receipt.kindLabel === 'Direct UPI Transfer' ? 'UPI Ref / UTR' : 'Razorpay Payment ID'}</span><span class="rV">${esc(receipt.paymentId)}</span></div>` : ''}
       <div class="rRow"><span class="rK">Account Profile</span><span class="rV">${accountDisplay}</span></div>
       <div class="rRow"><span class="rK">Shop</span><span class="rV">${shopDisplay}</span></div>
       <div class="rRow"><span class="rK">Shop ID</span><span class="rV">${esc(portal.shopId)}</span></div>

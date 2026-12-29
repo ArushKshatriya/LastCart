@@ -677,7 +677,7 @@ button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
         <div class="portalLinks reveal">
           <a class="portalCard" href="/billing">
             <h3>Web Billing &amp; Receipts &#8594;</h3>
-            <p>Sign in with Email or Google to inspect active plans, purchase credits via Razorpay, or download itemized receipts.</p>
+            <p>Sign in with Email or Google to inspect active plans, pay via Direct UPI or Razorpay, or download itemized receipts.</p>
           </a>
           <a class="portalCard ivoryCard" href="/privacy">
             <h3>Privacy Policy &amp; Data Safety &#8594;</h3>
@@ -896,7 +896,7 @@ ${seoHeadTags({ origin, path: '/privacy', title, description, verificationToken:
 
   <section class="card">
     <h2>3. Service Providers &amp; Third-Party Processors</h2>
-    <p>LastCart never sells your personal data. Data is processed only by core infrastructure providers required to operate the service: <strong>Google Firebase Authentication</strong> (email &amp; Google sign-in), <strong>Cloudflare Workers, D1 &amp; Workers AI</strong> (hosting, encrypted storage, voice parsing, and image safety checks), <strong>Expo Push Notifications</strong> (push delivery), and <strong>Razorpay</strong> (only when a shopkeeper completes web billing).</p>
+    <p>LastCart never sells your personal data. Data is processed only by core infrastructure providers required to operate the service: <strong>Google Firebase Authentication</strong> (email &amp; Google sign-in), <strong>Cloudflare Workers, D1 &amp; Workers AI</strong> (hosting, encrypted storage, voice parsing, and image safety checks), <strong>Expo Push Notifications</strong> (push delivery), and <strong>Direct UPI verification / Razorpay</strong> (only when a shopkeeper completes web billing).</p>
   </section>
 
   <section class="card" id="delete-account">
@@ -1059,7 +1059,7 @@ export function robotsTxt({ origin = 'https://lastcart.pages.dev', disallowAll =
 
 export function sitemapXml(origin = 'https://lastcart.pages.dev') {
   const base = String(origin || 'https://lastcart.pages.dev').replace(/\/$/, '')
-  const today = '2026-12-27'
+  const today = '2026-12-30'
   const entries = ['/', '/download', '/billing', '/privacy', '/terms']
   const body = entries.map(p => `  <url><loc>${escHtml(base + p)}</loc><lastmod>${today}</lastmod></url>`).join('\n')
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${body}\n</urlset>\n`
