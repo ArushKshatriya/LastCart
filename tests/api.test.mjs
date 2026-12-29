@@ -256,7 +256,7 @@ test('email sign-up requires verification and yields a signed bearer session aft
     headers: { Origin: host, 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   }, env)
-  const login = { email: 'sample@example.test', password: 'sample8!' }
+  const login = { email: 'sample@example.test', password: 'Sample8!' }
   const signup = await post('/api/auth/sign-up/email', { ...login, name: 'Sample User', callbackURL: host + '/account/verified' })
   assert.equal(signup.status, 200)
   assert.equal((await post('/api/auth/sign-in/email', login)).status, 403)
@@ -1228,7 +1228,7 @@ test('local HTTP auth accepts Expo Go and localhost origins while HTTPS keeps tr
     headers: { 'Content-Type': 'application/json', 'expo-origin': 'exp://192.168.0.214:8081' },
     body: JSON.stringify({
       email: 'expo@example.test',
-      password: 'password123',
+      password: 'Password123!',
       name: 'Expo User',
       callbackURL: 'http://localhost:8787/account/verified',
     }),
@@ -1240,7 +1240,7 @@ test('local HTTP auth accepts Expo Go and localhost origins while HTTPS keeps tr
     headers: { 'Content-Type': 'application/json', Origin: 'http://localhost:8081' },
     body: JSON.stringify({
       email: 'web@example.test',
-      password: 'password123',
+      password: 'Password123!',
       name: 'Web User',
       callbackURL: localBase + '/account/verified',
     }),
@@ -1253,7 +1253,7 @@ test('local HTTP auth accepts Expo Go and localhost origins while HTTPS keeps tr
   const signInRes = await app.request(localBase + '/api/auth/sign-in/email', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Origin: 'exp://192.168.0.214:8081' },
-    body: JSON.stringify({ email: 'expo@example.test', password: 'password123' }),
+    body: JSON.stringify({ email: 'expo@example.test', password: 'Password123!' }),
   }, localEnv)
   assert.equal(signInRes.status, 200)
   const token = signInRes.headers.get('set-auth-token')
@@ -1286,7 +1286,7 @@ test('local HTTP auth accepts Expo Go and localhost origins while HTTPS keeps tr
       Authorization: `Bearer ${token}`,
       Cookie: 'better-auth.session_token=stale-native-cookie',
     },
-    body: JSON.stringify({ password: 'password123' }),
+    body: JSON.stringify({ password: 'Password123!' }),
   }, localEnv)
   assert.equal(deleteRes.status, 200)
 
@@ -1310,7 +1310,7 @@ test('local HTTP auth accepts Expo Go and localhost origins while HTTPS keeps tr
     headers: { 'Content-Type': 'application/json', Origin: 'exp://evil.exp.direct' },
     body: JSON.stringify({
       email: 'prod@example.test',
-      password: 'password123',
+      password: 'Password123!',
       name: 'Prod User',
       callbackURL: prodBase + '/account/verified',
     }),
@@ -1322,7 +1322,7 @@ test('local HTTP auth accepts Expo Go and localhost origins while HTTPS keeps tr
     headers: { 'Content-Type': 'application/json', Origin: 'http://localhost:8081' },
     body: JSON.stringify({
       email: 'prod2@example.test',
-      password: 'password123',
+      password: 'Password123!',
       name: 'Prod User',
       callbackURL: prodBase + '/account/verified',
     }),
@@ -1377,7 +1377,7 @@ test('Firebase email auth verifies via Google Identity Toolkit, issues 30-day ro
   // Sign up triggers verification email without granting a session
   const su = await request('/v1/auth/firebase/sign-up', {
     method: 'POST',
-    payload: { email: 'fbuser@example.test', password: 'password123', name: 'FB User' },
+    payload: { email: 'fbuser@example.test', password: 'Password123!', name: 'FB User' },
     overrides: env,
   })
   assert.equal(su.status, 200)
@@ -1386,7 +1386,7 @@ test('Firebase email auth verifies via Google Identity Toolkit, issues 30-day ro
   // Unverified sign-in returns 403 EMAIL_NOT_VERIFIED
   const preSi = await request('/v1/auth/firebase/sign-in', {
     method: 'POST',
-    payload: { email: 'fbuser@example.test', password: 'password123' },
+    payload: { email: 'fbuser@example.test', password: 'Password123!' },
     overrides: env,
   })
   assert.equal(preSi.status, 403)
@@ -1395,7 +1395,7 @@ test('Firebase email auth verifies via Google Identity Toolkit, issues 30-day ro
   // Resend verification succeeds while unverified
   const resend = await request('/v1/auth/firebase/resend-verification', {
     method: 'POST',
-    payload: { email: 'fbuser@example.test', password: 'password123' },
+    payload: { email: 'fbuser@example.test', password: 'Password123!' },
     overrides: env,
   })
   assert.equal(resend.status, 200)
@@ -1406,7 +1406,7 @@ test('Firebase email auth verifies via Google Identity Toolkit, issues 30-day ro
   const siRaw = await app.request('http://localhost/v1/auth/firebase/sign-in', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email: 'fbuser@example.test', password: 'password123' }),
+    body: JSON.stringify({ email: 'fbuser@example.test', password: 'Password123!' }),
   }, { DB, ...env })
   assert.equal(siRaw.status, 200)
   const token = siRaw.headers.get('set-auth-token')
@@ -1433,13 +1433,13 @@ test('Firebase email auth verifies via Google Identity Toolkit, issues 30-day ro
   const si2 = await app.request('http://localhost/v1/auth/firebase/sign-in', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email: 'fbuser@example.test', password: 'password123' }),
+    body: JSON.stringify({ email: 'fbuser@example.test', password: 'Password123!' }),
   }, { DB, ...env })
   const token2 = si2.headers.get('set-auth-token')
   const del = await request('/v1/auth/firebase/delete-user', {
     method: 'POST',
     token: token2,
-    payload: { password: 'password123' },
+    payload: { password: 'Password123!' },
     overrides: env,
   })
   assert.equal(del.status, 200)
@@ -1454,7 +1454,7 @@ test('Firebase email auth verifies via Google Identity Toolkit, issues 30-day ro
   ])
   const conflict = await request('/v1/auth/firebase/sign-up', {
     method: 'POST',
-    payload: { email: 'googleonly@example.test', password: 'password123', name: 'Hijack' },
+    payload: { email: 'googleonly@example.test', password: 'Password123!', name: 'Hijack' },
     overrides: env,
   })
   assert.equal(conflict.status, 409)
@@ -3691,4 +3691,117 @@ test('Direct UPI billing portal accepts UTRs, prevents duplicate/unverified acti
   assert.match(receiptHtml, /Direct UPI Transfer/)
   assert.match(receiptHtml, /435678901234/)
   assert.match(receiptHtml, /1,999/)
+})
+
+test('strong password policy is enforced on sign-up/reset and profile change-password updates Firebase password cleanly', async t => {
+  const { DB, request } = await fixture(t)
+  const host = 'https://lastcart.example.test'
+  let currentPassword = 'OldPassword1!'
+
+  const fbEnv = {
+    DB, BETTER_AUTH_URL: host, FIREBASE_WEB_API_KEY: 'test-firebase-pw-key',
+  }
+
+  t.mock.method(globalThis, 'fetch', async (url, init = {}) => {
+    const u = String(url)
+    const payload = JSON.parse(String(init.body || '{}'))
+    if (u.includes('identitytoolkit.googleapis.com')) {
+      if (u.includes(':signUp')) return Response.json({ localId: 'fb-pw-uid', email: payload.email, idToken: 'id-signup' })
+      if (u.includes(':sendOobCode')) return Response.json({ email: payload.email })
+      if (u.includes(':signInWithPassword')) {
+        if (payload.password !== currentPassword) {
+          return Response.json({ error: { message: 'INVALID_LOGIN_CREDENTIALS' } }, { status: 400 })
+        }
+        return Response.json({ localId: 'fb-pw-uid', email: payload.email, idToken: 'id-verified-pw' })
+      }
+      if (u.includes(':lookup')) {
+        return Response.json({ users: [{ localId: 'fb-pw-uid', email: 'pwuser@example.test', emailVerified: true, displayName: 'PW User' }] })
+      }
+      if (u.includes(':update')) {
+        if (payload.password) currentPassword = payload.password
+        return Response.json({ localId: 'fb-pw-uid', email: 'pwuser@example.test', idToken: 'id-updated' })
+      }
+    }
+    throw new Error(`unexpected fetch: ${u}`)
+  })
+
+  // Weak passwords rejected across sign-up (<8, no capital, no small, no special)
+  for (const [badPw, expectedCode] of [
+    ['Short1!', 'PASSWORD_TOO_SHORT'],
+    ['alllowercase1!', 'PASSWORD_TOO_WEAK'],
+    ['ALLUPPERCASE1!', 'PASSWORD_TOO_WEAK'],
+    ['NoSpecialChar1', 'PASSWORD_TOO_WEAK'],
+  ]) {
+    const failFb = await request('/v1/auth/firebase/sign-up', {
+      method: 'POST', overrides: fbEnv,
+      payload: { email: 'pwuser@example.test', password: badPw, name: 'PW User' },
+    })
+    assert.equal(failFb.status, 400)
+    assert.equal(failFb.body.error, expectedCode)
+  }
+
+  const baEnv = {
+    DB, BETTER_AUTH_URL: host, BETTER_AUTH_SECRET: 'local-test-auth-secret-not-for-production',
+    RESEND_API_KEY: 'local-fake-mail-key', AUTH_EMAIL_FROM: 'help@example.test',
+  }
+  const failBa = await app.request(host + '/api/auth/sign-up/email', {
+    method: 'POST', headers: { Origin: host, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: 'ba@example.test', password: 'weakpassword1', name: 'BA User' }),
+  }, baEnv)
+  assert.equal(failBa.status, 400)
+  assert.equal((await failBa.json()).error, 'PASSWORD_TOO_WEAK')
+
+  // Valid sign-up + two signed-in sessions (phone 1 + phone 2)
+  const su = await request('/v1/auth/firebase/sign-up', {
+    method: 'POST', overrides: fbEnv,
+    payload: { email: 'pwuser@example.test', password: currentPassword, name: 'PW User' },
+  })
+  assert.equal(su.status, 200)
+
+  const signIn = async pw => app.request(host + '/v1/auth/firebase/sign-in', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: 'pwuser@example.test', password: pw }),
+  }, fbEnv)
+  const token1 = (await signIn(currentPassword)).headers.get('set-auth-token')
+  const token2 = (await signIn(currentPassword)).headers.get('set-auth-token')
+  assert.ok(token1?.startsWith('fb_') && token2?.startsWith('fb_'))
+
+  // Unauthenticated / weak / wrong-current / same-as-old change-password rejected
+  assert.equal((await request('/v1/auth/firebase/change-password', {
+    method: 'POST', overrides: fbEnv, payload: { currentPassword, newPassword: 'NewPassword2@' },
+  })).status, 401)
+
+  const weakChg = await request('/v1/auth/firebase/change-password', {
+    method: 'POST', token: token1, overrides: fbEnv,
+    payload: { currentPassword, newPassword: 'NoSpecialChar2' },
+  })
+  assert.equal(weakChg.status, 400)
+  assert.equal(weakChg.body.error, 'PASSWORD_TOO_WEAK')
+
+  const sameChg = await request('/v1/auth/firebase/change-password', {
+    method: 'POST', token: token1, overrides: fbEnv,
+    payload: { currentPassword, newPassword: currentPassword },
+  })
+  assert.equal(sameChg.status, 400)
+  assert.equal(sameChg.body.error, 'PASSWORD_SAME_AS_OLD')
+
+  const wrongChg = await request('/v1/auth/firebase/change-password', {
+    method: 'POST', token: token1, overrides: fbEnv,
+    payload: { currentPassword: 'WrongPassword1!', newPassword: 'NewPassword2@' },
+  })
+  assert.equal(wrongChg.status, 400)
+  assert.equal(wrongChg.body.error, 'INVALID_CURRENT_PASSWORD')
+
+  // Valid change-password succeeds, preserves current session (token1), revokes token2, and updates Firebase password
+  const okChg = await request('/v1/auth/firebase/change-password', {
+    method: 'POST', token: token1, overrides: fbEnv,
+    payload: { currentPassword: 'OldPassword1!', newPassword: 'NewPassword2@' },
+  })
+  assert.equal(okChg.status, 200)
+  assert.equal(okChg.body.updated, true)
+  assert.equal(currentPassword, 'NewPassword2@')
+  assert.equal((await request('/v1/customer/account', { token: token1, overrides: fbEnv })).status, 200)
+  assert.equal((await request('/v1/customer/account', { token: token2, overrides: fbEnv })).status, 401)
+  assert.equal((await signIn('OldPassword1!')).status, 401)
+  assert.equal((await signIn('NewPassword2@')).status, 200)
 })

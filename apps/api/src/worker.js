@@ -1,4 +1,4 @@
-import { allDietaryIds, formatShopAddress, indiaDistrictsByState, indiaStatesAndTerritories, parseShopTimings, ratingTagIds } from '@lastcart/shared'
+import { allDietaryIds, formatShopAddress, indiaDistrictsByState, indiaStatesAndTerritories, isStrongPassword, parseShopTimings, ratingTagIds } from '@lastcart/shared'
 import { sendModerationAlerts } from './report-alerts.js'
 import { billingOverview, createBillingPortalHubSession, createCheckoutSession, getBillingPortalHubSession, getBillingReceiptForPortal, getCheckoutPortalSession, grantPlan, handleRazorpayWebhook, listDirectUpiRequests, listingPlans, reviewDirectUpiRequest, selectPlanFromPortalHub, sendPlanActivationNotifications, submitDirectUpiUtr, verifyRazorpayPayment } from './billing.js'
 import { renderBillingAccountHubPage, renderBillingPortalPage, renderBillingReceiptPage, renderBillingShopPickerPage, renderPublicBillingLandingPage } from './billing-portal.js'
@@ -9,7 +9,7 @@ import { logoUrl } from './brand.js'
 import { ogBannerPngBase64 } from './og-banner.js'
 import { accountRequestHeaders, authSettings } from './auth-settings.js'
 import {
-  firebaseDeleteAccount, firebaseResendVerification, firebaseResetPassword,
+  firebaseChangePassword, firebaseDeleteAccount, firebaseResendVerification, firebaseResetPassword,
   firebaseSession, firebaseSignIn, firebaseSignOut, firebaseSignUp,
 } from './firebase-auth.js'
 import { verifyApplicationChallenge } from './challenge.js'
@@ -141,12 +141,15 @@ app.use('/v1/auth/firebase/*', async (c, next) => {
 app.post('/v1/auth/firebase/sign-up', async c => {
   const input = await json(c, z.object({
     email: z.string().trim().email().max(254),
-    password: z.string().min(8).max(128),
+    password: z.string().min(1).max(128),
     name: z.string().trim().min(2).max(80),
   }))
   if (!input.success) {
     const field = input.error.issues[0]?.path[0]
     return fail(c, 400, field === 'password' ? 'PASSWORD_TOO_SHORT' : field === 'name' ? 'invalid_name' : 'invalid_email')
+  }
+  if (!isStrongPassword(input.data.password)) {
+    return fail(c, 400, input.data.password.length < 8 ? 'PASSWORD_TOO_SHORT' : 'PASSWORD_TOO_WEAK')
   }
   return reply(c, await firebaseSignUp(db(c), c.env, input.data))
 })
@@ -172,18 +175,50 @@ app.post('/v1/auth/firebase/reset-password', async c => {
   return reply(c, await firebaseResetPassword(db(c), c.env, input.data))
 })
 app.post('/v1/auth/firebase/sign-out', async c => reply(c, await firebaseSignOut(db(c), bearer(c))))
+app.post('/v1/auth/firebase/change-password', async c => {
+  const account = await accountSession(c)
+  if (!account) return fail(c, 401, 'sign_in_required')
+  const input = await json(c, z.object({
+    currentPassword: z.string().min(1).max(128),
+    newPassword: z.string().min(1).max(128),
+  }))
+  if (!input.success) return fail(c, 400, 'password_required')
+  if (!isStrongPassword(input.data.newPassword)) {
+    return fail(c, 400, input.data.newPassword.length < 8 ? 'PASSWORD_TOO_SHORT' : 'PASSWORD_TOO_WEAK')
+  }
+  return reply(c, await firebaseChangePassword(db(c), c.env, account, {
+    ...input.data,
+    currentToken: bearer(c),
+  }))
+})
 app.post('/v1/auth/firebase/delete-user', async c => {
   const account = await accountSession(c)
   if (!account) return fail(c, 401, 'sign_in_required')
-  const input = await json(c, z.object({ password: z.string().min(8).max(128) }))
+  const input = await json(c, z.object({ password: z.string().min(1).max(128) }))
   if (!input.success) return fail(c, 400, 'password_required')
   return reply(c, await firebaseDeleteAccount(db(c), c.env, account, input.data.password))
 })
 app.on(['GET', 'POST'], '/api/auth/*', async c => {
   const limited = await limit(c, 'AUTH_LIMIT', clientAddress(c))
   if (limited) return limited
+  if (c.req.method === 'POST' && (
+    c.req.path === '/api/auth/sign-up/email'
+    || c.req.path === '/api/auth/change-password'
+    || c.req.path === '/api/auth/reset-password'
+  )) {
+    const body = await c.req.raw.clone().json().catch(() => null)
+    const candidate = c.req.path === '/api/auth/sign-up/email' ? body?.password : body?.newPassword
+    if (typeof candidate !== 'string' || !isStrongPassword(candidate)) {
+      const code = typeof candidate !== 'string' || candidate.length < 8 ? 'PASSWORD_TOO_SHORT' : 'PASSWORD_TOO_WEAK'
+      return c.json({
+        error: code,
+        code,
+        message: 'Use at least 8 characters with 1 uppercase letter, 1 lowercase letter, and 1 special character.',
+      }, 400)
+    }
+  }
   if (c.req.path === '/api/auth/delete-user' && c.req.method === 'POST') {
-    const input = z.object({ password: z.string().min(8).max(128) }).safeParse(
+    const input = z.object({ password: z.string().min(1).max(128) }).safeParse(
       await c.req.raw.clone().json().catch(() => null)
     )
     if (!input.success) return fail(c, 400, 'password_required')

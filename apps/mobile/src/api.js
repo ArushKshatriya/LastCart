@@ -627,6 +627,23 @@ export const resendVerification = (email, password = '', firebase = false) => fi
   ? call('/v1/auth/firebase/resend-verification', { method: 'POST', body: { email, password } })
   : call('/api/auth/send-verification-email', { method: 'POST', body: { email, callbackURL: origin + '/account/verified' } })
 
+export async function changePassword(currentPassword, newPassword) {
+  const account = await loadAccount()
+  if (!account) throw new Error('sign_in_required')
+  if (account.provider === 'firebase' || account.token?.startsWith('fb_')) {
+    return call('/v1/auth/firebase/change-password', {
+      ...accountHeaders(account),
+      method: 'POST',
+      body: { currentPassword, newPassword },
+    })
+  }
+  return call('/api/auth/change-password', {
+    ...accountHeaders(account),
+    method: 'POST',
+    body: { currentPassword, newPassword, revokeOtherSessions: true },
+  })
+}
+
 export async function registerDevice(token) {
   await customerCall('/v1/customer/push-device', { method: 'PUT', body: { token } })
   await storeSet('lastcart-push-device', token)

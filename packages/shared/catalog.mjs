@@ -407,3 +407,18 @@ export function rankSimilarDeals(target, candidates, { aiScores = undefined, lim
   scored.sort((a, b) => (b.score - a.score) || (a.distance - b.distance))
   return scored.slice(0, limit).map(entry => entry.deal)
 }
+
+export function passwordRuleStatus(raw) {
+  const value = typeof raw === 'string' ? raw : ''
+  return {
+    minLength: value.length >= 8 && value.length <= 128,
+    upper: /[A-Z]/.test(value),
+    lower: /[a-z]/.test(value),
+    special: /[^A-Za-z0-9\s]/.test(value),
+  }
+}
+
+export function isStrongPassword(raw) {
+  const s = passwordRuleStatus(raw)
+  return s.minLength && s.upper && s.lower && s.special
+}

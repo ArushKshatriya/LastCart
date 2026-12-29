@@ -1,3 +1,4 @@
+import { isStrongPassword } from '@lastcart/shared'
 import { digest, sessionToken } from './crypto.js'
 
 const FIREBASE_BASE = 'https://identitytoolkit.googleapis.com/v1/'
@@ -46,6 +47,9 @@ async function lookupFirebaseUser(apiKey, idToken) {
 }
 
 export async function firebaseSignUp(db, env, { email, password, name }) {
+  if (!isStrongPassword(password)) {
+    return { status: 400, body: { error: typeof password === 'string' && password.length < 8 ? 'PASSWORD_TOO_SHORT' : 'PASSWORD_TOO_WEAK' } }
+  }
   const cleanEmail = email.trim().toLowerCase()
   if (await hasConflictingAccount(db, cleanEmail)) {
     return { status: 409, body: { error: 'account_not_linked' } }
@@ -224,6 +228,51 @@ export async function firebaseDeleteAccount(db, env, account, password) {
   }
   await db.prepare('DELETE FROM auth_user WHERE id=?').bind(account.authUserId).run()
   return { status: 200, body: { deleted: true } }
+}
+
+export async function firebaseChangePassword(db, env, account, { currentPassword, newPassword, currentToken }) {
+  if (!isStrongPassword(newPassword)) {
+    return { status: 400, body: { error: typeof newPassword === 'string' && newPassword.length < 8 ? 'PASSWORD_TOO_SHORT' : 'PASSWORD_TOO_WEAK' } }
+  }
+  if (newPassword === currentPassword) {
+    return { status: 400, body: { error: 'PASSWORD_SAME_AS_OLD' } }
+  }
+  const linked = await db.prepare(
+    "SELECT account_id FROM auth_account WHERE user_id=? AND provider_id='firebase' LIMIT 1"
+  ).bind(account.authUserId).first()
+  if (!linked) return { status: 400, body: { error: 'account_not_firebase' } }
+
+  const verify = await firebaseRequest(env.FIREBASE_WEB_API_KEY, 'accounts:signInWithPassword', {
+    email: account.email,
+    password: currentPassword,
+    returnSecureToken: true,
+  })
+  if (!verify.ok || !verify.data?.idToken) {
+    const mapped = mapFirebaseError(verify.data)
+    return { status: mapped.status === 429 ? 429 : 400, body: { error: mapped.status === 429 ? 'rate_limited' : 'INVALID_CURRENT_PASSWORD' } }
+  }
+  const fbUser = await lookupFirebaseUser(env.FIREBASE_WEB_API_KEY, verify.data.idToken)
+  if (!fbUser || fbUser.localId !== linked.account_id) {
+    return { status: 403, body: { error: 'account_mismatch' } }
+  }
+
+  const updated = await firebaseRequest(env.FIREBASE_WEB_API_KEY, 'accounts:update', {
+    idToken: verify.data.idToken,
+    password: newPassword,
+    returnSecureToken: true,
+  })
+  if (!updated.ok) {
+    const mapped = mapFirebaseError(updated.data)
+    if (mapped.error === 'PASSWORD_TOO_SHORT') return { status: 400, body: { error: 'PASSWORD_TOO_WEAK' } }
+    return { status: mapped.status === 429 ? 429 : 502, body: { error: mapped.status === 429 ? 'rate_limited' : 'auth_service_unavailable' } }
+  }
+
+  if (typeof currentToken === 'string' && currentToken.startsWith('fb_')) {
+    const keepHash = await digest(currentToken)
+    await db.prepare('DELETE FROM account_sessions WHERE user_id=? AND token_hash<>?')
+      .bind(account.authUserId, keepHash).run().catch(() => {})
+  }
+  return { status: 200, body: { updated: true } }
 }
 
 export async function firebaseSession(db, token) {

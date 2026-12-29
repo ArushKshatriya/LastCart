@@ -1,4 +1,4 @@
-import { allergenOptions, categories, dietaryOptions, hasRequiredDietaryTag, indiaDistrictsByState, indiaStatesAndTerritories, inIndiaBounds, savingsPercent, TERMS_VERSION } from '@lastcart/shared'
+import { allergenOptions, categories, dietaryOptions, hasRequiredDietaryTag, indiaDistrictsByState, indiaStatesAndTerritories, inIndiaBounds, isStrongPassword, savingsPercent, TERMS_VERSION } from '@lastcart/shared'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import * as ImagePicker from 'expo-image-picker'
 import * as ExpoLinking from 'expo-linking'
@@ -10,8 +10,8 @@ import { AppState, Alert, Image, Keyboard, KeyboardAvoidingView, Linking, Platfo
 import Animated, { FadeIn, FadeInDown, useAnimatedStyle, useReducedMotion, useSharedValue, withSequence, withTiming } from 'react-native-reanimated'
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import Svg, { Path } from 'react-native-svg'
-import { capabilities, completeProfile, connected, createBillingPortal, currentAccount, deleteAccount, lookupPin, merchantApplications, parseVoiceListing, registerShop, resendVerification, resetAccountQueries, sendReset, shopRequest, signIn, signInWithGoogle, signOut, signUp, uploadBatchImage } from './api'
-import { DeleteAccountSheet, EditOwnerProfileSheet, ProfileCard, ProfileRow, ProfileSectionLabel } from './account'
+import { capabilities, changePassword, completeProfile, connected, createBillingPortal, currentAccount, deleteAccount, lookupPin, merchantApplications, parseVoiceListing, registerShop, resendVerification, resetAccountQueries, sendReset, shopRequest, signIn, signInWithGoogle, signOut, signUp, uploadBatchImage } from './api'
+import { ChangePasswordSheet, DeleteAccountSheet, EditOwnerProfileSheet, PasswordChecklist, ProfileCard, ProfileRow, ProfileSectionLabel } from './account'
 import { apiOrigin, privacyUrl, publicBaseOrigin, termsUrl } from './config'
 import { supportsNativeGoogle } from './google-auth'
 import { ArrowUpRight, BarChart, Clock, CreditCard, Edit, Key, LogOut, MapPin, Package, PlusSquare, ScanLine, ShoppingBag, Trash, User, Zap } from './icons'
@@ -330,13 +330,13 @@ export function Welcome() {
   const googleEnabled = Boolean(features.data?.googleAuth)
   const passwordForm = mode === 'login' || mode === 'register' || (mode === 'verify' && useFirebaseEmail)
   const validEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())
-  const validForm = validEmail && (!passwordForm || password.length >= (mode === 'register' ? 8 : 1))
+  const validForm = validEmail && (!passwordForm || (mode === 'register' ? isStrongPassword(password) : password.length >= 1))
     && (mode !== 'register' || name.trim().length >= 2)
   const cleanPhoneDigits = phone.replace(/[\s().-]/g, '')
   const validGoogleProfile = name.trim().length >= 2 && /^\+?[0-9]{10,15}$/.test(cleanPhoneDigits) && profileTerms
   const emailHint = email.trim().length > 0 && !validEmail ? t('validEmailHint')
     : mode === 'register' && name.trim().length > 0 && name.trim().length < 2 ? t('errValidNameHint')
-      : mode === 'register' && password.length > 0 && password.length < 8 ? t('errPasswordHintLong')
+      : mode === 'register' && password.length > 0 && !isStrongPassword(password) ? t('errPasswordRequirements')
         : ''
   const verifyNoticeText = resolveMsg(t, verifyStatus)
   const noticeText = resolveMsg(t, notice)
@@ -410,6 +410,7 @@ export function Welcome() {
             onPress={() => setShowPassword(value => !value)} style={styles.textAction}>
             <Label bold tone={color.muted}>{showPassword ? t('hidePassword') : t('showPassword')}</Label>
           </AnimatedPress>
+          {mode === 'register' && <PasswordChecklist password={password} />}
           {mode === 'register' && <Label size={12} tone={color.muted}>{t('passwordMinHint')}</Label>}
         </>}
         {emailHint ? <Label size={12} tone={color.orange}>{emailHint}</Label> : null}
@@ -1214,7 +1215,7 @@ export function Shopkeeper() {
       triggerVerifyShake()
     },
   })
-  const [shopProfileModal, setShopProfileModal] = useState(/** @type {null | 'shop_details' | 'owner_profile' | 'delete_account'} */ (null))
+  const [shopProfileModal, setShopProfileModal] = useState(/** @type {null | 'shop_details' | 'owner_profile' | 'change_password' | 'delete_account'} */ (null))
   const [editShopName, setEditShopName] = useState('')
   const [editShopPhone, setEditShopPhone] = useState('')
   const [ownerEditName, setOwnerEditName] = useState('')
@@ -1263,6 +1264,16 @@ export function Shopkeeper() {
       client.setQueryData(['account'], updated)
       setShopProfileModal(null)
       showToast({ message: t('profileSavedNotice'), seconds: 5 })
+    },
+    onError: () => hapticWarning(),
+  })
+  const changeShopPassword = useMutation({
+    mutationFn: /** @param {{ currentPassword: string, newPassword: string }} creds */ ({ currentPassword, newPassword }) =>
+      changePassword(currentPassword, newPassword),
+    onSuccess: () => {
+      hapticSuccess()
+      setShopProfileModal(null)
+      showToast({ message: t('passwordChangedNotice'), seconds: 5 })
     },
     onError: () => hapticWarning(),
   })
@@ -3215,7 +3226,8 @@ export function Shopkeeper() {
                       subtitle={t('resetPasswordSub')}
                       onPress={() => {
                         hapticLight()
-                        router.push({ pathname: '/welcome', params: { role: 'shopkeeper', mode: 'reset', fromProfile: '1' } })
+                        changeShopPassword.reset()
+                        setShopProfileModal('change_password')
                       }}
                     >
                       {t('resetPasswordBtn')}
@@ -3357,6 +3369,18 @@ export function Shopkeeper() {
           editProfile={editOwnerProfile}
           backLabel={t('backBtn')}
           close={() => { if (!editOwnerProfile.isPending) setShopProfileModal(null) }}
+        />
+      )}
+
+      {shopProfileModal === 'change_password' && (
+        <ChangePasswordSheet
+          mutation={changeShopPassword}
+          onForgotPassword={() => {
+            setShopProfileModal(null)
+            router.push({ pathname: '/welcome', params: { role: 'shopkeeper', mode: 'reset', fromProfile: '1' } })
+          }}
+          backLabel={t('backBtn')}
+          close={() => { if (!changeShopPassword.isPending) setShopProfileModal(null) }}
         />
       )}
 

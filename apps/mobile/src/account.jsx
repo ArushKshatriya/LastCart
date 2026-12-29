@@ -1,16 +1,16 @@
-import { TERMS_VERSION } from '@lastcart/shared'
+import { isStrongPassword, passwordRuleStatus, TERMS_VERSION } from '@lastcart/shared'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import Constants from 'expo-constants'
 import { useRouter } from 'expo-router'
 import { useState } from 'react'
 import { Platform, StyleSheet, TextInput, View } from 'react-native'
 import {
-  capabilities, completeProfile, connected, currentAccount, deleteAccount, registerDevice, resetAccountQueries, signOut, unregisterDevice,
+  capabilities, changePassword, completeProfile, connected, currentAccount, deleteAccount, registerDevice, resetAccountQueries, signOut, unregisterDevice,
 } from './api'
 import { useShop } from './state'
 import { Bell, ChevronRight, Edit, Key, LogOut, ShoppingBag, Trash, User } from './icons'
 import { money } from './demo'
-import { useT } from './i18n'
+import { tAuthError, useT } from './i18n'
 import { accentFill, onAccent, useTheme, themedStyles } from './theme'
 import { AnimatedPress, Button, Label, Sheet } from './ui'
 
@@ -96,12 +96,21 @@ export function AccountPanel({ children, completed = undefined, savings = 0 }) {
     },
     onSuccess: (_result, enable) => setNotice(enable ? 'notifEnabledNotice' : 'notifDisabledNotice'),
   })
+  const changePw = useMutation({
+    mutationFn: /** @param {{ currentPassword: string, newPassword: string }} creds */ ({ currentPassword, newPassword }) =>
+      changePassword(currentPassword, newPassword),
+    onSuccess: () => {
+      setNotice('passwordChangedNotice')
+      setMode(null)
+    },
+  })
   const signedIn = account.data
   const checking = connected && account.isPending
   const openEntry = mode => router.push({ pathname: '/welcome', params: { role: 'customer', mode, fromProfile: '1' } })
   function open(next) {
     act.reset()
     editProfile.reset()
+    changePw.reset()
     setPassword('')
     setDeleteConfirm('')
     if (next === 'edit' && signedIn) {
@@ -150,7 +159,7 @@ export function AccountPanel({ children, completed = undefined, savings = 0 }) {
             </ProfileRow>
           )}
           {signedIn && signedIn.provider !== 'google' && features.data?.emailAuth &&
-            <ProfileRow Icon={Key} divided subtitle={t('resetPasswordSub')} onPress={() => openEntry('reset')}>{t('resetPasswordBtn')}</ProfileRow>}
+            <ProfileRow Icon={Key} divided subtitle={t('resetPasswordSub')} onPress={() => open('change_password')}>{t('resetPasswordBtn')}</ProfileRow>}
           {features.data?.push && <>
             <ProfileRow Icon={Bell} divided={Boolean(signedIn)} disabled={push.isPending} onPress={() => push.mutate(true)}>{t('enableNotifsBtn')}</ProfileRow>
             <ProfileRow Icon={Bell} divided disabled={push.isPending} onPress={() => push.mutate(false)}>{t('disableNotifsBtn')}</ProfileRow>
@@ -173,6 +182,13 @@ export function AccountPanel({ children, completed = undefined, savings = 0 }) {
           setEditPhone={setEditPhone}
           editProfile={editProfile}
           close={() => { if (!editProfile.isPending) setMode(null) }}
+        />
+      )}
+      {mode === 'change_password' && (
+        <ChangePasswordSheet
+          mutation={changePw}
+          onForgotPassword={() => { setMode(null); openEntry('reset') }}
+          close={() => { if (!changePw.isPending) setMode(null) }}
         />
       )}
       {mode === 'delete' && (
@@ -212,6 +228,110 @@ export function EditOwnerProfileSheet({ editName, setEditName, editPhone, setEdi
   )
 }
 
+export function PasswordChecklist({ password }) {
+  const color = useTheme()
+  const styles = getStyles(color)
+  const { t } = useT()
+  const status = passwordRuleStatus(password)
+  /** @type {Array<[boolean, string]>} */
+  const checks = [
+    [status.minLength, t('pwRuleMin')],
+    [status.upper, t('pwRuleUpper')],
+    [status.lower, t('pwRuleLower')],
+    [status.special, t('pwRuleSpecial')],
+  ]
+  return (
+    <View style={styles.checklist}>
+      {checks.map(([ok, label]) => (
+        <View key={label} style={[styles.checkPill, ok && styles.checkPillOk]}>
+          <Label bold size={11} tone={ok ? color.acid : color.muted}>
+            {ok ? '✓ ' : '• '}{label}
+          </Label>
+        </View>
+      ))}
+    </View>
+  )
+}
+
+export function ChangePasswordSheet({ mutation, onForgotPassword, close, backLabel = undefined }) {
+  const color = useTheme()
+  const styles = getStyles(color)
+  const { t, lang } = useT()
+  const [currentPassword, setCurrentPassword] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
+  const [showPasswords, setShowPasswords] = useState(false)
+
+  const strong = isStrongPassword(newPassword)
+  const matches = confirmPassword.length > 0 && newPassword === confirmPassword
+  const canSubmit = currentPassword.length >= 1 && strong && matches && !mutation.isPending
+
+  return (
+    <Sheet title={t('changePasswordTitle')} backLabel={backLabel || t('backToProfileLabel')} close={close}>
+      <Label bold size={11} tone={color.muted}>{t('currentPasswordLabel').toUpperCase()}</Label>
+      <TextInput
+        placeholder={t('currentPasswordLabel')}
+        placeholderTextColor={color.input.hint}
+        accessibilityLabel={t('currentPasswordLabel')}
+        underlineColorAndroid="transparent"
+        secureTextEntry={!showPasswords}
+        autoCapitalize="none"
+        maxLength={128}
+        autoComplete="current-password"
+        value={currentPassword}
+        onChangeText={setCurrentPassword}
+        style={styles.field}
+      />
+      <Label bold size={11} tone={color.muted}>{t('newPasswordLabel').toUpperCase()}</Label>
+      <TextInput
+        placeholder={t('newPasswordLabel')}
+        placeholderTextColor={color.input.hint}
+        accessibilityLabel={t('newPasswordLabel')}
+        underlineColorAndroid="transparent"
+        secureTextEntry={!showPasswords}
+        autoCapitalize="none"
+        maxLength={128}
+        autoComplete="new-password"
+        value={newPassword}
+        onChangeText={setNewPassword}
+        style={styles.field}
+      />
+      <PasswordChecklist password={newPassword} />
+      <Label bold size={11} tone={color.muted}>{t('confirmPasswordLabel').toUpperCase()}</Label>
+      <TextInput
+        placeholder={t('confirmPasswordLabel')}
+        placeholderTextColor={color.input.hint}
+        accessibilityLabel={t('confirmPasswordLabel')}
+        underlineColorAndroid="transparent"
+        secureTextEntry={!showPasswords}
+        autoCapitalize="none"
+        maxLength={128}
+        autoComplete="new-password"
+        value={confirmPassword}
+        onChangeText={setConfirmPassword}
+        style={styles.field}
+      />
+      <AnimatedPress pressScale={0.94} accessibilityRole="button" onPress={() => setShowPasswords(v => !v)} style={styles.textAction}>
+        <Label bold tone={color.muted}>{showPasswords ? t('hidePassword') : t('showPassword')}</Label>
+      </AnimatedPress>
+      {confirmPassword.length > 0 && newPassword !== confirmPassword && (
+        <Label size={12} tone={color.orange}>{t('pwMismatchError')}</Label>
+      )}
+      {mutation.isError && (
+        <Label size={12} tone={color.orange}>{tAuthError(lang, mutation.error)}</Label>
+      )}
+      <Button primary disabled={!canSubmit} onPress={() => mutation.mutate({ currentPassword, newPassword })}>
+        {mutation.isPending ? t('savingUpper') : t('savePasswordBtn')}
+      </Button>
+      {onForgotPassword && (
+        <AnimatedPress pressScale={0.96} accessibilityRole="button" disabled={mutation.isPending} onPress={onForgotPassword} style={styles.textAction}>
+          <Label bold size={12} tone={color.acid}>{t('forgotCurrentPwLink')}</Label>
+        </AnimatedPress>
+      )}
+    </Sheet>
+  )
+}
+
 export function DeleteAccountSheet({ signedIn, password, setPassword, deleteConfirm, setDeleteConfirm, pending, isError, onDelete, close, backLabel = undefined }) {
   const color = useTheme()
   const styles = getStyles(color)
@@ -219,7 +339,7 @@ export function DeleteAccountSheet({ signedIn, password, setPassword, deleteConf
   const isGoogle = signedIn?.provider === 'google'
   const canDelete = isGoogle
     ? deleteConfirm.trim() === 'DELETE'
-    : password.length >= 8 && deleteConfirm.trim() === 'DELETE'
+    : password.length >= 1 && deleteConfirm.trim() === 'DELETE'
   return (
     <Sheet title={t('deleteAccountTitle')} backLabel={backLabel || t('backToProfileLabel')} close={close}>
       {isGoogle ? (
@@ -301,4 +421,8 @@ const getStyles = themedStyles(color => StyleSheet.create({
   badge: { backgroundColor: accentFill, minWidth: 24, height: 24, borderRadius: 12, paddingHorizontal: 6, alignItems: 'center', justifyContent: 'center' },
   change: { backgroundColor: color.buttonFill, borderRadius: 18, paddingHorizontal: 11, paddingVertical: 7 },
   sectionLabel: { letterSpacing: 1.2 },
+  checklist: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  checkPill: { paddingHorizontal: 9, paddingVertical: 5, borderRadius: 10, backgroundColor: color.surface },
+  checkPillOk: { backgroundColor: color.accentSurface },
+  textAction: { alignSelf: 'flex-start', paddingVertical: 4 },
 }))

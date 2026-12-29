@@ -41,6 +41,7 @@ ${jsonLd ? `<script type="application/ld+json">${JSON.stringify(jsonLd)}</script
 /** @param {{ origin?: string, env?: Record<string, any> }} [opts] */
 export function renderHomePage({ origin = 'https://lastcart.pages.dev', env = {} } = {}) {
   const base = String(origin || 'https://lastcart.pages.dev').replace(/\/$/, '')
+  const latestVersion = String(env.LATEST_APP_VERSION || '1.0.1').trim() || '1.0.1'
   const title = 'LastCart — Hyper-Local Surplus Food Marketplace'
   const description = 'LastCart connects nearby shoppers with verified neighborhood bakeries, produce shops, dairies, and kitchens offering fresh daily surplus food at 15%+ off MRP with 0% commission.'
   const jsonLd = {
@@ -508,7 +509,7 @@ button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
           <p class="heroLead">LastCart connects neighborhood shoppers directly with verified local bakeries, grocers, dairies, and kitchens turning unsold end-of-day stock into hyper-local pickup offers.</p>
           <div class="heroActions">
             <a class="btn btnHeroInstall" href="/download">
-              <span>INSTALL LASTCART APP<span class="heroBtnMeta">ANDROID RELEASE APK (v1.0.0) &middot; IPHONE SAFARI PWA</span></span>
+              <span>INSTALL LASTCART APP<span class="heroBtnMeta">ANDROID RELEASE APK (v${escHtml(latestVersion)}) &middot; IPHONE SAFARI PWA</span></span>
               <span style="font-size:1.35rem">&#8599;</span>
             </a>
             <div class="heroSubActions">
@@ -683,7 +684,7 @@ button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
           </div>
           <div style="display:grid;gap:.85rem">
             <span class="installMeta">PACKAGE: com.lastcart.mobile &middot; /download/android</span>
-            <a class="btn btnNeon installBtnHero" href="/download/android">INSTALL ANDROID APK (v1.0.0) <span>&#8595;</span></a>
+            <a class="btn btnNeon installBtnHero" href="/download/android">INSTALL ANDROID APK (v${escHtml(latestVersion)}) <span>&#8595;</span></a>
           </div>
         </article>
 

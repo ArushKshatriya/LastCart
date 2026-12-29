@@ -2,7 +2,7 @@
   "expo": {
     "name": "LastCart",
     "slug": "lastcart",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "scheme": "lastcart",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
