@@ -650,13 +650,13 @@ button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
 
         <article class="installCard installIos reveal">
           <div>
-            <span class="monoStamp" style="background:var(--black);color:var(--lilac)">APPLE // APP STORE &amp; TESTFLIGHT</span>
+            <span class="monoStamp" style="background:var(--black);color:var(--lilac)">APPLE // SAFARI WEB APP (PWA)</span>
             <h3 style="margin-top:1.15rem">IPHONE &amp; IPAD</h3>
-            <p style="margin-top:.85rem">Opens TestFlight during beta testing and redirects straight to the official Apple App Store listing upon public App Store release.</p>
+            <p style="margin-top:.85rem">Run directly in Safari and tap <strong>Share &rarr; Add to Home Screen</strong> to install the full-screen LastCart app on iOS with zero App Store required.</p>
           </div>
           <div style="display:grid;gap:.85rem">
-            <span class="installMeta">BUNDLE: com.lastcart.mobile &middot; /download/ios</span>
-            <a class="btn btnDark" href="/download/ios">Get For Apple iOS <span>&#8599;</span></a>
+            <span class="installMeta">PWA ROUTE: /app/ &middot; STANDALONE MODE</span>
+            <a class="btn btnDark" href="/app/">Launch iOS Web App (PWA) <span>&#8599;</span></a>
           </div>
         </article>
       </div>
@@ -1014,22 +1014,23 @@ a{color:inherit;text-decoration:none}
 
     <article class="card ios${selected === 'ios' ? ' focus' : ''}">
       <div style="display:grid;gap:.85rem">
-        <span class="stamp" style="background:var(--black);color:var(--ivory)">APPLE // APP STORE &amp; TESTFLIGHT</span>
+        <span class="stamp" style="background:var(--black);color:var(--ivory)">APPLE // SAFARI PWA${iosStore ? ' &amp; APP STORE' : ''}</span>
         <h2>IPHONE &amp; IPAD</h2>
-        <p>${iosStore ? 'Available via Apple App Store / TestFlight. Tap below to install on iPhone or iPad.' : 'iOS apps install through TestFlight or the Apple App Store (Apple does not permit browser APK-style sideloading). Once IOS_STORE_URL is set, /download/ios redirects directly.'}</p>
+        <p>${iosStore ? 'Available via Apple App Store. Tap below to install on iPhone or iPad, or launch the browser PWA directly.' : 'Open the Web App (PWA) in Safari, then tap Share &rarr; Add to Home Screen to install LastCart as a full-screen iPhone/iPad app.'}</p>
       </div>
       <div style="display:grid;gap:.85rem">
-        <span class="meta">BUNDLE: com.lastcart.mobile &middot; v${esc(latestVersion)}</span>
-        ${iosStore ? `<a class="btn btnBlack" href="${esc(iosStore)}">${iosLabel}</a>` : `<span class="btn btnBlack" style="opacity:.72">${iosLabel}</span>`}
+        <span class="meta">PWA: /app/ &middot; v${esc(latestVersion)}</span>
+        ${iosStore ? `<a class="btn btnBlack" href="${esc(iosStore)}">${iosLabel}</a>` : `<a class="btn btnBlack" href="/app/">Launch iOS Web App (PWA) &#8599;</a>`}
       </div>
     </article>
   </section>
 
   <section class="noteBox">
-    <span class="meta" style="color:var(--neon)">ALREADY INSTALLED ON THIS DEVICE?</span>
-    <p>Open directly inside the app via deep link or manage your shopkeeper plan and receipts in Web Billing.</p>
+    <span class="meta" style="color:var(--neon)">USE IN BROWSER OR ALREADY INSTALLED?</span>
+    <p>Launch the LastCart Web App directly, open the native app via deep link, or manage shopkeeper billing &amp; receipts online.</p>
     <div style="display:flex;gap:.85rem;flex-wrap:wrap;margin-top:.35rem">
-      <a class="btn btnNeon" href="lastcart://">Open LastCart App &#8599;</a>
+      <a class="btn btnNeon" href="/app/">Open Web App (PWA) &#8599;</a>
+      <a class="btn btnBlack" href="lastcart://">Open Native App &#8599;</a>
       <a class="btn btnBlack" href="/billing">Web Billing Portal &#8599;</a>
     </div>
   </section>

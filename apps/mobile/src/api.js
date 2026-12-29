@@ -32,13 +32,44 @@ function nativeAuthOrigin() {
 
 const expoOrigin = nativeAuthOrigin()
 
+async function storeGet(key) {
+  if (Platform.OS === 'web') {
+    try {
+      return typeof window !== 'undefined' && window.localStorage ? window.localStorage.getItem(key) : null
+    } catch {
+      return null
+    }
+  }
+  return SecureStore.getItemAsync(key)
+}
+
+async function storeSet(key, value) {
+  if (Platform.OS === 'web') {
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) window.localStorage.setItem(key, value)
+    } catch {}
+    return
+  }
+  await SecureStore.setItemAsync(key, value)
+}
+
+async function storeDelete(key) {
+  if (Platform.OS === 'web') {
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) window.localStorage.removeItem(key)
+    } catch {}
+    return
+  }
+  await SecureStore.deleteItemAsync(key)
+}
+
 async function readStoredJson(key) {
-  const raw = await SecureStore.getItemAsync(key)
+  const raw = await storeGet(key)
   if (!raw) return null
   try {
     return JSON.parse(raw)
   } catch {
-    await SecureStore.deleteItemAsync(key).catch(() => {})
+    await storeDelete(key).catch(() => {})
     return null
   }
 }
@@ -101,7 +132,7 @@ function session() {
       const existing = await readStoredJson('lastcart-session')
       if (existing?.origin === origin && existing.expiresAt > Date.now()) return { token: existing.token }
       const guest = await call('/v1/sessions/guest', { method: 'POST' })
-      await SecureStore.setItemAsync('lastcart-session', JSON.stringify({ ...guest, origin }))
+      await storeSet('lastcart-session', JSON.stringify({ ...guest, origin }))
       return { token: guest.token }
     })().finally(() => { pendingSession = undefined })
   }
@@ -112,7 +143,7 @@ function session() {
 const errorStatus = error => /** @type {{ status?: number } | null} */ (error)?.status
 
 async function clearStoredAccount(account) {
-  await SecureStore.deleteItemAsync('lastcart-account').catch(() => {})
+  await storeDelete('lastcart-account').catch(() => {})
   if (account?.provider === 'google') await googleAuth?.signOut().catch(() => {})
 }
 
@@ -131,7 +162,7 @@ async function customerCall(path, options = {}) {
     return await call(path, { ...guest, ...options })
   } catch (error) {
     if (errorStatus(error) !== 401) throw error
-    await SecureStore.deleteItemAsync('lastcart-session').catch(() => {})
+    await storeDelete('lastcart-session').catch(() => {})
     return call(path, { ...(await session()), ...options })
   }
 }
@@ -418,7 +449,7 @@ export async function signInWithGoogle() {
     provider: 'google',
     origin,
   }
-  await SecureStore.setItemAsync('lastcart-account', JSON.stringify(account))
+  await storeSet('lastcart-account', JSON.stringify(account))
   return account
 }
 
@@ -432,7 +463,7 @@ export async function completeProfile(body) {
     phone: updated.phone ?? account.phone,
     profileCompleted: true,
   }
-  await SecureStore.setItemAsync('lastcart-account', JSON.stringify(next))
+  await storeSet('lastcart-account', JSON.stringify(next))
   return next
 }
 
@@ -541,7 +572,7 @@ export async function currentAccount() {
         profileCompleted: Boolean(profile.profileCompleted),
       }
       if (next.name !== account.name || next.phone !== account.phone || next.profileCompleted !== account.profileCompleted) {
-        await SecureStore.setItemAsync('lastcart-account', JSON.stringify(next))
+        await storeSet('lastcart-account', JSON.stringify(next))
       }
       return next
     }
@@ -568,7 +599,7 @@ export async function signIn(email, password, firebase = false) {
     provider: firebase || token.startsWith('fb_') ? 'firebase' : 'email',
     origin,
   }
-  await SecureStore.setItemAsync('lastcart-account', JSON.stringify(account))
+  await storeSet('lastcart-account', JSON.stringify(account))
   return account
 }
 export async function signOut() {
@@ -586,7 +617,7 @@ export async function signOut() {
   } catch (error) {
     if (errorStatus(error) !== 401) throw error
   } finally {
-    await SecureStore.deleteItemAsync('lastcart-account')
+    await storeDelete('lastcart-account')
   }
 }
 export const sendReset = (email, firebase = false) => firebase
@@ -598,17 +629,17 @@ export const resendVerification = (email, password = '', firebase = false) => fi
 
 export async function registerDevice(token) {
   await customerCall('/v1/customer/push-device', { method: 'PUT', body: { token } })
-  await SecureStore.setItemAsync('lastcart-push-device', token)
+  await storeSet('lastcart-push-device', token)
 }
 export async function unregisterDevice() {
-  const token = await SecureStore.getItemAsync('lastcart-push-device')
+  const token = await storeGet('lastcart-push-device')
   if (!token) return
   try {
     await customerCall('/v1/customer/push-device', { method: 'DELETE', body: { token } })
   } catch (error) {
     if (/** @type {{ status?: number }} */ (error)?.status !== 401) throw error
   }
-  await SecureStore.deleteItemAsync('lastcart-push-device')
+  await storeDelete('lastcart-push-device')
 }
 
 export async function deleteAccount(password) {
@@ -623,8 +654,8 @@ export async function deleteAccount(password) {
     await call('/api/auth/delete-user', { ...accountHeaders(account), method: 'POST', body: { password } })
   }
   await Promise.all([
-    SecureStore.deleteItemAsync('lastcart-account'),
-    SecureStore.deleteItemAsync('lastcart-session'),
-    SecureStore.deleteItemAsync('lastcart-push-device'),
+    storeDelete('lastcart-account'),
+    storeDelete('lastcart-session'),
+    storeDelete('lastcart-push-device'),
   ])
 }

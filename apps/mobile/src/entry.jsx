@@ -1739,8 +1739,9 @@ export function Shopkeeper() {
     setCheckoutPlan('portal')
     setNotice(null)
     try {
+      const webOrigin = typeof window !== 'undefined' && window.location?.origin ? window.location.origin : publicBaseOrigin
       const returnUrl = Platform.OS === 'web'
-        ? `${publicBaseOrigin}/shopkeeper?tab=billing&billing=paid`
+        ? `${webOrigin}/app/shopkeeper?tab=billing&billing=paid`
         : ExpoLinking.createURL('shopkeeper', { queryParams: { tab: 'billing', billing: 'paid' } })
       const session = await createBillingPortal(shopId, returnUrl)
       if (!session?.portalUrl) throw new Error('billing_portal_failed')
@@ -3163,13 +3164,11 @@ export function Shopkeeper() {
                   {billing.isError && <Button onPress={() => billing.refetch()}>{t('retryBilling')}</Button>}
                   {billing.data && <>
                     <Label bold>{billing.data.pro ? t(proPlanSummaryKey(billing.data)) : t('freePaidSummary', { freeRemaining: billing.data.freeRemaining, credits: billing.data.credits })}</Label>
-                    {Platform.OS !== 'ios' && (
-                      <Label tone={color.muted}>{t('billingRatesSummary', {
-                        monthly: money(billing.data.plans.monthly.pricePaise),
-                        yearly: money(billing.data.plans.yearly.pricePaise),
-                        item: money(billing.data.plans.item.pricePaise),
-                      })}</Label>
-                    )}
+                    <Label tone={color.muted}>{t('billingRatesSummary', {
+                      monthly: money(billing.data.plans.monthly.pricePaise),
+                      yearly: money(billing.data.plans.yearly.pricePaise),
+                      item: money(billing.data.plans.item.pricePaise),
+                    })}</Label>
                     <Button primary onPress={() => selectNavTab('billing')}>{t('openBillingTabBtn')}</Button>
                   </>}
                 </View>

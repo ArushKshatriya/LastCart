@@ -11,7 +11,8 @@
     "typecheck": "tsc --noEmit",
     "check:reference": "node --test tests/reference.test.mjs",
     "api:local": "node apps/api/local/server.mjs",
-    "api": "npm run start -w @lastcart/api"
+    "api": "npm run start -w @lastcart/api",
+    "pwa:build": "node -e \"const {execSync}=require('child_process');const env={...process.env,EXPO_WEB_BASE_URL:'/app',EXPO_PUBLIC_API_URL:'https://lastcart.pages.dev'};execSync('npx expo export --platform web --output-dir ../web/dist/app --clear',{cwd:'apps/mobile',env,stdio:'inherit'});execSync('node scripts/finalize-pwa.mjs',{stdio:'inherit'})\""
   },
   "overrides": {
     "react-native": "0.88.2",
