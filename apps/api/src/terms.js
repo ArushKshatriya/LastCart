@@ -1062,7 +1062,7 @@ export function sitemapXml(origin = 'https://lastcart.pages.dev') {
   const today = '2026-12-27'
   const entries = ['/', '/download', '/billing', '/privacy', '/terms']
   const body = entries.map(p => `  <url><loc>${escHtml(base + p)}</loc><lastmod>${today}</lastmod></url>`).join('\n')
-  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.com/schemas/sitemap/0.9">\n${body}\n</urlset>\n`
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${body}\n</urlset>\n`
 }
 
 export const ogBannerSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" fill="none">
