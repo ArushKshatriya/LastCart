@@ -151,10 +151,12 @@ button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
 .navLink:hover::after{width:100%}
 .navLink:hover{color:var(--neon)}
 
-.navRight{display:flex;align-items:center;gap:.65rem}
+.navRight{display:flex;align-items:center;gap:.75rem;flex-shrink:0}
+.navInstall{padding:.75rem 1.2rem;font-size:.76rem;letter-spacing:.14em;box-shadow:4px 4px 0 var(--coral)}
+.navInstall:hover{box-shadow:7px 7px 0 var(--lilac)}
 .menuBtn{
-  display:none;padding:.72rem 1rem;background:var(--lilac);color:var(--black);
-  font-family:var(--font-mono);font-size:.75rem;font-weight:700;letter-spacing:.15em;text-transform:uppercase;
+  display:none;padding:.75rem 1rem;background:var(--lilac);color:var(--black);
+  font-family:var(--font-mono);font-size:.74rem;font-weight:700;letter-spacing:.15em;text-transform:uppercase;
 }
 .drawer{display:none;background:var(--surface);padding:1rem clamp(1.25rem,4vw,3.5rem) 1.5rem}
 .drawer.open{display:grid;gap:.5rem}
@@ -170,6 +172,12 @@ button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
 }
 .btn:hover{transform:translate(-4px,-4px)}
 .btn:active{transform:translate(0,0)}
+.btnHeroInstall{
+  width:100%;padding:1.35rem 1.65rem;font-size:.96rem;letter-spacing:.14em;
+  background:var(--neon);color:var(--black);box-shadow:8px 8px 0 var(--coral);
+}
+.btnHeroInstall:hover{box-shadow:12px 12px 0 var(--lilac)}
+.heroBtnMeta{display:block;font-size:.66rem;letter-spacing:.15em;opacity:.78;margin-top:.22rem}
 .btnNeon{background:var(--neon);color:var(--black);box-shadow:6px 6px 0 var(--lilac)}
 .btnNeon:hover{box-shadow:10px 10px 0 var(--coral)}
 .btnLilac{background:var(--lilac);color:var(--black);box-shadow:6px 6px 0 var(--coral)}
@@ -181,7 +189,7 @@ button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
 
 /* Container & Asymmetric Hero */
 .wrap{max-width:92rem;margin:0 auto;padding:0 clamp(1.25rem,4vw,3.5rem)}
-.hero{padding:clamp(2.2rem,5vw,4.5rem) 0 clamp(3rem,6vw,5.5rem);display:grid;gap:clamp(2rem,4vw,3.5rem)}
+.hero{padding-block:clamp(1.6rem,3.6vw,3.2rem) clamp(2.8rem,5vw,4.6rem);display:grid;gap:clamp(1.5rem,3vw,2.6rem)}
 .heroMeta{
   display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:1rem;
 }
@@ -194,16 +202,17 @@ button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
 .monoStamp.neon{background:var(--neon);color:var(--black)}
 .monoNote{font-family:var(--font-mono);font-size:.72rem;letter-spacing:.16em;text-transform:uppercase;color:var(--muted)}
 
-.heroDisplay{margin:0;display:grid;gap:.04em}
+.heroDisplay{margin:0;display:grid;gap:.06em}
 .displayLine{
   display:block;
   font-family:var(--font-display);font-weight:800;
-  font-size:clamp(2rem,9.6vw,9.8rem);
-  line-height:.88;letter-spacing:-.045em;text-transform:uppercase;
+  font-size:clamp(2.15rem,6.8vw,6.8rem);
+  line-height:.9;letter-spacing:-.045em;text-transform:uppercase;
+  white-space:nowrap;
   will-change:transform;
 }
-.displayLine.indent{padding-left:clamp(0rem,10vw,11rem);color:var(--lilac)}
-.displayLine.rightPush{padding-left:clamp(0rem,22vw,24rem);color:var(--neon)}
+.displayLine.indent{padding-left:clamp(0rem,5.5vw,5.5rem);color:var(--lilac)}
+.displayLine.rightPush{padding-left:clamp(0rem,12vw,13rem);color:var(--neon)}
 .serifMix{
   font-family:var(--font-serif);font-style:italic;font-weight:400;
   text-transform:lowercase;letter-spacing:-.02em;color:var(--coral);
@@ -211,30 +220,31 @@ button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
 }
 
 .heroLower{
-  display:grid;grid-template-columns:5fr 7fr;gap:clamp(1.5rem,3vw,3rem);align-items:end;
+  display:grid;grid-template-columns:6fr 6fr;gap:clamp(1.5rem,3vw,2.5rem);align-items:stretch;
 }
 .heroCopyBlock{
-  background:var(--surface);padding:clamp(1.4rem,2.6vw,2.2rem);
-  display:grid;gap:1.35rem;
+  background:var(--surface);padding:clamp(1.5rem,2.6vw,2.25rem);
+  display:grid;gap:1.25rem;align-content:space-between;
   box-shadow:8px 8px 0 var(--coral);
 }
-.heroLead{margin:0;font-size:clamp(1.02rem,1.45vw,1.22rem);line-height:1.55;color:var(--ivory)}
-.heroActions{display:flex;gap:1rem;flex-wrap:wrap}
+.heroLead{margin:0;font-size:clamp(1.02rem,1.35vw,1.18rem);line-height:1.55;color:var(--ivory)}
+.heroActions{display:grid;gap:.9rem}
+.heroSubActions{display:grid;grid-template-columns:1fr 1fr;gap:.85rem}
 
 .factsAsym{
   display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:1rem;align-items:stretch;
 }
-.factBlock{padding:1.35rem;display:grid;gap:.55rem;align-content:space-between}
+.factBlock{padding:1.35rem;display:grid;gap:.5rem;align-content:space-between}
 .factA{grid-column:span 7;background:var(--neon);color:var(--black)}
-.factB{grid-column:span 5;background:var(--lilac);color:var(--black);transform:translateY(-14px)}
-.factC{grid-column:span 5;background:var(--coral);color:var(--black);transform:translateY(8px)}
+.factB{grid-column:span 5;background:var(--lilac);color:var(--black)}
+.factC{grid-column:span 5;background:var(--coral);color:var(--black)}
 .factD{grid-column:span 7;background:var(--surface2);color:var(--ivory)}
-.factNum{font-family:var(--font-display);font-weight:800;font-size:clamp(2.2rem,4.5vw,3.6rem);line-height:.92;letter-spacing:-.04em}
+.factNum{font-family:var(--font-display);font-weight:800;font-size:clamp(2.1rem,3.6vw,3.3rem);line-height:.92;letter-spacing:-.04em}
 .factLbl{font-family:var(--font-mono);font-size:.72rem;font-weight:700;letter-spacing:.14em;text-transform:uppercase}
 .factSub{font-size:.88rem;line-height:1.4;opacity:.92}
 
 /* Kinetic Solid Ticker Strip clipped cleanly inside viewport */
-.tickerWrap{width:100%;max-width:100%;overflow:hidden;padding:1.25rem 0;margin:1rem 0 2.5rem}
+.tickerWrap{width:100%;max-width:100%;overflow:hidden;padding:1.25rem 0;margin:1rem 0 2rem}
 .tickerBand{
   background:var(--neon);color:var(--black);overflow:hidden;
   padding:1rem 0;transform:rotate(-1.2deg) scale(1.02);
@@ -248,15 +258,15 @@ button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
 @keyframes marquee{0%{transform:translateX(0)}100%{transform:translateX(-50%)}}
 
 /* Section Headers — Editorial Asymmetric */
-.sec{padding:clamp(3rem,6vw,6rem) 0;display:grid;gap:clamp(2rem,4vw,3.2rem)}
-.secHeader{display:grid;grid-template-columns:4fr 8fr;gap:1.5rem;align-items:end}
+.sec{padding-block:clamp(3rem,5.5vw,5.2rem);display:grid;gap:clamp(2rem,3.8vw,3rem)}
+.secHeader{display:grid;grid-template-columns:7.5fr 4.5fr;gap:2rem;align-items:end}
 .secIndex{font-family:var(--font-mono);font-size:.78rem;font-weight:700;letter-spacing:.2em;text-transform:uppercase;color:var(--lilac);display:block;margin-bottom:.75rem}
 .secTitle{
   margin:0;font-family:var(--font-display);font-weight:800;
-  font-size:clamp(2.3rem,6vw,5.2rem);line-height:.92;letter-spacing:-.04em;text-transform:uppercase;
+  font-size:clamp(2.25rem,4.9vw,4.75rem);line-height:.92;letter-spacing:-.04em;text-transform:uppercase;
 }
 .secTitle em{font-family:var(--font-serif);font-style:italic;font-weight:400;text-transform:lowercase;color:var(--neon)}
-.secLead{margin:0;font-size:1.05rem;color:var(--muted);max-width:32rem;justify-self:end}
+.secLead{margin:0;font-size:1.02rem;color:var(--muted);max-width:30rem;justify-self:end;text-align:right}
 
 /* Asymmetric 12-Col Staggered Process Rows (NO symmetric 3-cards) */
 .flowStack{display:grid;gap:clamp(2.2rem,4vw,3rem)}
@@ -269,8 +279,8 @@ button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
 .stepSubTag{
   font-family:var(--font-mono);font-size:.68rem;font-weight:700;letter-spacing:.16em;text-transform:uppercase;opacity:.78;
 }
-.stepPanel{padding:clamp(1.5rem,3vw,2.5rem);display:grid;gap:1rem;align-content:space-between}
-.stepPanel h3{margin:0;font-family:var(--font-display);font-weight:800;font-size:clamp(1.5rem,2.8vw,2.35rem);line-height:1.02;letter-spacing:-.03em;text-transform:uppercase}
+.stepPanel{padding:clamp(1.5rem,3vw,2.5rem);display:grid;grid-template-columns:minmax(0,1fr);gap:1rem;align-content:space-between}
+.stepPanel h3{margin:0;font-family:var(--font-display);font-weight:800;font-size:clamp(1.45rem,2.5vw,2.2rem);line-height:1.04;letter-spacing:-.03em;text-transform:uppercase;overflow-wrap:break-word}
 .stepPanel p{margin:0;font-size:1rem;line-height:1.58}
 .stepAside{padding:1.5rem;display:grid;gap:.75rem;align-content:space-between;font-family:var(--font-mono);font-size:.78rem;letter-spacing:.1em;text-transform:uppercase}
 
@@ -288,7 +298,8 @@ button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
 
 /* Interactive Role Section — Left Sticky Display + Right Staggered Blocks */
 .roleLayout{display:grid;grid-template-columns:5fr 7fr;gap:clamp(1.8rem,4vw,4rem);align-items:start}
-.roleSticky{position:sticky;top:6rem;display:grid;gap:1.5rem}
+.roleSticky{position:sticky;top:6rem;display:grid;gap:1.4rem}
+.roleSticky .secTitle{font-size:clamp(2.1rem,3.9vw,3.75rem)}
 .tabBar{display:grid;grid-template-columns:1fr 1fr;gap:.75rem}
 .tabBtn{
   padding:1.05rem 1.2rem;text-align:left;background:var(--surface);color:var(--ivory);
@@ -299,10 +310,10 @@ button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
 .tabBtn.activeNeon{background:var(--neon);color:var(--black);box-shadow:5px 5px 0 var(--coral)}
 .tabBtn.activeLilac{background:var(--lilac);color:var(--black);box-shadow:5px 5px 0 var(--neon)}
 
-.bentoAsym{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:1rem}
+.bentoAsym{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:1rem;padding-bottom:16px}
 .bentoAsym[hidden]{display:none}
-.bTile{padding:clamp(1.4rem,2.4vw,2.1rem);display:grid;gap:.85rem;align-content:space-between}
-.bTile h3{margin:0;font-family:var(--font-display);font-weight:800;font-size:clamp(1.35rem,2.2vw,1.95rem);line-height:1.05;letter-spacing:-.025em;text-transform:uppercase}
+.bTile{padding:clamp(1.35rem,2.2vw,2rem);display:grid;grid-template-columns:minmax(0,1fr);gap:.85rem;align-content:space-between;overflow:hidden}
+.bTile h3{margin:0;font-family:var(--font-display);font-weight:800;font-size:clamp(1.1rem,1.48vw,1.52rem);line-height:1.06;letter-spacing:-.025em;text-transform:uppercase;overflow-wrap:break-word}
 .bTile p{margin:0;font-size:.96rem;line-height:1.52}
 .bTag{font-family:var(--font-mono);font-size:.7rem;font-weight:700;letter-spacing:.16em;text-transform:uppercase}
 .bSpan7{grid-column:span 7}.bSpan5{grid-column:span 5}
@@ -310,7 +321,7 @@ button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
 .bLilac{background:var(--lilac);color:var(--black)}
 .bCoral{background:var(--coral);color:var(--black)}
 .bNeon{background:var(--neon);color:var(--black)}
-.bOffsetDown{transform:translateY(16px)}
+.bOffsetDown{transform:translateY(14px)}
 
 /* Asymmetric Mobile App Installer Matrix */
 .installGrid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:1.25rem;align-items:stretch}
@@ -318,6 +329,8 @@ button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
 .installAndroid{grid-column:span 7;background:var(--surface);color:var(--ivory);box-shadow:8px 8px 0 var(--neon)}
 .installIos{grid-column:span 5;background:var(--coral);color:var(--black);box-shadow:8px 8px 0 var(--lilac)}
 .installCard h3{margin:0;font-family:var(--font-display);font-weight:800;font-size:clamp(1.8rem,3.5vw,2.85rem);line-height:.95;letter-spacing:-.035em;text-transform:uppercase}
+.installBtnHero{padding:1.25rem 1.55rem;font-size:.88rem;width:100%}
+.mobileInstallDock{display:none}
 .installCard p{margin:0;font-size:.98rem;line-height:1.55}
 .installMeta{font-family:var(--font-mono);font-size:.72rem;font-weight:700;letter-spacing:.15em;text-transform:uppercase;opacity:.88}
 
@@ -349,7 +362,7 @@ button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
 .footerCol a:hover{color:var(--neon)}
 .megaWord{
   margin:0;font-family:var(--font-display);font-weight:800;
-  font-size:clamp(2.1rem,13.5vw,14rem);line-height:.84;letter-spacing:-.05em;
+  font-size:clamp(2rem,9.6vw,10.4rem);line-height:.88;letter-spacing:-.04em;
   text-transform:uppercase;color:var(--coral);user-select:none;max-width:100%;overflow:hidden;
 }
 .megaWord span{color:var(--neon)}
@@ -370,23 +383,31 @@ button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
   .stepBigNum{flex-direction:row;align-items:center;justify-content:space-between}
   .r2Num{order:-2}.r2Main{order:-1}.r2Aside{order:1}
   .factA,.factB,.factC,.factD,.r1Num,.r1Main,.r1Aside,.r2Aside,.r2Main,.r2Num,.r3Num,.r3Main,.r3Aside,.bSpan7,.bSpan5,.installAndroid,.installIos{grid-column:span 12;transform:none}
-  .displayLine{font-size:clamp(1.9rem,8.8vw,4.5rem);line-height:.94}
+  .displayLine{font-size:clamp(1.9rem,8.8vw,4.5rem);line-height:.94;white-space:normal}
   .displayLine.indent,.displayLine.rightPush{padding-left:0}
   .factB,.factC,.bOffsetDown{transform:none}
+  .heroSubActions{grid-template-columns:1fr 1fr}
 }
 @media (max-width:640px){
   .navInner,.wrap,.drawer{padding-left:1rem;padding-right:1rem}
-  .navRight .btnSmall{display:none}
-  .brand img{width:34px;height:34px}
-  .brandText{font-size:1.12rem}
-  .brandTag{font-size:.58rem;letter-spacing:.12em}
-  .hero{padding-top:1.5rem;gap:1.5rem}
+  .navInner{gap:.5rem;padding-top:.75rem;padding-bottom:.75rem}
+  .navRight{gap:.45rem}
+  .navInstall{padding:.56rem .68rem;font-size:.63rem;letter-spacing:.07em;box-shadow:3px 3px 0 var(--coral);gap:.35rem;white-space:nowrap}
+  .navInstall .deskOnly{display:none}
+  .menuBtn{padding:.56rem .68rem;font-size:.63rem;letter-spacing:.07em}
+  .brand{gap:.42rem;min-width:0}
+  .brand img{width:28px;height:28px;flex-shrink:0}
+  .brandText{font-size:.86rem;letter-spacing:-.03em}
+  .brandTag{display:none}
+  .hero{padding-top:1.25rem;gap:1.35rem}
   .displayLine{font-size:clamp(1.75rem,8.1vw,2.65rem);line-height:.95}
-  .secTitle,.portalTitle{font-size:clamp(1.85rem,8.2vw,2.85rem);line-height:.96}
+  .secTitle,.portalTitle,.roleSticky .secTitle{font-size:clamp(1.75rem,7.8vw,2.75rem);line-height:.96}
+  .stepPanel h3,.bTile h3,.installCard h3{font-size:clamp(1.18rem,5.1vw,1.5rem);line-height:1.08;letter-spacing:-.02em}
   .stepBigNum{font-size:clamp(2.8rem,12vw,4rem);padding:1rem}
   .heroCopyBlock{box-shadow:5px 5px 0 var(--coral)}
-  .heroActions{display:grid;grid-template-columns:1fr;gap:.85rem}
+  .heroActions,.heroSubActions{display:grid;grid-template-columns:1fr;gap:.85rem}
   .heroActions .btn{width:100%;box-shadow:4px 4px 0 var(--lilac)}
+  .heroActions .btnHeroInstall{box-shadow:6px 6px 0 var(--coral);padding:1.15rem 1.25rem;font-size:.86rem}
   .heroActions .btnLilac{box-shadow:4px 4px 0 var(--coral)}
   .heroActions .btnCoral{box-shadow:4px 4px 0 var(--neon)}
   .btn:hover{transform:none}
@@ -395,7 +416,17 @@ button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
   .installIos{box-shadow:5px 5px 0 var(--lilac)}
   .r3Aside{box-shadow:5px 5px 0 var(--lilac)}
   .tabBtn{padding:.85rem .75rem;font-size:.7rem;letter-spacing:.1em}
-  .megaWord{font-size:clamp(2rem,11.6vw,3.5rem);line-height:.9}
+  .megaWord{font-size:clamp(1.8rem,9.1vw,3.1rem);line-height:.92}
+  .footer{padding-bottom:8.5rem}
+  .mobileInstallDock{
+    position:fixed;left:0;right:0;bottom:0;z-index:80;
+    background:var(--black);border-top:2px solid var(--neon);
+    padding:.55rem 1rem;display:flex;align-items:center;justify-content:space-between;gap:.65rem;
+  }
+  .mobileInstallDock .dockMeta{display:grid;gap:.08rem}
+  .mobileInstallDock .dockTitle{font-family:var(--font-display);font-weight:800;font-size:.88rem;letter-spacing:-.02em;color:var(--ivory)}
+  .mobileInstallDock .dockSub{font-family:var(--font-mono);font-size:.58rem;letter-spacing:.1em;text-transform:uppercase;color:var(--neon)}
+  .mobileInstallDock .dockBtn{padding:.65rem .9rem;font-size:.68rem;box-shadow:3px 3px 0 var(--coral);white-space:nowrap}
 }
 @media (prefers-reduced-motion:reduce){
   html{scroll-behavior:auto}
@@ -444,17 +475,18 @@ button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
         <a class="navLink" href="/privacy"><span class="idx">05</span>Privacy</a>
       </nav>
       <div class="navRight">
-        <a class="btn btnNeon btnSmall" href="/billing">Billing Portal <span>&#8599;</span></a>
+        <a class="btn btnNeon navInstall" href="/download">Install App<span class="deskOnly"> &middot; APK / iOS</span> <span>&#8599;</span></a>
         <button id="menuBtn" type="button" class="menuBtn" aria-expanded="false" aria-controls="drawer">Menu</button>
       </div>
     </div>
     <nav id="drawer" class="drawer" aria-label="Mobile menu">
+      <a class="drawerLime" href="/download">Install App (Android APK / iOS PWA) &#8599;</a>
       <a href="#how-it-works">01 // How LastCart Works</a>
       <a href="#roles">02 // Shoppers &amp; Shopkeepers</a>
       <a href="#download">03 // Install Android &amp; iOS</a>
-      <a href="/privacy">04 // Privacy Policy &amp; Account Deletion</a>
-      <a href="/terms">05 // Marketplace Terms</a>
-      <a class="drawerLime" href="/billing">Open Web Billing Portal &#8599;</a>
+      <a href="/billing">04 // Web Billing Portal &#8599;</a>
+      <a href="/privacy">05 // Privacy Policy &amp; Account Deletion</a>
+      <a href="/terms">06 // Marketplace Terms</a>
     </nav>
   </header>
 
@@ -475,8 +507,14 @@ button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
         <div class="heroCopyBlock reveal in">
           <p class="heroLead">LastCart connects neighborhood shoppers directly with verified local bakeries, grocers, dairies, and kitchens turning unsold end-of-day stock into hyper-local pickup offers.</p>
           <div class="heroActions">
-            <a class="btn btnNeon" href="#download">Install App <span>&#8595;</span></a>
-            <a class="btn btnLilac" href="/billing">Web Billing Portal <span>&#8599;</span></a>
+            <a class="btn btnHeroInstall" href="/download">
+              <span>INSTALL LASTCART APP<span class="heroBtnMeta">ANDROID RELEASE APK (v1.0.0) &middot; IPHONE SAFARI PWA</span></span>
+              <span style="font-size:1.35rem">&#8599;</span>
+            </a>
+            <div class="heroSubActions">
+              <a class="btn btnLilac" href="/download/android">Android APK <span>&#8595;</span></a>
+              <a class="btn btnDark" href="/billing">Web Billing <span>&#8599;</span></a>
+            </div>
           </div>
         </div>
 
@@ -574,6 +612,7 @@ button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
             <button id="tabShoppers" type="button" class="tabBtn activeNeon" role="tab" aria-selected="true">For Shoppers</button>
             <button id="tabShopkeepers" type="button" class="tabBtn" role="tab" aria-selected="false">For Shopkeepers</button>
           </div>
+          <a class="btn btnNeon" href="/download">Install App Now <span>&#8599;</span></a>
         </div>
 
         <div>
@@ -644,7 +683,7 @@ button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
           </div>
           <div style="display:grid;gap:.85rem">
             <span class="installMeta">PACKAGE: com.lastcart.mobile &middot; /download/android</span>
-            <a class="btn btnNeon" href="/download/android">Download For Android <span>&#8599;</span></a>
+            <a class="btn btnNeon installBtnHero" href="/download/android">INSTALL ANDROID APK (v1.0.0) <span>&#8595;</span></a>
           </div>
         </article>
 
@@ -656,7 +695,7 @@ button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
           </div>
           <div style="display:grid;gap:.85rem">
             <span class="installMeta">PWA ROUTE: /app/ &middot; STANDALONE MODE</span>
-            <a class="btn btnDark" href="/app/">Launch iOS Web App (PWA) <span>&#8599;</span></a>
+            <a class="btn btnDark installBtnHero" href="/app/">INSTALL IOS WEB APP (PWA) <span>&#8599;</span></a>
           </div>
         </article>
       </div>
@@ -669,8 +708,11 @@ button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
           <h2 class="portalTitle" style="margin-top:1rem">BILLING, PRIVACY &amp; SAFETY.</h2>
           <p class="portalCopy">Every verified shop receives 3 complimentary listing credits. Upgrades to Pro Monthly, Pro Annual, or single non-expiring credits happen securely on the web portal, email itemized receipts automatically, and sync immediately to iOS and Android.</p>
           <div class="heroActions" style="margin-top:1.75rem">
-            <a class="btn btnDark" href="/billing">Open Web Billing Portal <span>&#8599;</span></a>
-            <a class="btn btnCoral" href="/privacy#delete-account">Account Deletion <span>&#8594;</span></a>
+            <a class="btn btnHeroInstall" href="/download">Install LastCart App <span>&#8599;</span></a>
+            <div class="heroSubActions">
+              <a class="btn btnDark" href="/billing">Web Billing Portal <span>&#8599;</span></a>
+              <a class="btn btnCoral" href="/privacy#delete-account">Account Deletion <span>&#8594;</span></a>
+            </div>
           </div>
         </div>
 
@@ -710,6 +752,13 @@ button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
       <div class="megaWord" aria-hidden="true">LAST<span>CART</span></div>
     </div>
   </footer>
+  <div class="mobileInstallDock">
+    <div class="dockMeta">
+      <span class="dockSub">ANDROID APK &middot; IOS PWA</span>
+      <span class="dockTitle">GET LASTCART APP</span>
+    </div>
+    <a class="btn btnNeon dockBtn" href="/download">INSTALL APP &#8599;</a>
+  </div>
 </div>
 
 <script>
@@ -763,7 +812,7 @@ if (reduced || !('IntersectionObserver' in window)) {
         io.unobserve(entry.target);
       }
     });
-  }, { threshold: 0.1, rootMargin: '0px 0px -24px 0px' });
+  }, { threshold: 0.01, rootMargin: '80px 0px 80px 0px' });
   revealEls.forEach(el => io.observe(el));
 }
 
@@ -773,6 +822,9 @@ function frame() {
   const max = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
   const y = window.scrollY || 0;
   const p = Math.min(1, Math.max(0, y / max));
+  if (p > 0.88) {
+    revealEls.forEach(el => el.classList.add('in'));
+  }
   if (s1) s1.style.transform = 'scaleX(' + Math.min(1, p * 3).toFixed(4) + ')';
   if (s2) s2.style.transform = 'scaleX(' + Math.max(0, Math.min(1, (p - 0.333) * 3)).toFixed(4) + ')';
   if (s3) s3.style.transform = 'scaleX(' + Math.max(0, Math.min(1, (p - 0.666) * 3)).toFixed(4) + ')';
@@ -956,7 +1008,7 @@ ${seoHeadTags({ origin, path: '/download', title, description, verificationToken
 *{box-sizing:border-box;border-radius:0}
 html,body{margin:0;width:100%;max-width:100%;overflow-x:clip;background:var(--black);color:var(--ivory);font:400 16px/1.55 var(--sans);-webkit-font-smoothing:antialiased}
 a{color:inherit;text-decoration:none}
-.wrap{max-width:74rem;margin:0 auto;padding:1.25rem clamp(1rem,4vw,2.5rem) 4rem;display:grid;gap:2rem}
+.wrap{max-width:84rem;margin:0 auto;padding:1.5rem clamp(1.25rem,4vw,3.5rem) 4.5rem;display:grid;gap:2.25rem}
 .topBar{display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap;padding:.5rem 0}
 .brand{display:inline-flex;align-items:center;gap:.75rem}
 .brand img{width:40px;height:40px;display:block;background:transparent;padding:0;object-fit:contain}
@@ -974,7 +1026,8 @@ a{color:inherit;text-decoration:none}
 .card h2{margin:0;font-family:var(--display);font-weight:800;font-size:clamp(1.6rem,3.4vw,2.5rem);line-height:.96;text-transform:uppercase}
 .card p{margin:0;font-size:.96rem;line-height:1.55}
 .meta{font-family:var(--mono);font-size:.72rem;font-weight:700;letter-spacing:.14em;text-transform:uppercase}
-.btn{display:inline-flex;align-items:center;justify-content:space-between;gap:.9rem;padding:1rem 1.35rem;font-family:var(--mono);font-size:.78rem;font-weight:700;letter-spacing:.14em;text-transform:uppercase}
+.btn{display:inline-flex;align-items:center;justify-content:space-between;gap:.9rem;padding:1.28rem 1.55rem;font-family:var(--mono);font-size:.88rem;font-weight:700;letter-spacing:.14em;text-transform:uppercase;transition:transform .18s cubic-bezier(.22,.61,.36,1),box-shadow .18s ease}
+.btn:hover{transform:translate(-3px,-3px)}
 .btnNeon{background:var(--neon);color:var(--black);box-shadow:5px 5px 0 var(--lilac)}
 .btnBlack{background:var(--black);color:var(--ivory);box-shadow:5px 5px 0 var(--coral)}
 .btnMuted{background:#1b1f18;color:var(--muted);cursor:default}
