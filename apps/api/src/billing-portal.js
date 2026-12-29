@@ -90,7 +90,12 @@ a.btn{display:block;text-align:center;margin-top:.5rem;padding:.9rem 1.25rem;bor
   }
 
   const ready = Boolean(razorpayKeyId && session.gateway === 'razorpay' && (session.gatewayOrderId || session.gatewaySubscriptionId))
+  const upiReady = !ready && Boolean(session.directUpi?.vpa)
   const isAutopay = Boolean(session.gatewaySubscriptionId)
+  const upiReq = session.upiRequest || null
+  const qrDataUri = session.directUpi?.qrSvg
+    ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(session.directUpi.qrSvg)}`
+    : ''
   const clientConfig = JSON.stringify({
     keyId: razorpayKeyId,
     orderId: session.gatewayOrderId || '',
@@ -101,6 +106,8 @@ a.btn{display:block;text-align:center;margin-top:.5rem;padding:.9rem 1.25rem;bor
     planLabel: planTitle[session.plan] || session.plan,
     sessionToken: portalToken,
     returnUrl: session.returnUrl || 'lastcart://shopkeeper?billing=paid',
+    upiVpa: session.directUpi?.vpa || '',
+    upiNumber: session.directUpi?.number || '',
   }).replace(/</g, '\\u003c')
 
   return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -112,15 +119,19 @@ body{background:#090b08;color:#f2f1e8;font:16px system-ui,-apple-system,sans-ser
 .pill{display:inline-block;padding:.3rem .65rem;border-radius:999px;background:#1f1a36;color:#bcabff;font-size:.75rem;font-weight:700;letter-spacing:.05em;width:fit-content}
 h1{margin:0;font-size:1.55rem;color:#c8e337}
 .box{background:#1b1f16;border-radius:12px;padding:.9rem;display:grid;gap:.55rem}
-.row{display:flex;justify-content:space-between;gap:.75rem;font-size:.92rem}.k{color:#aaae9f}.v{font-weight:700;text-align:right;word-break:break-word}
-button{width:100%;padding:.95rem 1.25rem;border-radius:12px;border:0;background:#c8e337;color:#080908;font:inherit;font-weight:800;cursor:pointer}
+.row{display:flex;justify-content:space-between;align-items:center;gap:.75rem;font-size:.92rem}.k{color:#aaae9f}.v{font-weight:700;text-align:right;word-break:break-word}
+button,a.btn{width:100%;display:block;box-sizing:border-box;text-align:center;padding:.95rem 1.25rem;border-radius:12px;border:0;background:#c8e337;color:#080908;font:inherit;font-weight:800;cursor:pointer;text-decoration:none}
+button.mini{width:auto;padding:.35rem .65rem;border-radius:8px;background:#2a3022;color:#f2f1e8;font-size:.78rem;font-weight:700}
 button:disabled{opacity:.55;cursor:not-allowed}
 a.sec{display:block;text-align:center;padding:.85rem 1.25rem;border-radius:12px;background:#252a1e;color:#f2f1e8;font-weight:700;text-decoration:none}
+.qrWrap{background:#ffffff;border-radius:14px;padding:.75rem;width:fit-content;margin:.25rem auto 0;display:grid;place-items:center}
+[hidden]{display:none!important}
+.input{width:100%;box-sizing:border-box;padding:.85rem .95rem;border-radius:12px;border:1px solid #363c2c;background:#11140e;color:#f2f1e8;font:inherit;font-size:.95rem}
 .note{font-size:.86rem;color:#aaae9f;line-height:1.45;margin:0}.err{color:#ff825b;font-weight:700}.ok{color:#c8e337;font-weight:700}
 </style>
 <img src="${logoUrl}" width="52" height="52" alt="LastCart" style="margin-bottom:1rem">
 <div class="card">
-  <span class="pill">${isAutopay ? 'UPI AUTOPAY · WEB BILLING PORTAL' : 'VERIFIED WEB BILLING PORTAL'}</span>
+  <span class="pill">${isAutopay ? 'UPI AUTOPAY · WEB BILLING PORTAL' : (upiReady ? 'DIRECT UPI · WEB BILLING PORTAL' : 'VERIFIED WEB BILLING PORTAL')}</span>
   <h1>${esc(planTitle[session.plan] || session.plan)}</h1>
   <div class="box">
     <div class="row"><span class="k">Account profile</span><span class="v">${profileDisplay}</span></div>
@@ -132,15 +143,76 @@ a.sec{display:block;text-align:center;padding:.85rem 1.25rem;border-radius:12px;
   ${ready
     ? `<button id="payBtn" type="button">${isAutopay ? `Set up ${priceDisplay} UPI Autopay / Pay` : `Pay ${priceDisplay} securely with Razorpay`}</button>
        <p id="status" class="note" role="status" aria-live="polite">Your subscription activates on this exact profile and shop immediately after Razorpay payment verification.</p>`
-    : `<p class="err">Razorpay UPI Autopay is currently on hold pending merchant KYC &amp; API key activation. No charge was made.</p>`}
+    : upiReady
+      ? (upiReq && upiReq.status === 'submitted'
+          ? `<div class="box">
+               <div class="row"><span class="k">Payment Status</span><span class="v" style="color:#c8e337">UTR Submitted · Pending Review</span></div>
+               <div class="row"><span class="k">Submitted UTR</span><span class="v">${esc(upiReq.utr)}</span></div>
+               <div class="row"><span class="k">Reference</span><span class="v">${esc(upiReq.noteRef)}</span></div>
+             </div>
+             <p class="ok">Your UTR has been logged. Once verified, ${esc(planTitle[session.plan] || session.plan)} activates on ${shopDisplay} and you will get an email + app notification.</p>`
+          : `<div class="box">
+               ${qrDataUri ? `<div class="qrWrap"><img src="${qrDataUri}" width="210" height="210" alt="Scan UPI QR"></div>` : ''}
+               <a class="btn" href="${esc(session.directUpi.upiUri)}">Open UPI App (${priceDisplay})</a>
+               <div class="row"><span class="k">UPI ID</span><span class="v">${esc(session.directUpi.vpa)} <button type="button" class="mini" data-copy="${esc(session.directUpi.vpa)}">Copy</button></span></div>
+               ${session.directUpi.number ? `<div class="row"><span class="k">UPI Number</span><span class="v">${esc(session.directUpi.number)} <button type="button" class="mini" data-copy="${esc(session.directUpi.number)}">Copy</button></span></div>` : ''}
+               <div class="row"><span class="k">Ref Note</span><span class="v">${esc(session.directUpi.noteRef)}</span></div>
+             </div>
+             <form id="upiForm" style="display:grid;gap:.65rem">
+               <input id="utrInput" class="input" type="text" minlength="8" maxlength="40" placeholder="Enter 12-digit UTR / UPI Ref No." required>
+               <button id="submitUtrBtn" type="submit">Submit UTR for Verification</button>
+             </form>
+             <p id="status" class="note" role="status" aria-live="polite">${upiReq?.status === 'rejected' ? 'Previous UTR could not be matched. Please check and enter the exact UTR from your UPI app.' : 'Step 1: Pay ' + priceDisplay + ' via QR or UPI App. Step 2: Paste your 12-digit UTR above.'}</p>`)
+      : `<p class="err">Razorpay UPI Autopay is currently on hold pending merchant KYC &amp; API key activation. No charge was made.</p>`}
   <a id="returnBtn" class="sec" href="${returnHref}">Return to LastCart App</a>
 </div>
-${ready ? `<script src="https://checkout.razorpay.com/v1/checkout.js"></script>
-<script>
+${ready ? `<script src="https://checkout.razorpay.com/v1/checkout.js"></script>` : ''}
+${(ready || upiReady) ? `<script>
 const cfg = ${clientConfig};
-const payBtn = document.getElementById('payBtn');
 const statusEl = document.getElementById('status');
 const returnBtn = document.getElementById('returnBtn');
+document.querySelectorAll('button[data-copy]').forEach(btn => {
+  btn.onclick = async () => {
+    const val = btn.getAttribute('data-copy') || '';
+    try { await navigator.clipboard.writeText(val); btn.textContent = 'Copied'; setTimeout(() => { btn.textContent = 'Copy'; }, 1500); } catch {}
+  };
+});
+const upiForm = document.getElementById('upiForm');
+if (upiForm) {
+  upiForm.onsubmit = async e => {
+    e.preventDefault();
+    const utr = String(document.getElementById('utrInput')?.value || '').trim();
+    const subBtn = document.getElementById('submitUtrBtn');
+    if (subBtn) subBtn.disabled = true;
+    statusEl.className = 'note';
+    statusEl.textContent = 'Submitting UTR for verification…';
+    try {
+      const res = await fetch('/billing/direct-upi/submit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionToken: cfg.sessionToken, utr }),
+      });
+      const body = await res.json().catch(() => null);
+      if (!res.ok) {
+        if (subBtn) subBtn.disabled = false;
+        statusEl.className = 'err';
+        statusEl.textContent = body?.error === 'utr_already_used'
+          ? 'This UTR was already submitted. Check your payment history or enter the new UTR.'
+          : (body?.error === 'invalid_utr' ? 'Enter a valid 8–40 character UTR / UPI reference ID.' : (body?.error || 'Could not submit UTR. Please retry.'));
+        return;
+      }
+      statusEl.className = 'ok';
+      statusEl.textContent = 'UTR ' + (body?.utr || utr) + ' submitted! Your plan activates right after payment check, with an email & push confirmation.';
+      upiForm.hidden = true;
+      returnBtn.textContent = 'Open LastCart App';
+    } catch {
+      if (subBtn) subBtn.disabled = false;
+      statusEl.className = 'err';
+      statusEl.textContent = 'Network error submitting UTR. Please retry.';
+    }
+  };
+}
+const payBtn = document.getElementById('payBtn');
 function launchCheckout() {
   if (!window.Razorpay) {
     statusEl.className = 'err';
@@ -197,7 +269,7 @@ function launchCheckout() {
   });
   rzp.open();
 }
-payBtn.onclick = launchCheckout;
+if (payBtn) payBtn.onclick = launchCheckout;
 </script>` : ''}
 </html>`
 }
@@ -205,6 +277,7 @@ payBtn.onclick = launchCheckout;
 const hubStyles = `
 :root{color-scheme:dark;--bg:#090b08;--panel:#141711;--surface:#1b1f16;--surface2:#23281d;--text:#f2f1e8;--muted:#aaae9f;--lime:#c8e337;--limeText:#080908;--limeSoft:rgba(200,227,55,.14);--purple:#bcabff;--purpleSoft:rgba(188,171,255,.16);--coral:#ff825b;--coralSoft:rgba(255,130,91,.16)}
 *{box-sizing:border-box}
+[hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;-webkit-font-smoothing:antialiased}
 .wrap{max-width:56rem;margin:0 auto;padding:1.5rem 1.15rem 3.5rem;display:grid;gap:1.1rem}
 .topbar{display:flex;align-items:center;justify-content:space-between;gap:.8rem;flex-wrap:wrap;padding:.25rem 0}
@@ -248,6 +321,13 @@ body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 system-ui,-ap
 .bannerWarn{background:var(--coralSoft);color:#ffd8cc}
 .bannerOk{background:var(--limeSoft);color:#ecff9b}
 .histList{display:grid;gap:.6rem}
+.upiPanel{background:linear-gradient(155deg,#181f12 0%,#141711 65%,#191728 100%);border:1px solid rgba(200,227,55,.28);border-radius:22px;padding:1.3rem;display:grid;gap:1rem}
+.upiGrid{display:grid;grid-template-columns:auto 1fr;gap:1.1rem;align-items:center}
+@media(max-width:620px){.upiGrid{grid-template-columns:1fr}}
+.qrBox{background:#ffffff;border-radius:16px;padding:.75rem;display:grid;place-items:center;width:fit-content;margin:0 auto}
+.copyRow{display:flex;align-items:center;justify-content:space-between;gap:.6rem;background:var(--surface);border-radius:12px;padding:.65rem .85rem;font-size:.88rem}
+.utrForm{display:flex;gap:.65rem;flex-wrap:wrap;align-items:center}
+.utrForm .input{flex:1;min-width:210px}
 .histRow{background:var(--surface);border-radius:14px;padding:.8rem .95rem;display:flex;align-items:center;justify-content:space-between;gap:.75rem;flex-wrap:wrap}
 .histActions{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}
 .histBtn{display:inline-flex;align-items:center;padding:.34rem .72rem;border-radius:10px;background:var(--surface2);color:var(--text);font-size:.76rem;font-weight:700;text-decoration:none}
@@ -603,7 +683,28 @@ export function renderBillingAccountHubPage({
   const iPrice = formatInr(plans.item.pricePaise)
   const autopayText = overview.autopay?.status
     ? String(overview.autopay.status).toUpperCase()
-    : (overview.autopayAvailable ? 'Available' : 'On Hold (KYC pending)')
+    : (overview.autopayAvailable
+      ? 'Available'
+      : (overview.directUpiAvailable ? `Direct UPI (${overview.directUpi?.vpa || 'Active'})` : 'On Hold (KYC pending)'))
+
+  const pendingUpiHtml = (portal.upiRequests || []).length
+    ? `<div style="margin-top:.65rem;display:grid;gap:.55rem">
+        <div class="secTitle">Direct UPI Payment Submissions</div>
+        ${(portal.upiRequests || []).map(row => {
+          const pillCls = row.status === 'approved' ? 'pillLimeSoft' : (row.status === 'rejected' ? 'pillCoral' : 'pillPurple')
+          const pillLabel = row.status === 'approved' ? 'VERIFIED & ACTIVE' : (row.status === 'rejected' ? 'REJECTED' : 'AWAITING VERIFICATION')
+          return `<div class="histRow">
+            <div class="histMain">
+              <span class="histTitle">${esc(planTitle[row.plan] || row.plan)} · ${esc(formatInr(row.amountPaise))}</span>
+              <span class="histMeta">UTR: ${esc(row.utr)} · Ref: ${esc(row.noteRef)} · Submitted ${esc(formatIst(row.submittedAt))}</span>
+            </div>
+            <div class="histActions">
+              <span class="pill ${pillCls}">${pillLabel}</span>
+            </div>
+          </div>`
+        }).join('')}
+      </div>`
+    : ''
 
   const historyHtml = (portal.history || []).length
     ? (portal.history || []).map(row => {
@@ -664,6 +765,30 @@ export function renderBillingAccountHubPage({
   </section>
 
   <div id="hubStatus" class="banner" role="status" aria-live="polite"></div>
+
+  <section id="directUpiPanel" class="upiPanel" hidden>
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:.75rem;flex-wrap:wrap">
+      <div style="display:grid;gap:.35rem">
+        <span class="pill pillLime">PAY VIA DIRECT UPI</span>
+        <h2 id="upiPlanTitle" style="margin:0;font-size:1.3rem">Selected Plan</h2>
+      </div>
+      <button id="closeUpiPanelBtn" type="button" class="btn btnSurface btnCompact">Change Plan</button>
+    </div>
+    <div class="upiGrid">
+      <div class="qrBox"><img id="upiQrImg" width="200" height="200" alt="Scan UPI QR"></div>
+      <div style="display:grid;gap:.6rem">
+        <div class="copyRow"><span class="metaK">UPI ID</span><span id="upiVpaText" class="metaV"></span><button id="copyUpiVpaBtn" type="button" class="histBtn" style="border:0;cursor:pointer">Copy</button></div>
+        <div id="upiNumRow" class="copyRow"><span class="metaK">UPI Number</span><span id="upiNumText" class="metaV"></span><button id="copyUpiNumBtn" type="button" class="histBtn" style="border:0;cursor:pointer">Copy</button></div>
+        <div class="copyRow"><span class="metaK">Amount · Ref Note</span><span id="upiAmtNoteText" class="metaV"></span></div>
+        <a id="upiAppOpenLink" class="btn btnLime" href="#">Open UPI App to Pay</a>
+      </div>
+    </div>
+    <form id="hubUtrForm" class="utrForm">
+      <input id="hubUtrInput" class="input" type="text" minlength="8" maxlength="40" placeholder="After paying, enter 12-digit UTR / UPI Ref ID" required>
+      <button id="hubUtrSubmitBtn" type="submit" class="btn btnPurple" style="width:auto;min-width:210px">Submit UTR</button>
+    </form>
+    <p class="sub">Once you submit your UTR, an admin verifies your UPI credit and activates your plan automatically with an email + push alert.</p>
+  </section>
 
   <div class="secHead">
     <h2 class="secTitle">Available Plans &amp; Upgrades</h2>
@@ -727,6 +852,7 @@ export function renderBillingAccountHubPage({
   <section class="card">
     <h2 class="secTitle">Plan &amp; Entitlement History</h2>
     <div class="histList">${historyHtml}</div>
+    ${pendingUpiHtml}
   </section>
 
   <p class="foot">Every upgrade made here unlocks immediately on <strong>${shopDisplay}</strong> (${profileDisplay}). Need help? Contact support from your LastCart Shop tab.</p>
@@ -760,6 +886,11 @@ async function selectPlan(plan) {
       showStatus('warn', body?.error === 'portal_session_expired'
         ? 'Your web billing session expired. Return to LastCart and tap Open Web Billing again.'
         : (body?.error || 'Could not prepare checkout session right now. Please try again.'));
+      setBusy(false);
+      return;
+    }
+    if (body.directUpiConfigured && body.directUpi) {
+      openDirectUpiPanel(plan, body);
       setBusy(false);
       return;
     }
@@ -813,6 +944,76 @@ async function selectPlan(plan) {
     setBusy(false);
   }
 }
+
+let activeUpiSessionToken = '';
+const directUpiPanel = document.getElementById('directUpiPanel');
+const upiPlanTitle = document.getElementById('upiPlanTitle');
+const upiQrImg = document.getElementById('upiQrImg');
+const upiVpaText = document.getElementById('upiVpaText');
+const upiNumRow = document.getElementById('upiNumRow');
+const upiNumText = document.getElementById('upiNumText');
+const upiAmtNoteText = document.getElementById('upiAmtNoteText');
+const upiAppOpenLink = document.getElementById('upiAppOpenLink');
+const hubUtrForm = document.getElementById('hubUtrForm');
+const hubUtrInput = document.getElementById('hubUtrInput');
+const hubUtrSubmitBtn = document.getElementById('hubUtrSubmitBtn');
+
+function openDirectUpiPanel(plan, body) {
+  const upi = body.directUpi;
+  activeUpiSessionToken = body.sessionToken || '';
+  const planNames = { yearly: 'Pro Annual Pass (365 Days)', monthly: 'Pro Monthly Pass (30 Days)', item: 'Pay-Per-Item Credit' };
+  const inr = '₹' + (Number(body.amountPaise || 0) / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 });
+  upiPlanTitle.textContent = (planNames[plan] || plan) + ' · ' + inr;
+  if (upi.qrSvg) upiQrImg.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(upi.qrSvg);
+  upiVpaText.textContent = upi.vpa || '';
+  if (upi.number) { upiNumRow.hidden = false; upiNumText.textContent = upi.number; } else { upiNumRow.hidden = true; }
+  upiAmtNoteText.textContent = inr + ' · ' + (upi.noteRef || '');
+  upiAppOpenLink.href = upi.upiUri || '#';
+  hubUtrInput.value = '';
+  hubUtrSubmitBtn.disabled = false;
+  directUpiPanel.hidden = false;
+  showStatus('info', 'Scan the QR or pay ' + inr + ' to ' + upi.vpa + ', then submit your UTR below.');
+  directUpiPanel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+function wireCopy(btnId, getText) {
+  const b = document.getElementById(btnId);
+  if (!b) return;
+  b.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(getText()); b.textContent = 'Copied'; setTimeout(() => { b.textContent = 'Copy'; }, 1500); } catch {}
+  });
+}
+wireCopy('copyUpiVpaBtn', () => upiVpaText.textContent || '');
+wireCopy('copyUpiNumBtn', () => upiNumText.textContent || '');
+document.getElementById('closeUpiPanelBtn')?.addEventListener('click', () => { directUpiPanel.hidden = true; });
+hubUtrForm?.addEventListener('submit', async e => {
+  e.preventDefault();
+  const utr = String(hubUtrInput.value || '').trim();
+  if (!activeUpiSessionToken || !utr) return;
+  hubUtrSubmitBtn.disabled = true;
+  showStatus('info', 'Submitting UTR ' + utr + ' for verification…');
+  try {
+    const res = await fetch('/billing/direct-upi/submit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionToken: activeUpiSessionToken, utr }),
+    });
+    const body = await res.json().catch(() => null);
+    if (!res.ok) {
+      hubUtrSubmitBtn.disabled = false;
+      showStatus('warn', body?.error === 'utr_already_used'
+        ? 'That UTR has already been submitted. Check your submissions below or enter a new UTR.'
+        : (body?.error === 'invalid_utr' ? 'Please enter a valid 8–40 character UTR / UPI Reference ID.' : (body?.error || 'Could not submit UTR. Please retry.')));
+      return;
+    }
+    directUpiPanel.hidden = true;
+    showStatus('ok', 'UTR ' + (body?.utr || utr) + ' submitted! Reloading verification status…');
+    setTimeout(() => { location.reload(); }, 900);
+  } catch {
+    hubUtrSubmitBtn.disabled = false;
+    showStatus('warn', 'Network error submitting UTR. Please retry.');
+  }
+});
 
 planButtons.forEach(btn => {
   btn.addEventListener('click', () => selectPlan(btn.getAttribute('data-plan')));

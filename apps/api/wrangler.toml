@@ -15,6 +15,10 @@ ANDROID_STORE_URL = ""
 ANDROID_APK_URL = ""
 IOS_STORE_URL = ""
 GOOGLE_SITE_VERIFICATION = ""
+UPI_VPA = "arush.kshatriya@okhdfcbank"
+UPI_NUMBER = "9969701706"
+UPI_PAYEE_NAME = "LastCart"
+BILLING_ADMIN_EMAIL = "arush.kshatriya@gmail.com"
 
 [ai]
 binding = "AI"

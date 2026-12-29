@@ -30,6 +30,10 @@ small{color:#a2a597}
 </form>
 <p id="status" role="status" aria-live="polite"></p>
 <section>
+  <h2>Pending UPI payments</h2>
+  <div id="upi-requests"></div>
+</section>
+<section>
   <h2>Pending listings</h2>
   <div id="listings"></div>
 </section>
@@ -85,7 +89,18 @@ function item(title, meta, actions, extra = null) {
   return box
 }
 async function loadQueue() {
-  const [listings, apps, shops] = await Promise.all([api('/listing-review'), api('/merchant-applications'), api('/shops')])
+  const [upiReqs, listings, apps, shops] = await Promise.all([api('/billing/upi-requests'), api('/listing-review'), api('/merchant-applications'), api('/shops')])
+  el('upi-requests').replaceChildren(...(upiReqs.items.length ? upiReqs.items.map(u => {
+    const inr = '₹' + (Number(u.amountPaise || 0) / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 })
+    return item(
+      inr + ' · ' + u.shopName + ' (' + u.plan + ')',
+      'UTR: ' + u.utr + ' · Ref: ' + u.noteRef + ' · To: ' + u.upiVpa + ' · Owner: ' + (u.ownerEmail || u.ownerUserId),
+      [
+        ['Approve & Activate', '', async () => { await api('/billing/upi-requests/' + encodeURIComponent(u.id) + '/review', 'POST', { decision: 'approved' }); status('Activated ' + u.plan + ' for ' + u.shopName); await loadQueue() }],
+        ['Reject', 'danger', async () => { await api('/billing/upi-requests/' + encodeURIComponent(u.id) + '/review', 'POST', { decision: 'rejected' }); status('Rejected UTR ' + u.utr); await loadQueue() }],
+      ]
+    )
+  }) : [Object.assign(document.createElement('small'), { textContent: 'No pending UPI payments.' })]))
   el('listings').replaceChildren(...(listings.items.length ? listings.items.map(b => {
     let preview = null
     if (b.imagePath) {

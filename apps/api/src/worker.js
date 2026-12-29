@@ -1,6 +1,6 @@
 import { allDietaryIds, formatShopAddress, indiaDistrictsByState, indiaStatesAndTerritories, parseShopTimings, ratingTagIds } from '@lastcart/shared'
 import { sendModerationAlerts } from './report-alerts.js'
-import { billingOverview, createBillingPortalHubSession, createCheckoutSession, getBillingPortalHubSession, getBillingReceiptForPortal, getCheckoutPortalSession, grantPlan, handleRazorpayWebhook, listingPlans, selectPlanFromPortalHub, sendPlanActivationNotifications, verifyRazorpayPayment } from './billing.js'
+import { billingOverview, createBillingPortalHubSession, createCheckoutSession, getBillingPortalHubSession, getBillingReceiptForPortal, getCheckoutPortalSession, grantPlan, handleRazorpayWebhook, listDirectUpiRequests, listingPlans, reviewDirectUpiRequest, selectPlanFromPortalHub, sendPlanActivationNotifications, submitDirectUpiUtr, verifyRazorpayPayment } from './billing.js'
 import { renderBillingAccountHubPage, renderBillingPortalPage, renderBillingReceiptPage, renderBillingShopPickerPage, renderPublicBillingLandingPage } from './billing-portal.js'
 import { sendTransactionalEmail } from './mail.js'
 import { inspectListingSafety } from './listing-safety.js'
@@ -356,7 +356,7 @@ app.get('/billing', async c => {
   const portalToken = c.req.query('portal')
   billingSecurityHeaders(c)
   if (sessionToken) {
-    const session = await getCheckoutPortalSession(db(c), sessionToken)
+    const session = await getCheckoutPortalSession(db(c), sessionToken, Date.now(), c.env)
     return c.html(renderBillingPortalPage({
       session,
       portalToken: sessionToken,
@@ -452,7 +452,7 @@ app.get('/billing/portal', async c => {
     }), !portal ? 404 : (portal.expired ? 410 : 200))
   }
   const token = c.req.query('session')
-  const session = await getCheckoutPortalSession(db(c), token)
+  const session = await getCheckoutPortalSession(db(c), token, Date.now(), c.env)
   return c.html(renderBillingPortalPage({
     session,
     portalToken: token || '',
@@ -514,6 +514,21 @@ app.post('/billing/verify', async c => {
   })
   if (result.error) return fail(c, result.status, result.error)
   return c.json(result)
+})
+app.post('/billing/direct-upi/submit', async c => {
+  const capped = await limit(c, 'MERCHANT_LIMIT', `billing-upi-submit:${clientAddress(c)}`)
+  if (capped) return capped
+  const input = await json(c, z.object({
+    sessionToken: z.string().min(32).max(128),
+    utr: z.string().trim().min(8).max(40),
+  }))
+  if (!input.success) return fail(c, 400, 'invalid_utr_submission')
+  const result = await submitDirectUpiUtr(db(c), c.env, {
+    sessionTokenRaw: input.data.sessionToken,
+    utr: input.data.utr,
+  })
+  if (result.error) return fail(c, result.status, result.error)
+  return c.json(result, result.alreadySubmitted ? 200 : 201)
 })
 app.post('/v1/webhooks/razorpay', async c => {
   const rawBody = await c.req.text().catch(() => '')
@@ -1222,6 +1237,19 @@ app.post('/v1/operator/merchant-billing/grant', async c => {
     try { c.executionCtx.waitUntil(notifyTask) } catch { await notifyTask }
   }
   return result ? c.json(result, 201) : fail(c, 409, 'grant_conflict')
+})
+app.get('/v1/operator/billing/upi-requests', async c => c.json(await listDirectUpiRequests(db(c))))
+app.post('/v1/operator/billing/upi-requests/:id/review', async c => {
+  const reqId = id.safeParse(c.req.param('id'))
+  if (!reqId.success) return fail(c, 404, 'upi_request_not_found')
+  const input = await json(c, z.object({ decision: z.enum(['approved', 'rejected']) }))
+  if (!input.success) return fail(c, 400, 'invalid_review')
+  const result = await reviewDirectUpiRequest(db(c), c.env, {
+    requestId: reqId.data,
+    decision: input.data.decision,
+  })
+  if (result.error) return fail(c, result.status, result.error)
+  return c.json(result)
 })
 
 app.post('/v1/operator/merchant-access', async c => {

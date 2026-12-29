@@ -1,3 +1,5 @@
+import QRCodeCore from 'qrcode/lib/core/qrcode.js'
+import QrSvgRenderer from 'qrcode/lib/renderer/svg-tag.js'
 import { digest, equalSecrets, sessionToken } from './crypto.js'
 import { sendTransactionalEmail } from './mail.js'
 import { sendBillingPlanPush } from './push.js'
@@ -129,6 +131,50 @@ function basicAuthHeader(keyId, keySecret) {
   return `Basic ${encoded}`
 }
 
+export function directUpiConfig(env) {
+  const vpa = String(env?.UPI_VPA || '').trim()
+  const number = String(env?.UPI_NUMBER || '').trim()
+  const payeeName = String(env?.UPI_PAYEE_NAME || 'LastCart').trim() || 'LastCart'
+  const adminEmail = String(env?.BILLING_ADMIN_EMAIL || '').trim()
+  return {
+    enabled: Boolean(vpa && vpa.includes('@')),
+    vpa,
+    number,
+    payeeName,
+    adminEmail,
+  }
+}
+
+export function buildUpiPaymentDetails({ vpa, number = '', payeeName = 'LastCart', amountPaise, shopName = 'LastCart Shop', plan = 'monthly', sessionId = '' }) {
+  const shortRef = 'LC-' + String(sessionId || '').replace(/[^a-zA-Z0-9]/g, '').slice(0, 8).toUpperCase()
+  const amountText = (Number(amountPaise || 0) / 100).toFixed(2)
+  const cleanShop = String(shopName || 'Shop').replace(/[^a-zA-Z0-9 .-]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 22)
+  const noteText = `${shortRef} ${String(plan || '').toUpperCase()} ${cleanShop}`.trim().slice(0, 50)
+  const params = new URLSearchParams({
+    pa: vpa,
+    pn: payeeName || 'LastCart',
+    am: amountText,
+    cu: 'INR',
+    tn: noteText,
+  })
+  const upiUri = `upi://pay?${params.toString()}`
+  let qrSvg = ''
+  try {
+    const qr = QRCodeCore.create(upiUri, { errorCorrectionLevel: 'M' })
+    qrSvg = QrSvgRenderer.render(qr, { margin: 2, width: 220 })
+  } catch {}
+  return {
+    vpa,
+    number,
+    payeeName: payeeName || 'LastCart',
+    noteRef: shortRef,
+    noteText,
+    amountText,
+    upiUri,
+    qrSvg,
+  }
+}
+
 export function razorpayConfigured(env) {
   return Boolean(env?.RAZORPAY_KEY_ID && env?.RAZORPAY_KEY_SECRET)
 }
@@ -175,6 +221,7 @@ export async function billingOverview(db, shopId, now = Date.now(), env = undefi
       ORDER BY updated_at DESC LIMIT 1
     `).bind(shopId).first().catch(() => null),
   ])
+  const directUpi = directUpiConfig(env)
   return {
     plans: listingPlans,
     freeRemaining: Math.max(0, 3 - info.freeUsed),
@@ -185,6 +232,8 @@ export async function billingOverview(db, shopId, now = Date.now(), env = undefi
     checkoutAvailable: razorpayConfigured(env),
     autopayAvailable: Boolean(razorpayConfigured(env) && (razorpayAutopayPlanId(env, 'monthly') || razorpayAutopayPlanId(env, 'yearly'))),
     autopay: autopay ?? null,
+    directUpiAvailable: directUpi.enabled,
+    directUpi: directUpi.enabled ? { vpa: directUpi.vpa, number: directUpi.number, payeeName: directUpi.payeeName } : null,
     webPortalSupported: true,
   }
 }
@@ -247,6 +296,7 @@ export async function createCheckoutSession(db, env, {
   let gateway = 'none'
   let gatewayOrderId = null
   let gatewaySubscriptionId = null
+  let directUpi = null
 
   if (razorpayConfigured(env)) {
     const apiBase = (env.RAZORPAY_API_BASE || 'https://api.razorpay.com').replace(/\/$/, '')
@@ -307,6 +357,18 @@ export async function createCheckoutSession(db, env, {
       gateway = 'razorpay'
       gatewayOrderId = String(orderData.id)
     }
+  } else {
+    const upiCfg = directUpiConfig(env)
+    if (upiCfg.enabled) {
+      gateway = 'direct_upi'
+      directUpi = buildUpiPaymentDetails({
+        ...upiCfg,
+        amountPaise,
+        shopName: profile.shopName,
+        plan,
+        sessionId: checkoutId,
+      })
+    }
   }
 
   await db.prepare(`
@@ -335,10 +397,12 @@ export async function createCheckoutSession(db, env, {
     gatewaySubscriptionId,
     autopay: Boolean(gatewaySubscriptionId),
     gatewayConfigured: gateway === 'razorpay',
+    directUpiConfigured: gateway === 'direct_upi',
+    directUpi,
   }
 }
 
-export async function getCheckoutPortalSession(db, token, now = Date.now()) {
+export async function getCheckoutPortalSession(db, token, now = Date.now(), env = undefined) {
   if (!token || typeof token !== 'string' || token.length < 32) return null
   const tokenHash = await digest(token)
   const row = await db.prepare(`
@@ -355,20 +419,39 @@ export async function getCheckoutPortalSession(db, token, now = Date.now()) {
   `).bind(tokenHash).first()
   if (!row) return null
 
-  const currentExpiryRow = await db.prepare(`
-    SELECT max(expires_at) AS activeUntil FROM merchant_entitlements WHERE shop_id=? AND expires_at>?
-  `).bind(row.shopId, now).first()
+  const [currentExpiryRow, upiRow] = await Promise.all([
+    db.prepare(`
+      SELECT max(expires_at) AS activeUntil FROM merchant_entitlements WHERE shop_id=? AND expires_at>?
+    `).bind(row.shopId, now).first(),
+    db.prepare(`
+      SELECT id, utr, note_ref AS noteRef, status, submitted_at AS submittedAt, reviewed_at AS reviewedAt
+      FROM direct_upi_requests WHERE checkout_session_id=?
+    `).bind(row.id).first().catch(() => null),
+  ])
   const currentActiveUntil = currentExpiryRow?.activeUntil ?? null
   const days = listingPlans[row.plan]?.days ?? null
   const projectedActiveUntil = days == null
     ? null
     : Math.max(now, currentActiveUntil ?? 0) + days * day
 
+  const upiCfg = directUpiConfig(env)
+  const directUpi = (row.gateway === 'direct_upi' || (!razorpayConfigured(env) && upiCfg.enabled)) && upiCfg.enabled
+    ? buildUpiPaymentDetails({
+        ...upiCfg,
+        amountPaise: row.amountPaise,
+        shopName: row.shopName,
+        plan: row.plan,
+        sessionId: row.id,
+      })
+    : null
+
   return {
     ...row,
     expired: row.status === 'pending' && row.expiresAt <= now,
     currentActiveUntil,
     projectedActiveUntil,
+    directUpi,
+    upiRequest: upiRow ?? null,
   }
 }
 
@@ -417,7 +500,7 @@ export async function getBillingPortalHubSession(db, env, token, now = Date.now(
   `).bind(tokenHash).first()
   if (!row) return null
 
-  const [overview, historyRows] = await Promise.all([
+  const [overview, historyRows, upiRows] = await Promise.all([
     billingOverview(db, row.shopId, now, env),
     db.prepare(`
       SELECT reference, plan, expires_at AS expiresAt, created_at AS createdAt
@@ -426,6 +509,14 @@ export async function getBillingPortalHubSession(db, env, token, now = Date.now(
       ORDER BY created_at DESC, reference DESC
       LIMIT 8
     `).bind(row.shopId).all(),
+    db.prepare(`
+      SELECT id, plan, amount_paise AS amountPaise, upi_vpa AS upiVpa, utr, note_ref AS noteRef,
+        status, submitted_at AS submittedAt, reviewed_at AS reviewedAt
+      FROM direct_upi_requests
+      WHERE shop_id = ?
+      ORDER BY submitted_at DESC, id DESC
+      LIMIT 8
+    `).bind(row.shopId).all().catch(() => ({ results: [] })),
   ])
 
   return {
@@ -433,6 +524,7 @@ export async function getBillingPortalHubSession(db, env, token, now = Date.now(
     expired: row.expiresAt <= now,
     overview,
     history: historyRows?.results ?? [],
+    upiRequests: upiRows?.results ?? [],
   }
 }
 
@@ -470,20 +562,33 @@ export async function getBillingReceiptForPortal(db, env, { portalTokenRaw, refe
   if (!ent) return { status: 404, error: 'receipt_not_found', portal }
 
   const payId = reference.startsWith('rzp_') ? reference.slice(4) : null
-  const checkout = payId
-    ? await db.prepare(`
-        SELECT gateway_payment_id AS paymentId, gateway_subscription_id AS subscriptionId, amount_paise AS amountPaise
-        FROM merchant_checkout_sessions
-        WHERE shop_id = ? AND gateway_payment_id = ?
-        LIMIT 1
-      `).bind(portal.shopId, payId).first()
-    : null
+  const upiUtr = reference.startsWith('upi_') ? reference.slice(4) : null
+  const [checkout, upiReq] = await Promise.all([
+    payId
+      ? db.prepare(`
+          SELECT gateway_payment_id AS paymentId, gateway_subscription_id AS subscriptionId, amount_paise AS amountPaise
+          FROM merchant_checkout_sessions
+          WHERE shop_id = ? AND gateway_payment_id = ?
+          LIMIT 1
+        `).bind(portal.shopId, payId).first()
+      : null,
+    upiUtr
+      ? db.prepare(`
+          SELECT utr, amount_paise AS amountPaise, note_ref AS noteRef
+          FROM direct_upi_requests
+          WHERE shop_id = ? AND utr = ? AND status = 'approved'
+          LIMIT 1
+        `).bind(portal.shopId, upiUtr).first().catch(() => null)
+      : null,
+  ])
 
   const isAdminGrant = reference.startsWith('admin_')
-  const amountPaise = checkout?.amountPaise ?? (isAdminGrant ? 0 : (listingPlans[ent.plan]?.pricePaise ?? 0))
+  const amountPaise = checkout?.amountPaise ?? upiReq?.amountPaise ?? (isAdminGrant ? 0 : (listingPlans[ent.plan]?.pricePaise ?? 0))
   const kindLabel = checkout?.subscriptionId
     ? 'UPI Autopay Subscription'
-    : (checkout ? 'Web Checkout (Razorpay)' : (isAdminGrant ? 'Admin Plan Grant' : 'Plan Entitlement'))
+    : (checkout
+      ? 'Web Checkout (Razorpay)'
+      : (upiUtr ? 'Direct UPI Transfer' : (isAdminGrant ? 'Admin Plan Grant' : 'Plan Entitlement')))
 
   return {
     status: 200,
@@ -493,7 +598,7 @@ export async function getBillingReceiptForPortal(db, env, { portalTokenRaw, refe
       plan: ent.plan,
       planLabel: planLabelMap[ent.plan] || ent.plan,
       amountPaise,
-      paymentId: checkout?.paymentId ?? payId ?? '',
+      paymentId: checkout?.paymentId ?? payId ?? upiReq?.utr ?? upiUtr ?? '',
       kindLabel,
       createdAt: ent.createdAt,
       expiresAt: ent.expiresAt,
@@ -826,4 +931,220 @@ export async function handleRazorpayWebhook(db, env, rawBody, signatureHeader, n
   }
   const result = await completeCheckoutGrant(db, session, String(payment.id), now, env)
   return result ? { status: 200, ...result } : { error: 'checkout_grant_failed', status: 409 }
+}
+
+const utrPattern = /^[A-Z0-9_-]{8,40}$/
+
+export async function submitDirectUpiUtr(db, env, { sessionTokenRaw, utr, now = Date.now() }) {
+  const upiCfg = directUpiConfig(env)
+  if (!upiCfg.enabled) return { error: 'direct_upi_unavailable', status: 503 }
+
+  const session = await getCheckoutPortalSession(db, sessionTokenRaw, now, env)
+  if (!session) return { error: 'checkout_session_not_found', status: 404 }
+  if (session.status === 'paid') return { error: 'already_paid', status: 409 }
+  if (session.expired) return { error: 'checkout_session_expired', status: 410 }
+
+  const cleanUtr = String(utr ?? '').trim().toUpperCase()
+  if (!utrPattern.test(cleanUtr)) return { error: 'invalid_utr', status: 400 }
+
+  const [existingUtr, existingForSession] = await Promise.all([
+    db.prepare(`
+      SELECT id, checkout_session_id AS checkoutSessionId, status, utr, note_ref AS noteRef
+      FROM direct_upi_requests WHERE utr = ?
+    `).bind(cleanUtr).first(),
+    db.prepare(`
+      SELECT id, status, utr, note_ref AS noteRef
+      FROM direct_upi_requests WHERE checkout_session_id = ?
+    `).bind(session.id).first(),
+  ])
+
+  if (existingUtr) {
+    if (existingUtr.checkoutSessionId === session.id) {
+      return {
+        status: 200,
+        alreadySubmitted: true,
+        requestId: existingUtr.id,
+        utr: existingUtr.utr,
+        noteRef: existingUtr.noteRef,
+        requestStatus: existingUtr.status,
+      }
+    }
+    return { error: 'utr_already_used', status: 409 }
+  }
+
+  if (existingForSession) {
+    if (existingForSession.status === 'approved') return { error: 'already_paid', status: 409 }
+    return { error: 'utr_already_submitted', status: 409 }
+  }
+
+  const requestId = crypto.randomUUID()
+  const noteRef = session.directUpi?.noteRef || ('LC-' + String(session.id).replace(/[^a-zA-Z0-9]/g, '').slice(0, 8).toUpperCase())
+
+  try {
+    await db.batch([
+      db.prepare(`
+        INSERT INTO direct_upi_requests(
+          id, checkout_session_id, shop_id, owner_user_id, owner_email, plan, amount_paise,
+          upi_vpa, utr, note_ref, status, submitted_at
+        ) VALUES(?,?,?,?,?,?,?,?,?,?,'submitted',?)
+      `).bind(
+        requestId, session.id, session.shopId, session.ownerUserId, session.ownerEmail || '',
+        session.plan, session.amountPaise, upiCfg.vpa, cleanUtr, noteRef, now,
+      ),
+      db.prepare('INSERT INTO audit_logs(shop_id,entity_id,event,detail,created_at) VALUES(?,?,?,?,?)')
+        .bind(session.shopId, requestId, 'direct_upi_utr_submitted', `${session.plan}:${cleanUtr}:${session.amountPaise}`, now),
+    ])
+  } catch {
+    return { error: 'utr_already_used', status: 409 }
+  }
+
+  if (upiCfg.adminEmail) {
+    const portalOrigin = (env?.BETTER_AUTH_URL || 'https://lastcart.pages.dev').replace(/\/$/, '')
+    const amountText = formatReceiptInr(session.amountPaise)
+    const planTitle = planLabelMap[session.plan] || session.plan
+    const operatorUrl = `${portalOrigin}/operator`
+    const mailText = [
+      'New Direct UPI Payment Submitted for LastCart Billing',
+      '',
+      `Shop: ${session.shopName}${session.shopLocality ? ` (${session.shopLocality})` : ''} [${session.shopId}]`,
+      `Owner Email: ${session.ownerEmail || 'N/A'}`,
+      `Plan: ${planTitle}`,
+      `Amount: ${amountText}`,
+      `UPI ID: ${upiCfg.vpa}`,
+      `UTR / Reference ID: ${cleanUtr}`,
+      `Order Note Ref: ${noteRef}`,
+      '',
+      `Verify the payment in your bank/UPI app and approve/reject here:`,
+      operatorUrl,
+    ].join('\n')
+    await sendTransactionalEmail(env, {
+      to: upiCfg.adminEmail,
+      subject: `[LastCart UPI] Verify ${amountText} · ${session.shopName} (UTR ${cleanUtr})`,
+      text: mailText,
+      senderName: 'LastCart Billing',
+      idempotencyKey: `direct-upi-alert-${cleanUtr}`,
+    }).catch(() => false)
+  }
+
+  return {
+    status: 201,
+    alreadySubmitted: false,
+    requestId,
+    utr: cleanUtr,
+    noteRef,
+    shopId: session.shopId,
+    shopName: session.shopName,
+    plan: session.plan,
+    amountPaise: session.amountPaise,
+    requestStatus: 'submitted',
+  }
+}
+
+export async function listDirectUpiRequests(db) {
+  const { results } = await db.prepare(`
+    SELECT d.id, d.checkout_session_id AS checkoutSessionId, d.shop_id AS shopId,
+      d.owner_user_id AS ownerUserId, d.owner_email AS ownerEmail, d.plan,
+      d.amount_paise AS amountPaise, d.upi_vpa AS upiVpa, d.utr, d.note_ref AS noteRef,
+      d.status, d.submitted_at AS submittedAt, d.reviewed_at AS reviewedAt,
+      s.name AS shopName, s.locality AS shopLocality
+    FROM direct_upi_requests d
+    JOIN shops s ON s.id = d.shop_id
+    WHERE d.status = 'submitted'
+    ORDER BY d.submitted_at ASC
+    LIMIT 50
+  `).all()
+  return { items: results ?? [] }
+}
+
+export async function reviewDirectUpiRequest(db, env, { requestId, decision, now = Date.now() }) {
+  const row = await db.prepare(`
+    SELECT id, checkout_session_id AS checkoutSessionId, shop_id AS shopId,
+      owner_user_id AS ownerUserId, owner_email AS ownerEmail, plan,
+      amount_paise AS amountPaise, utr, note_ref AS noteRef, status
+    FROM direct_upi_requests WHERE id = ?
+  `).bind(requestId).first()
+  if (!row) return { error: 'upi_request_not_found', status: 404 }
+  if (row.status !== 'submitted') return { error: 'upi_request_already_reviewed', status: 409 }
+
+  if (decision === 'rejected') {
+    const updated = await db.prepare(`
+      UPDATE direct_upi_requests SET status='rejected', reviewed_at=?
+      WHERE id=? AND status='submitted'
+      RETURNING id, status
+    `).bind(now, row.id).first()
+    if (!updated) return { error: 'upi_request_already_reviewed', status: 409 }
+    await db.prepare('INSERT INTO audit_logs(shop_id,entity_id,event,detail,created_at) VALUES(?,?,?,?,?)')
+      .bind(row.shopId, row.id, 'direct_upi_rejected', `${row.plan}:${row.utr}`, now).run()
+    return {
+      status: 200,
+      id: row.id,
+      decision: 'rejected',
+      shopId: row.shopId,
+      plan: row.plan,
+      utr: row.utr,
+    }
+  }
+
+  const claimed = await db.prepare(`
+    UPDATE direct_upi_requests SET status='approved', reviewed_at=?
+    WHERE id=? AND status='submitted'
+    RETURNING id
+  `).bind(now, row.id).first()
+  if (!claimed) return { error: 'upi_request_already_reviewed', status: 409 }
+
+  const reference = `upi_${row.utr}`
+  try {
+    let granted = await grantPlan(db, row.shopId, row.plan, reference, now)
+    if (!granted) {
+      const existingEnt = await db.prepare(`
+        SELECT reference, shop_id AS shopId, plan, expires_at AS expiresAt
+        FROM merchant_entitlements WHERE reference = ?
+      `).bind(reference).first()
+      if (!existingEnt) {
+        await db.prepare("UPDATE direct_upi_requests SET status='submitted', reviewed_at=NULL WHERE id=?")
+          .bind(row.id).run().catch(() => {})
+        return { error: 'grant_conflict', status: 409 }
+      }
+      granted = existingEnt
+    }
+
+    await db.batch([
+      db.prepare(`
+        UPDATE merchant_checkout_sessions
+        SET status='paid', gateway='direct_upi', gateway_payment_id=?, paid_at=?, granted_expires_at=?
+        WHERE id=? AND status IN ('pending','expired')
+      `).bind(reference, now, granted.expiresAt ?? null, row.checkoutSessionId),
+      db.prepare('INSERT INTO audit_logs(shop_id,entity_id,event,detail,created_at) VALUES(?,?,?,?,?)')
+        .bind(row.shopId, row.id, 'direct_upi_approved', `${row.plan}:${row.ownerUserId}:${row.utr}`, now),
+    ])
+
+    await sendPlanActivationNotifications(db, env, {
+      shopId: row.shopId,
+      ownerEmail: row.ownerEmail,
+      ownerUserId: row.ownerUserId,
+      plan: row.plan,
+      amountPaise: row.amountPaise,
+      expiresAt: granted.expiresAt ?? null,
+      paymentId: row.utr,
+      reference,
+      purchasedAt: now,
+      autopay: false,
+      kindLabel: 'Direct UPI Transfer',
+    })
+
+    return {
+      status: 200,
+      id: row.id,
+      decision: 'approved',
+      shopId: row.shopId,
+      plan: row.plan,
+      utr: row.utr,
+      reference,
+      expiresAt: granted.expiresAt ?? null,
+    }
+  } catch (err) {
+    await db.prepare("UPDATE direct_upi_requests SET status='submitted', reviewed_at=NULL WHERE id=?")
+      .bind(row.id).run().catch(() => {})
+    throw err
+  }
 }

@@ -21,7 +21,7 @@ async function fixture(t) {
   const directory = await mkdtemp(join(tmpdir(), 'lastcart-tests-'))
   t.after(() => rm(directory, { recursive: true, force: true }))
   const DB = sqliteBinding(join(directory, 'market.sqlite'))
-  await DB.setup('apps/api/migrations/0001_market.sql', 'apps/api/migrations/0002_operations.sql', 'apps/api/migrations/0003_accounts_and_delivery.sql', 'apps/api/migrations/0004_account_cleanup.sql', 'apps/api/migrations/0005_merchant_address.sql', 'apps/api/migrations/0006_merchant_billing.sql', 'apps/api/migrations/0007_listing_details.sql', 'apps/api/migrations/0008_report_moderation.sql', 'apps/api/migrations/0009_integrity_fixes.sql', 'apps/api/migrations/0010_improvements.sql', 'apps/api/migrations/0011_second_pass.sql', 'apps/api/migrations/0012_marketplace_features.sql', 'apps/api/migrations/0013_ratings_and_dietary.sql', 'apps/api/migrations/0014_ux_and_discovery.sql', 'apps/api/migrations/0015_batch_photos_and_caps.sql', 'apps/api/migrations/0016_account_profiles.sql', 'apps/api/migrations/0017_firebase_sessions.sql', 'apps/api/migrations/0018_system_auto_review.sql', 'apps/api/migrations/0019_web_billing_checkout.sql', 'apps/api/migrations/0020_upi_autopay_subscriptions.sql', 'apps/api/migrations/0021_happy_hour_cravings.sql', 'apps/api/migrations/0022_happy_hour_lead_time.sql', 'apps/api/migrations/0023_billing_portal_hub.sql', 'apps/api/seed.sql')
+  await DB.setup('apps/api/migrations/0001_market.sql', 'apps/api/migrations/0002_operations.sql', 'apps/api/migrations/0003_accounts_and_delivery.sql', 'apps/api/migrations/0004_account_cleanup.sql', 'apps/api/migrations/0005_merchant_address.sql', 'apps/api/migrations/0006_merchant_billing.sql', 'apps/api/migrations/0007_listing_details.sql', 'apps/api/migrations/0008_report_moderation.sql', 'apps/api/migrations/0009_integrity_fixes.sql', 'apps/api/migrations/0010_improvements.sql', 'apps/api/migrations/0011_second_pass.sql', 'apps/api/migrations/0012_marketplace_features.sql', 'apps/api/migrations/0013_ratings_and_dietary.sql', 'apps/api/migrations/0014_ux_and_discovery.sql', 'apps/api/migrations/0015_batch_photos_and_caps.sql', 'apps/api/migrations/0016_account_profiles.sql', 'apps/api/migrations/0017_firebase_sessions.sql', 'apps/api/migrations/0018_system_auto_review.sql', 'apps/api/migrations/0019_web_billing_checkout.sql', 'apps/api/migrations/0020_upi_autopay_subscriptions.sql', 'apps/api/migrations/0021_happy_hour_cravings.sql', 'apps/api/migrations/0022_happy_hour_lead_time.sql', 'apps/api/migrations/0023_billing_portal_hub.sql', 'apps/api/migrations/0024_direct_upi_requests.sql', 'apps/api/seed.sql')
   const env = { DB, ALLOW_TEST_RESERVATIONS: '1', PICKUP_SECRET: pickupSecret, MERCHANT_KEY: merchantKey, MERCHANT_SHOP_ID: shopId }
   async function request(path, { method = 'GET', token, key, payload, overrides } = {}) {
     const response = await app.request(path, {
@@ -3484,4 +3484,211 @@ test('PATCH /v1/merchant/profile updates shop name, contact phone, and search in
   const appsCheck = await request('/v1/customer/merchant-application', { token, overrides: env })
   assert.equal(appsCheck.body.items[0].name, 'Sunrise Oven Kitchen')
   assert.equal(appsCheck.body.items[0].phone, '+919820177665')
+})
+
+test('Direct UPI billing portal accepts UTRs, prevents duplicate/unverified activation, and activates cleanly upon operator approval', async t => {
+  const { DB, request } = await fixture(t)
+  const sentEmails = []
+  const sentPushes = []
+  const operatorKey = 'operator-test-secret-key-9999999999'
+  const gmailHookUrl = 'https://script.google.com/macros/s/test-lastcart-upi-mailer/exec'
+
+  const env = {
+    DB, ALLOW_TEST_RESERVATIONS: '1', PICKUP_SECRET: pickupSecret,
+    FIREBASE_WEB_API_KEY: 'test-firebase-upi-key',
+    BETTER_AUTH_URL: 'https://lastcart.example.test',
+    UPI_VPA: 'arush.kshatriya@okhdfcbank',
+    UPI_NUMBER: '9969701706',
+    UPI_PAYEE_NAME: 'LastCart',
+    BILLING_ADMIN_EMAIL: 'arush.kshatriya@gmail.com',
+    OPERATOR_KEY: operatorKey,
+    MAIL_WEBHOOK_URL: gmailHookUrl,
+    MAIL_WEBHOOK_TOKEN: 'gmail-webhook-secret-token',
+    ENABLE_PUSH: '1',
+  }
+
+  t.mock.method(globalThis, 'fetch', async (url, init = {}) => {
+    const u = String(url)
+    if (u === gmailHookUrl) {
+      sentEmails.push(JSON.parse(String(init.body || '{}')))
+      return Response.json({ status: 'success' }, { status: 200 })
+    }
+    if (u === 'https://exp.host/--/api/v2/push/send') {
+      const messages = JSON.parse(String(init.body || '[]'))
+      sentPushes.push(...messages)
+      return Response.json({ data: messages.map(() => ({ status: 'ok' })) }, { status: 200 })
+    }
+    if (u.includes('identitytoolkit.googleapis.com')) {
+      const payload = JSON.parse(String(init.body || '{}'))
+      if (u.includes(':signUp') || u.includes(':signInWithPassword')) {
+        return Response.json({ localId: `uid-${payload.email}`, email: payload.email, idToken: `id-${payload.email}` })
+      }
+      if (u.includes(':lookup')) {
+        const email = String(payload.idToken || '').replace(/^id-/, '')
+        return Response.json({ users: [{ localId: `uid-${email}`, email, emailVerified: true, displayName: 'Owner' }] })
+      }
+      return Response.json({})
+    }
+    if (u.includes('postalpincode') || u.includes('photon') || u.includes('nominatim')) return Response.json([])
+    throw new Error(`unexpected fetch in test: ${u}`)
+  })
+
+  await request('/v1/auth/firebase/sign-up', {
+    method: 'POST', overrides: env,
+    payload: { email: 'upi-shop@example.test', password: 'Password123!', name: 'UPI Shop Owner', role: 'shopkeeper' },
+  })
+  const si = await app.request('https://lastcart.example.test/v1/auth/firebase/sign-in', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: 'upi-shop@example.test', password: 'Password123!' }),
+  }, env)
+  const token = si.headers.get('set-auth-token')
+  const appRes = await request('/v1/customer/merchant-application', {
+    method: 'POST', token, overrides: env,
+    payload: {
+      name: 'Direct UPI Bakery', phone: '9820012345', shopNumber: '9', street: 'Hill Rd', area: 'Bandra',
+      city: 'Mumbai', state: 'Maharashtra', district: 'Mumbai Suburban', pin: '400050', termsVersion: TERMS_VERSION,
+    },
+  })
+  assert.equal(appRes.status, 201)
+  const shopId = appRes.body.shopId
+
+  await request('/v1/customer/push-device', {
+    method: 'PUT', token, overrides: env,
+    payload: { token: 'ExponentPushToken[upi_owner_dev_1]' },
+  })
+
+  const overview = await (await app.request('https://lastcart.example.test/v1/merchant/billing', {
+    headers: { Authorization: `Bearer ${token}`, 'X-LastCart-Shop': shopId },
+  }, env)).json()
+  assert.equal(overview.checkoutAvailable, false)
+  assert.equal(overview.directUpiAvailable, true)
+  assert.equal(overview.directUpi?.vpa, 'arush.kshatriya@okhdfcbank')
+  assert.equal(overview.directUpi?.number, '9969701706')
+
+  const portalRes = await app.request('https://lastcart.example.test/v1/merchant/billing/portal-session', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'X-LastCart-Shop': shopId, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ returnUrl: 'lastcart://shopkeeper?tab=billing' }),
+  }, env)
+  assert.equal(portalRes.status, 201)
+  const portalToken = new URL((await portalRes.json()).portalUrl).searchParams.get('portal')
+  assert.ok(portalToken)
+
+  // Selecting monthly plan returns direct UPI QR SVG + deep link + number without requiring Razorpay
+  const sel1 = await app.request('https://lastcart.example.test/billing/portal/checkout', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ portalToken, plan: 'monthly' }),
+  }, env)
+  assert.equal(sel1.status, 201)
+  const chk1 = await sel1.json()
+  assert.equal(chk1.gatewayConfigured, false)
+  assert.equal(chk1.directUpiConfigured, true)
+  assert.equal(chk1.directUpi?.vpa, 'arush.kshatriya@okhdfcbank')
+  assert.equal(chk1.directUpi?.number, '9969701706')
+  assert.match(chk1.directUpi?.upiUri || '', /^upi:\/\/pay\?pa=arush\.kshatriya%40okhdfcbank.*&am=1999\.00/)
+  assert.match(chk1.directUpi?.qrSvg || '', /^<svg /)
+
+  const sessionPage = await app.request(`https://lastcart.example.test/billing/portal?session=${encodeURIComponent(chk1.sessionToken)}`, {}, env)
+  assert.equal(sessionPage.status, 200)
+  const sessionHtml = await sessionPage.text()
+  assert.match(sessionHtml, /arush\.kshatriya@okhdfcbank/)
+  assert.match(sessionHtml, /9969701706/)
+  assert.match(sessionHtml, /Open UPI App/)
+
+  // Too-short / invalid UTR is rejected
+  const badUtr = await app.request('https://lastcart.example.test/billing/direct-upi/submit', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ sessionToken: chk1.sessionToken, utr: '123' }),
+  }, env)
+  assert.equal(badUtr.status, 400)
+
+  // Valid UTR submission queues pending review and alerts admin without granting plan yet
+  const sub1 = await app.request('https://lastcart.example.test/billing/direct-upi/submit', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ sessionToken: chk1.sessionToken, utr: '435678901234' }),
+  }, env)
+  assert.equal(sub1.status, 201)
+  const sub1Body = await sub1.json()
+  assert.equal(sub1Body.utr, '435678901234')
+
+  const adminAlert = sentEmails.find(m => m.to === 'arush.kshatriya@gmail.com' && m.subject?.includes('435678901234'))
+  assert.ok(adminAlert, 'expected admin verification email for submitted UTR')
+
+  const stillPending = await (await app.request('https://lastcart.example.test/v1/merchant/billing', {
+    headers: { Authorization: `Bearer ${token}`, 'X-LastCart-Shop': shopId },
+  }, env)).json()
+  assert.equal(stillPending.pro, false)
+
+  // Submitting duplicate UTR on another session fails cleanly (409)
+  const sel2 = await (await app.request('https://lastcart.example.test/billing/portal/checkout', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ portalToken, plan: 'item' }),
+  }, env)).json()
+  const dupUtr = await app.request('https://lastcart.example.test/billing/direct-upi/submit', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ sessionToken: sel2.sessionToken, utr: '435678901234' }),
+  }, env)
+  assert.equal(dupUtr.status, 409)
+
+  // Submit separate UTR for item checkout to test rejection path
+  const sub2 = await app.request('https://lastcart.example.test/billing/direct-upi/submit', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ sessionToken: sel2.sessionToken, utr: '998877665544' }),
+  }, env)
+  assert.equal(sub2.status, 201)
+  const sub2Body = await sub2.json()
+
+  // Operator auth required
+  assert.equal((await app.request('https://lastcart.example.test/v1/operator/billing/upi-requests', {}, env)).status, 401)
+  assert.equal((await app.request(`https://lastcart.example.test/v1/operator/billing/upi-requests/${sub1Body.requestId}/review`, {
+    method: 'POST', headers: { Authorization: 'Bearer wrong-key', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ decision: 'approved' }),
+  }, env)).status, 401)
+
+  const queueRes = await app.request('https://lastcart.example.test/v1/operator/billing/upi-requests', {
+    headers: { Authorization: `Bearer ${operatorKey}` },
+  }, env)
+  assert.equal(queueRes.status, 200)
+  const queueJson = await queueRes.json()
+  assert.equal(queueJson.items.length, 2)
+
+  // Rejecting UTR 2 grants nothing
+  const rejRes = await app.request(`https://lastcart.example.test/v1/operator/billing/upi-requests/${sub2Body.requestId}/review`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${operatorKey}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ decision: 'rejected' }),
+  }, env)
+  assert.equal(rejRes.status, 200)
+  const afterRej = await (await app.request('https://lastcart.example.test/v1/merchant/billing', {
+    headers: { Authorization: `Bearer ${token}`, 'X-LastCart-Shop': shopId },
+  }, env)).json()
+  assert.equal(afterRej.pro, false)
+  assert.equal(afterRej.credits, 0)
+
+  // Approving UTR 1 grants Monthly Pro, sends receipt email & Expo push, and generates Direct UPI receipt
+  const appUpiRes = await app.request(`https://lastcart.example.test/v1/operator/billing/upi-requests/${sub1Body.requestId}/review`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${operatorKey}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ decision: 'approved' }),
+  }, env)
+  assert.equal(appUpiRes.status, 200)
+  const afterApprove = await (await app.request('https://lastcart.example.test/v1/merchant/billing', {
+    headers: { Authorization: `Bearer ${token}`, 'X-LastCart-Shop': shopId },
+  }, env)).json()
+  assert.equal(afterApprove.pro, true)
+  assert.equal(afterApprove.activePlan, 'monthly')
+
+  const ownerReceipt = sentEmails.find(m => m.to === 'upi-shop@example.test' && m.subject?.includes('LastCart Plan Active'))
+  assert.ok(ownerReceipt, 'expected shopkeeper receipt email on approval')
+  assert.match(ownerReceipt.body, /Direct UPI Transfer/)
+  assert.match(ownerReceipt.body, /435678901234/)
+
+  assert.ok(sentPushes.some(p => p.to === 'ExponentPushToken[upi_owner_dev_1]' && p.data?.type === 'billing_activated'))
+
+  const receiptRes = await app.request(`https://lastcart.example.test/billing/receipt?portal=${encodeURIComponent(portalToken)}&ref=${encodeURIComponent('upi_435678901234')}`, {}, env)
+  assert.equal(receiptRes.status, 200)
+  const receiptHtml = await receiptRes.text()
+  assert.match(receiptHtml, /Direct UPI Transfer/)
+  assert.match(receiptHtml, /435678901234/)
+  assert.match(receiptHtml, /1,999/)
 })
